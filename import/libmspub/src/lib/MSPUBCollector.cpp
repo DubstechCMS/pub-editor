@@ -130,6 +130,19 @@ static void separateSpacesAndInsertText(librevenge::RVNGDrawingInterface *iface,
   separateTabsAndInsertText(iface, tmpText);
 }
 
+static void insertSpanText(librevenge::RVNGDrawingInterface *iface, const CharacterStyle &style, const librevenge::RVNGString &text)
+{
+  if (iface && style.fieldType == TEXT_FIELD_PAGE_NUMBER)
+  {
+    librevenge::RVNGPropertyList field;
+    field.insert("librevenge:field-type", "text:page-number");
+    field.insert("style:num-format", "1");
+    iface->insertField(field);
+    return;
+  }
+  separateSpacesAndInsertText(iface, text);
+}
+
 struct TableLayoutCell
 {
   TableLayoutCell()
@@ -277,6 +290,50 @@ void mapTableTextToCells(
 
   assert(paraTexts.size() == text.size());
   assert(paraToCellMap.size() <= tableCellTextEnds.size());
+}
+
+// Append one Unicode code point as UTF-8.
+void appendCodePoint(librevenge::RVNGString &str, unsigned c)
+{
+  char buf[5] = {0, 0, 0, 0, 0};
+  if (c < 0x80)
+    buf[0] = (char)c;
+  else if (c < 0x800)
+  {
+    buf[0] = (char)(0xc0 | (c >> 6));
+    buf[1] = (char)(0x80 | (c & 0x3f));
+  }
+  else if (c < 0x10000)
+  {
+    buf[0] = (char)(0xe0 | (c >> 12));
+    buf[1] = (char)(0x80 | ((c >> 6) & 0x3f));
+    buf[2] = (char)(0x80 | (c & 0x3f));
+  }
+  else
+  {
+    buf[0] = (char)(0xf0 | ((c >> 18) & 0x07));
+    buf[1] = (char)(0x80 | ((c >> 12) & 0x3f));
+    buf[2] = (char)(0x80 | ((c >> 6) & 0x3f));
+    buf[3] = (char)(0x80 | (c & 0x3f));
+  }
+  str.append(buf);
+}
+
+// Bullet characters are stored as codes of the Symbol font; map the common
+// ones to Unicode.
+unsigned bulletCodePoint(unsigned c)
+{
+  switch (c)
+  {
+  case 0xb7:
+    return 0x2022; // bullet
+  case 0xa7:
+    return 0x25aa; // small black square
+  case 0xa8:
+    return 0x2666; // black diamond
+  default:
+    return c ? c : 0x2022;
+  }
 }
 
 void fillUnderline(librevenge::RVNGPropertyList &props, const Underline underline)
@@ -721,19 +778,27 @@ void MSPUBCollector::setupShapeStructures(ShapeGroupElement &elt)
       const Coordinate &c = ptr_info->m_coordinates.get();
       const double hPt = std::abs(double(c.m_ye - c.m_ys)) / EMUS_IN_INCH * 72;
       const double wPt = std::abs(double(c.m_xe - c.m_xs)) / EMUS_IN_INCH * 72;
-      double size = hPt / lines.size() * 0.8;
+      // Publisher stores no font size for WordArt (gtextSize is never written):
+      // the text is stretched to the shape. A line of text is about 1.4 em high,
+      // so a frame made for 36 pt text is about 50 pt high.
+      double size = hPt / lines.size() / 1.4;
       size = std::min(size, wPt / (maxChars * 0.55));
       if (size < 4)
         size = 4;
       CharacterStyle cs;
       cs.textSizeInPt = size;
-      cs.bold = true;
+      // gtext boolean properties: bit 5 bold, bit 4 italic, bit 3 underline;
+      // the upper 16 bits say which of the lower bits are set at all.
+      cs.bold = (w.style.boolProps & 0x00200020) == 0x00200020;
+      cs.italic = (w.style.boolProps & 0x00100010) == 0x00100010;
+      if ((w.style.boolProps & 0x00080008) == 0x00080008)
+        cs.underline = Underline::Single;
       if (!w.font.empty())
       {
         m_fonts.push_back(w.font);
         cs.fontIndex = unsigned(m_fonts.size() - 1);
       }
-      m_textColors.push_back(ColorReference(w.color));
+      m_textColors.push_back(ColorReference(w.style.color));
       cs.colorIndex = int(m_textColors.size() - 1);
       ParagraphStyle ps;
       ps.m_align = CENTER;
@@ -1256,7 +1321,7 @@ std::function<void(void)> MSPUBCollector::paintShape(const ShapeInfo &info, cons
                 {
                   librevenge::RVNGPropertyList charProps = getCharStyleProps(text[para].spans[i_spans].style, text[para].style.m_defaultCharStyleIndex);
                   m_painter->openSpan(charProps);
-                  separateSpacesAndInsertText(m_painter, i_spans + 1 == paraTexts[para].size() ? stripTrailingParaEnd(paraTexts[para][i_spans]) : paraTexts[para][i_spans]);
+                  insertSpanText(m_painter, text[para].spans[i_spans].style, i_spans + 1 == paraTexts[para].size() ? stripTrailingParaEnd(paraTexts[para][i_spans]) : paraTexts[para][i_spans]);
                   m_painter->closeSpan();
                 }
 
@@ -1308,6 +1373,12 @@ std::function<void(void)> MSPUBCollector::paintShape(const ShapeInfo &info, cons
         if (ngap > 0)
           props.insert("fo:column-gap", (double)ngap / EMUS_IN_INCH);
       }
+      if (bool(info.m_textId) && get(info.m_textId) >= 0x7F000000u)
+      {
+        const auto wa = m_wordArtBySeqNum.find(get(info.m_textId) - 0x7F000000u);
+        if (wa != m_wordArtBySeqNum.end())
+          addWordArtProps(wa->second.style, props);
+      }
       m_painter->startTextObject(props);
       for (const auto &line : text)
       {
@@ -1320,7 +1391,7 @@ std::function<void(void)> MSPUBCollector::paintShape(const ShapeInfo &info, cons
                            getCalculatedEncoding());
           librevenge::RVNGPropertyList charProps = getCharStyleProps(line.spans[i_spans].style, line.style.m_defaultCharStyleIndex);
           m_painter->openSpan(charProps);
-          separateSpacesAndInsertText(m_painter, i_spans + 1 == line.spans.size() ? stripTrailingParaEnd(textString) : textString);
+          insertSpanText(m_painter, line.spans[i_spans].style, i_spans + 1 == line.spans.size() ? stripTrailingParaEnd(textString) : textString);
           m_painter->closeSpan();
         }
         m_painter->closeParagraph();
@@ -1634,7 +1705,11 @@ void MSPUBCollector::addFont(std::vector<unsigned char> name)
 librevenge::RVNGPropertyList MSPUBCollector::getParaStyleProps(const ParagraphStyle &style, boost::optional<unsigned> defaultParaStyleIndex) const
 {
   ParagraphStyle _nothing;
-  const ParagraphStyle &defaultStyle = bool(defaultParaStyleIndex) && defaultParaStyleIndex.get() < m_defaultParaStyles.size() ? m_defaultParaStyles[defaultParaStyleIndex.get()] : _nothing;
+  // A paragraph without an explicit style index uses the first paragraph
+  // style of the style sheet ("Normal": in Publisher 2010+ files 1.19sp line
+  // spacing and 6pt space after), which Publisher applies when rendering.
+  const unsigned paraStyleIndex = defaultParaStyleIndex.get_value_or(0);
+  const ParagraphStyle &defaultStyle = paraStyleIndex < m_defaultParaStyles.size() ? m_defaultParaStyles[paraStyleIndex] : _nothing;
   librevenge::RVNGPropertyList ret;
   Alignment align = style.m_align.get_value_or(
                       defaultStyle.m_align.get_value_or(LEFT));
@@ -1658,7 +1733,8 @@ librevenge::RVNGPropertyList MSPUBCollector::getParaStyleProps(const ParagraphSt
                            defaultStyle.m_lineSpacing.get_value_or(LineSpacingInfo()));
   LineSpacingType lineSpacingType = info.m_type;
   double lineSpacing = info.m_amount;
-  if (!(lineSpacingType == LINE_SPACING_SP && lineSpacing == 1))
+  // Always emitted, also for 1sp: a reader cannot otherwise tell "1sp"
+  // from "inherit the default".
   {
     if (lineSpacingType == LINE_SPACING_SP)
     {
@@ -1699,18 +1775,118 @@ librevenge::RVNGPropertyList MSPUBCollector::getParaStyleProps(const ParagraphSt
   {
     ret.insert("fo:margin-right", (double)rightIndentEmu / EMUS_IN_INCH);
   }
-  const std::vector<unsigned> &tabs = !style.m_tabStopsInEmu.empty() ? style.m_tabStopsInEmu : defaultStyle.m_tabStopsInEmu;
+  const std::vector<TabStop> &tabs = !style.m_tabStops.empty() ? style.m_tabStops : defaultStyle.m_tabStops;
   if (!tabs.empty())
   {
     librevenge::RVNGPropertyListVector tabStops;
-    for (unsigned t : tabs)
+    for (const TabStop &t : tabs)
     {
       librevenge::RVNGPropertyList tab;
-      tab.insert("style:position", (double)t / EMUS_IN_INCH);
-      tab.insert("style:type", "left");
+      tab.insert("style:position", (double)t.m_positionEmu / EMUS_IN_INCH);
+      switch (t.m_align)
+      {
+      case TAB_RIGHT:
+        tab.insert("style:type", "right");
+        break;
+      case TAB_CENTER:
+        tab.insert("style:type", "center");
+        break;
+      case TAB_DECIMAL:
+        tab.insert("style:type", "char");
+        tab.insert("style:char", ",");
+        break;
+      case TAB_LEFT:
+      default:
+        tab.insert("style:type", "left");
+        break;
+      }
+      if (t.m_leader && t.m_leader != ' ')
+      {
+        librevenge::RVNGString leader;
+        appendCodePoint(leader, t.m_leader);
+        tab.insert("style:leader-text", leader);
+        tab.insert("style:leader-style", t.m_leader == '.' ? "dotted" : t.m_leader == '-' ? "dash" : "solid");
+      }
       tabStops.append(tab);
     }
     ret.insert("style:tab-stops", tabStops);
+  }
+  // Bullets and numbering, as paragraph properties (the drawing interface
+  // has no list levels inside text objects).
+  const boost::optional<ListInfo> &listInfo = style.m_listInfo ? style.m_listInfo : defaultStyle.m_listInfo;
+  if (listInfo)
+  {
+    if (listInfo.get().m_listType == UNORDERED)
+    {
+      ret.insert("librevenge:list-type", "unordered");
+      librevenge::RVNGString bullet;
+      appendCodePoint(bullet, bulletCodePoint(listInfo.get().m_bulletChar.get_value_or(0xb7)));
+      ret.insert("text:bullet-char", bullet);
+    }
+    else
+    {
+      ret.insert("librevenge:list-type", "ordered");
+      const char *fmt = "1";
+      switch (listInfo.get().m_numberingType.get_value_or(STANDARD_WESTERN))
+      {
+      case UPPERCASE_ROMAN:
+        fmt = "I";
+        break;
+      case LOWERCASE_ROMAN:
+        fmt = "i";
+        break;
+      case UPPERCASE_LETTERS:
+        fmt = "A";
+        break;
+      case LOWERCASE_LETTERS:
+        fmt = "a";
+        break;
+      case STANDARD_WESTERN_AT_LEAST_TWO_DIGITS:
+        fmt = "01";
+        break;
+      default:
+        break;
+      }
+      ret.insert("style:num-format", fmt);
+      const char *prefix = "", *suffix = ".";
+      switch (listInfo.get().m_numberingDelimiter.get_value_or(NO_DELIMITER))
+      {
+      case PARENTHESIS:
+        suffix = ")";
+        break;
+      case PARENTHESES_SURROUND:
+        prefix = "(";
+        suffix = ")";
+        break;
+      case SQUARE_BRACKET:
+        suffix = "]";
+        break;
+      case COLON:
+        suffix = ":";
+        break;
+      case SQUARE_BRACKET_SURROUND:
+        prefix = "[";
+        suffix = "]";
+        break;
+      case HYPHEN_SURROUND:
+        prefix = "-";
+        suffix = "-";
+        break;
+      case IDEOGRAPHIC_HALF_COMMA:
+        suffix = "\xe3\x80\x81";
+        break;
+      case NO_DELIMITER:
+        suffix = "";
+        break;
+      case PERIOD:
+      default:
+        break;
+      }
+      ret.insert("style:num-prefix", prefix);
+      ret.insert("style:num-suffix", suffix);
+      if (listInfo.get().m_numberIfRestarted)
+        ret.insert("text:start-value", (int)listInfo.get().m_numberIfRestarted.get());
+    }
   }
   unsigned dropCapLines = style.m_dropCapLines.get_value_or(
                             defaultStyle.m_dropCapLines.get_value_or(0));
@@ -1818,6 +1994,18 @@ librevenge::RVNGPropertyList MSPUBCollector::getCharStyleProps(const CharacterSt
   default:
     break;
   }
+  // Tracking (Format > Character Spacing > Tracking, Font.Tracking in COM):
+  // a percentage of the normal character advance, 100 % = normal.
+  // librevenge:tracking carries the raw value; fo:letter-spacing is an
+  // approximation that assumes an average advance of half an em.
+  boost::optional<double> tracking = style.tracking ? style.tracking : defaultCharStyle.tracking;
+  if (tracking && std::fabs(get(tracking) - 1.0) > 1e-6)
+  {
+    ret.insert("librevenge:tracking", get(tracking), librevenge::RVNG_PERCENT);
+    const double size = style.textSizeInPt ? get(style.textSizeInPt)
+                        : defaultCharStyle.textSizeInPt ? get(defaultCharStyle.textSizeInPt) : 10.0;
+    ret.insert("fo:letter-spacing", (get(tracking) - 1.0) * 0.5 * size, librevenge::RVNG_POINT);
+  }
   if (style.lcid)
     fillLocale(ret, get(style.lcid));
   else if (defaultCharStyle.lcid)
@@ -1870,6 +2058,36 @@ boost::optional<unsigned> MSPUBCollector::getMasterPageSeqNum(unsigned pageSeqNu
   return toReturn;
 }
 
+static librevenge::RVNGString masterPageName(unsigned seqNum)
+{
+  librevenge::RVNGString name;
+  name.sprintf("Master%u", seqNum);
+  return name;
+}
+
+bool MSPUBCollector::masterPageHasContent(unsigned masterSeqNum) const
+{
+  const PageInfo *pageInfo = getIfExists_const(m_pagesBySeqNum, masterSeqNum);
+  return (pageInfo && !pageInfo->m_shapeGroupsOrdered.empty()) ||
+         m_bgShapeSeqNumsByPageSeqNum.find(masterSeqNum) != m_bgShapeSeqNumsByPageSeqNum.end();
+}
+
+void MSPUBCollector::writeMasterPage(unsigned masterSeqNum) const
+{
+  // Master page objects are written once as a librevenge master page;
+  // the pages that use it refer to it by name.
+  librevenge::RVNGPropertyList pageProps;
+  if (m_widthSet)
+    pageProps.insert("svg:width", m_width);
+  if (m_heightSet)
+    pageProps.insert("svg:height", m_height);
+  pageProps.insert("librevenge:master-page-name", masterPageName(masterSeqNum));
+  m_painter->startMasterPage(pageProps);
+  writePageBackground(masterSeqNum);
+  writePageShapes(masterSeqNum);
+  m_painter->endMasterPage();
+}
+
 void MSPUBCollector::writePage(unsigned pageSeqNum) const
 {
   const PageInfo *pageInfo = getIfExists_const(m_pagesBySeqNum, pageSeqNum);
@@ -1884,24 +2102,14 @@ void MSPUBCollector::writePage(unsigned pageSeqNum) const
   {
     pageProps.insert("svg:height", m_height);
   }
-  const auto &shapeGroupsOrdered = pageInfo->m_shapeGroupsOrdered;
-  if (!shapeGroupsOrdered.empty())
-  {
-    m_painter->startPage(pageProps);
-    boost::optional<unsigned> masterSeqNum = getMasterPageSeqNum(pageSeqNum);
-    auto hasMaster = bool(masterSeqNum);
-    if (hasMaster)
-    {
-      writePageBackground(masterSeqNum.get());
-    }
-    writePageBackground(pageSeqNum);
-    if (hasMaster)
-    {
-      writePageShapes(masterSeqNum.get());
-    }
-    writePageShapes(pageSeqNum);
-    m_painter->endPage();
-  }
+  boost::optional<unsigned> masterSeqNum = getMasterPageSeqNum(pageSeqNum);
+  if (bool(masterSeqNum) && masterPageHasContent(masterSeqNum.get()))
+    pageProps.insert("librevenge:master-page-name", masterPageName(masterSeqNum.get()));
+  // Empty pages are written too, so that page count and page size survive.
+  m_painter->startPage(pageProps);
+  writePageBackground(pageSeqNum);
+  writePageShapes(pageSeqNum);
+  m_painter->endPage();
 }
 
 void MSPUBCollector::writePageShapes(unsigned pageSeqNum) const
@@ -1958,6 +2166,19 @@ bool MSPUBCollector::go()
     m_painter->defineEmbeddedFont(props);
   }
 
+  {
+    std::set<unsigned> usedMasters;
+    for (const auto &page : m_pagesBySeqNum)
+    {
+      if (pageIsMaster(page.first))
+        continue;
+      boost::optional<unsigned> masterSeqNum = getMasterPageSeqNum(page.first);
+      if (bool(masterSeqNum) && masterPageHasContent(masterSeqNum.get()))
+        usedMasters.insert(masterSeqNum.get());
+    }
+    for (unsigned masterSeqNum : usedMasters)
+      writeMasterPage(masterSeqNum);
+  }
   if (m_pageSeqNumsOrdered.empty())
   {
     for (std::map<unsigned, PageInfo>::const_iterator i = m_pagesBySeqNum.begin();
@@ -2110,12 +2331,50 @@ void MSPUBCollector::setShapeCropType(unsigned seqNum, unsigned cropType)
 
 namespace libmspub
 {
-void MSPUBCollector::setShapeWordArt(unsigned seqNum, const std::vector<unsigned char> &text, const std::vector<unsigned char> &font, unsigned color)
+static const char *wordArtShapeName(unsigned type)
+{
+  // OfficeArt text effect shape types (msosptTextPlainText = 136 ... msosptTextCanDown = 175)
+  static const char *const names[] =
+  {
+    "plain-text", "stop", "triangle", "triangle-inverted", "chevron", "chevron-inverted",
+    "ring-inside", "ring-outside", "arch-up-curve", "arch-down-curve", "circle-curve", "button-curve",
+    "arch-up-pour", "arch-down-pour", "circle-pour", "button-pour", "curve-up", "curve-down",
+    "cascade-up", "cascade-down", "wave1", "wave2", "wave3", "wave4", "inflate", "deflate",
+    "inflate-bottom", "deflate-bottom", "inflate-top", "deflate-top", "deflate-inflate",
+    "deflate-inflate-deflate", "fade-right", "fade-left", "fade-up", "fade-down", "slant-up",
+    "slant-down", "can-up", "can-down"
+  };
+  if (type >= 136 && type <= 175)
+    return names[type - 136];
+  return nullptr;
+}
+
+void MSPUBCollector::addWordArtProps(const WordArtStyle &st, librevenge::RVNGPropertyList &props) const
+{
+  const char *shape = wordArtShapeName(st.shapeType);
+  props.insert("pub:wordart", shape ? shape : "plain-text");
+  props.insert("pub:wordart-fill", getColorString(ColorReference(st.fillColor).getFinalColor(m_paletteColors)));
+  if (bool(st.fillBackColor))
+    props.insert("pub:wordart-fill2", getColorString(ColorReference(st.fillBackColor.get()).getFinalColor(m_paletteColors)));
+  if (bool(st.lineColor))
+  {
+    props.insert("pub:wordart-stroke", getColorString(ColorReference(st.lineColor.get()).getFinalColor(m_paletteColors)));
+    props.insert("pub:wordart-stroke-width", double(st.lineWidthEmu) / EMUS_IN_INCH);
+  }
+  if (bool(st.shadowColor))
+  {
+    props.insert("pub:wordart-shadow", getColorString(ColorReference(st.shadowColor.get()).getFinalColor(m_paletteColors)));
+    props.insert("pub:wordart-shadow-dx", double(st.shadowOffsetXEmu) / EMUS_IN_INCH);
+    props.insert("pub:wordart-shadow-dy", double(st.shadowOffsetYEmu) / EMUS_IN_INCH);
+  }
+}
+
+void MSPUBCollector::setShapeWordArt(unsigned seqNum, const std::vector<unsigned char> &text, const std::vector<unsigned char> &font, const WordArtStyle &style)
 {
   WordArtInfo info;
   info.text = text;
   info.font = font;
-  info.color = color;
+  info.style = style;
   // strip trailing UTF-16 NULs
   while (info.text.size() >= 2 && info.text[info.text.size() - 1] == 0 && info.text[info.text.size() - 2] == 0)
     info.text.resize(info.text.size() - 2);

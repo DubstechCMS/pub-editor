@@ -121,7 +121,9 @@ struct CharacterStyle
     , emboss(false)
     , engrave(false)
     , textScale()
+    , tracking()
     , lcid()
+    , fieldType(0)
   {
   }
   boost::optional<Underline> underline;
@@ -138,7 +140,15 @@ struct CharacterStyle
   bool emboss;
   bool engrave;
   boost::optional<double> textScale;
+  boost::optional<double> tracking;
   boost::optional<unsigned> lcid;
+  unsigned fieldType; // TEXT_FIELD_* from the Quill TOKN chunk; 0 = plain text
+};
+
+enum
+{
+  TEXT_FIELD_NONE = 0,
+  TEXT_FIELD_PAGE_NUMBER = 1
 };
 
 enum LineSpacingType
@@ -160,6 +170,22 @@ struct LineSpacingInfo
   }
 };
 
+enum TabAlignment
+{
+  TAB_LEFT = 0,
+  TAB_RIGHT = 1,
+  TAB_CENTER = 2,
+  TAB_DECIMAL = 3
+};
+
+struct TabStop
+{
+  unsigned m_positionEmu;
+  TabAlignment m_align;
+  unsigned m_leader; // leader character (0 = none), e.g. '.'
+  TabStop(unsigned pos) : m_positionEmu(pos), m_align(TAB_LEFT), m_leader(0) { }
+};
+
 struct ParagraphStyle
 {
   boost::optional<Alignment> m_align;
@@ -171,13 +197,13 @@ struct ParagraphStyle
   boost::optional<unsigned> m_leftIndentEmu;
   boost::optional<unsigned> m_rightIndentEmu;
   boost::optional<ListInfo> m_listInfo;
-  std::vector<unsigned> m_tabStopsInEmu;
+  std::vector<TabStop> m_tabStops;
   boost::optional<unsigned> m_dropCapLines;
   boost::optional<unsigned> m_dropCapLetters;
   ParagraphStyle() :
     m_align(), m_defaultCharStyleIndex(), m_lineSpacing(), m_spaceBeforeEmu(),
     m_spaceAfterEmu(), m_firstLineIndentEmu(), m_leftIndentEmu(),
-    m_rightIndentEmu(), m_listInfo(), m_tabStopsInEmu(), m_dropCapLines(), m_dropCapLetters()
+    m_rightIndentEmu(), m_listInfo(), m_tabStops(), m_dropCapLines(), m_dropCapLetters()
   {
   }
 };

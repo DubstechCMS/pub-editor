@@ -14,6 +14,7 @@
       <button data-cmd="save" title="Speichern (Strg+S)"><i class="ic ic-save"></i></button>
       <button data-cmd="undo" title="Rückgängig (Strg+Z)"><i class="ic ic-undo"></i></button>
       <button data-cmd="redo" title="Wiederholen (Strg+Y)"><i class="ic ic-redo"></i></button>
+      <button data-cmd="replace" title="Suchen und Ersetzen (Strg+H)"><i class="ic ic-find"></i></button>
     </div>
     <div id="doc-title">Unbenannt – Publitor</div>
   </header>
@@ -37,6 +38,10 @@
             <button data-cmd="cut"><i class="ic ic-cut"></i>Ausschneiden</button>
             <button data-cmd="copy"><i class="ic ic-copy"></i>Kopieren</button>
             <button data-cmd="delete"><i class="ic ic-delete"></i>Löschen</button>
+          </div>
+          <div class="col">
+            <button data-cmd="find" title="Suchen (Strg+F)"><i class="ic ic-find"></i></button>
+            <button data-cmd="replace" title="Ersetzen (Strg+H)"><i class="ic ic-replace"></i></button>
           </div>
         </div>
         <label>Zwischenablage</label>
@@ -149,6 +154,10 @@
         <div class="row">
           <button class="big" data-cmd="tool-text"><i class="ic ic-textbox"></i><span>Textfeld<br>zeichnen</span></button>
           <button class="big" data-cmd="insert-image"><i class="ic ic-image"></i><span>Bilder</span></button>
+          <div class="col">
+            <button data-cmd="insert-symbol" title="Sonderzeichen wie €, ©, ☐ oder ✓ einfügen"><b>&Omega;</b> Symbol</button>
+            <button data-cmd="insert-date" title="Heutiges Datum oder Uhrzeit einfügen">&#128197; Datum und Uhrzeit</button>
+          </div>
         </div>
         <label>Text und Bilder</label>
       </div>
@@ -184,8 +193,23 @@
       <div class="group">
         <div class="row">
           <button class="big" data-cmd="fit-text"><i class="ic ic-fit"></i><span>Text an Feld<br>anpassen</span></button>
+          <div class="col">
+            <select id="autofit" title="Text automatisch anpassen"><option value="none">Nicht automatisch anpassen</option><option value="shrink">Text bei Überlauf verkleinern</option><option value="grow">Textfeld an Text anpassen</option><option value="best">Text an Feld anpassen</option></select>
+            <select id="char-spacing" title="Zeichenabstand der markierten Zeichen"><option value="">Zeichenabstand</option><option value="-1.5">sehr eng (−1,5 pt)</option><option value="-0.75">eng (−0,75 pt)</option><option value="0">normal</option><option value="1.5">weit (+1,5 pt)</option><option value="3">sehr weit (+3 pt)</option><option value="more">Weitere …</option></select>
+            <button data-cmd="dropcap" title="Großen Anfangsbuchstaben über mehrere Zeilen setzen"><b style="font-size:15px;line-height:12px;font-family:serif">A</b>Initial …</button>
+          </div>
         </div>
-        <label>Textfeld</label>
+        <label>Text</label>
+      </div>
+      <div class="group">
+        <div class="row">
+          <div class="col">
+            <button data-cmd="forward" title="Eine Ebene nach vorne"><i class="ic ic-front"></i>Ebene nach vorne</button>
+            <button data-cmd="backward" title="Eine Ebene nach hinten"><i class="ic ic-back"></i>Ebene nach hinten</button>
+          </div>
+          <button class="big" data-cmd="format-object" title="Größe, Position, Füllung, Linie und Ränder genau einstellen"><i class="ic ic-fill"></i><span>Objekt<br>formatieren</span></button>
+        </div>
+        <label>Anordnen</label>
       </div>
       <div class="group">
         <div class="row">
@@ -331,6 +355,15 @@
     <button data-cmd="zoom-in">+</button>
     <span id="zoom-label">100 %</span>
   </footer>
+</div>
+<div id="find-panel" hidden>
+  <div class="fp-head"><b>Suchen und Ersetzen</b><button data-fp="close" title="Schließen (Esc)">&times;</button></div>
+  <label>Suchen nach <input id="fp-find" type="text" spellcheck="false"></label>
+  <label class="fp-repl-row">Ersetzen durch <input id="fp-repl" type="text" spellcheck="false"></label>
+  <label class="check"><input type="checkbox" id="fp-case"> Groß-/Kleinschreibung beachten</label>
+  <label class="check"><input type="checkbox" id="fp-word"> Nur ganze Wörter</label>
+  <div class="fp-buttons"><button data-fp="next" class="primary">Weitersuchen</button><button data-fp="replace">Ersetzen</button><button data-fp="all">Alle ersetzen</button></div>
+  <div id="fp-msg"></div>
 </div>
 <div id="dialog-backdrop" hidden><div id="dialog"><h2></h2><div class="body"></div><div class="buttons"></div></div></div>
 <input type="file" id="data-input" accept=".csv,.txt" hidden>

@@ -21,18 +21,76 @@
     return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
 
-  // Publisher line spacing ("sp"). The values libmspub reports are smaller
-  // than what Publisher renders; this mapping is a rough fit to the
-  // measurements in docs/import-changes.md.
-  function lineHeight(v) {
-    if (!v) return null;
-    const s = String(v);
+  // Publisher line spacing. libmspub reports "sp" values as a percentage
+  // (1sp = 100%) and fixed values in points. Measured on PDFs printed by
+  // Publisher: the baseline-to-baseline distance for N sp is
+  // N x (the font's own single line height) x font size, where the single
+  // line height is the font's ascent + descent + line gap (Calibri: 1.2207
+  // em, Impact: 1.2197 em). Fixed point values are exact.
+  // Single line heights in em (OS/2 winAscent + winDescent + external leading).
+  const FONT_LINE = {
+    'calibri': 1.2207, 'calibri light': 1.2207, 'carlito': 1.2207, 'cambria': 1.1724,
+    'arial': 1.1499, 'liberation sans': 1.1499, 'helvetica': 1.1499, 'arial narrow': 1.1499,
+    'arial black': 1.4102, 'times new roman': 1.1499, 'liberation serif': 1.1499,
+    'courier new': 1.1328, 'impact': 1.2197, 'verdana': 1.2153, 'tahoma': 1.2075,
+    'georgia': 1.1362, 'trebuchet ms': 1.1611, 'comic sans ms': 1.3936, 'segoe ui': 1.3301,
+    'century gothic': 1.2275, 'garamond': 1.1201, 'book antiqua': 1.1704, 'franklin gothic medium': 1.1338,
+  };
+  function fontLine(name) {
+    return FONT_LINE[String(name || '').replace(/'/g, '').trim().toLowerCase()] || 1.22;
+  }
+  // Returns the CSS line-height for a paragraph. For "sp" values the result is
+  // unitless (a factor of the paragraph's font size) so it follows later font
+  // size changes; maxLine is the largest (single line height x size) of the
+  // paragraph's runs and size the paragraph's font size.
+  function lineHeight(v, maxLine, size) {
+    const s = v ? String(v) : '100%';
     if (s.endsWith('%')) {
-      const p = parseFloat(s) / 100;
-      const f = p <= 1 ? 0.95 + 0.3 * p : 1.22 * p;
-      return f.toFixed(3);
+      const sp = parseFloat(s) / 100;
+      const unit = maxLine && size ? maxLine / size : fontLine('calibri');
+      return (sp * unit).toFixed(4);
     }
     return len(s).toFixed(2) + 'pt';
+  }
+
+  // Bullets and numbering (libmspub: librevenge:list-type, text:bullet-char,
+  // style:num-format/-prefix/-suffix, text:start-value).
+  function roman(n) {
+    const t = [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']];
+    let r = '';
+    for (const [v, c] of t) while (n >= v) { r += c; n -= v; }
+    return r;
+  }
+  function letters(n) {
+    let r = '';
+    while (n > 0) { n--; r = String.fromCharCode(65 + (n % 26)) + r; n = Math.floor(n / 26); }
+    return r;
+  }
+  function listNumber(fmt, n) {
+    switch (fmt) {
+      case 'I': return roman(n);
+      case 'i': return roman(n).toLowerCase();
+      case 'A': return letters(n);
+      case 'a': return letters(n).toLowerCase();
+      case '01': return String(n).padStart(2, '0');
+      default: return String(n);
+    }
+  }
+  function listKey(p) {
+    const t = p['librevenge:list-type'];
+    if (!t) return null;
+    return t === 'unordered' ? 'u' : `o${p['style:num-format'] || '1'}${p['style:num-prefix'] || ''}${p['style:num-suffix'] || ''}`;
+  }
+
+  // Tab stops as tokens for data-tabs: position in pt, then an optional
+  // alignment letter (r right, c center, d decimal) and leader character.
+  // parseFloat() of a token still yields the position.
+  function tabToken(t) {
+    const pos = len(t['style:position']);
+    const type = t['style:type'];
+    const a = type === 'right' ? 'r' : type === 'center' ? 'c' : type === 'char' ? 'd' : '';
+    const lead = t['style:leader-text'] && t['style:leader-text'] !== ' ' ? t['style:leader-text'][0] : '';
+    return pos.toFixed(1) + (a || (lead ? 'l' : '')) + lead;
   }
 
   function bboxOf(points) {
@@ -56,6 +114,17 @@
         const x1 = len(a['svg:x1']), y1 = len(a['svg:y1']), x2 = len(a['svg:x2']), y2 = len(a['svg:y2']);
         pts.push({ x: x1, y: y1 }, { x: x2, y: y2 }, { x, y });
         d += `C${x1},${y1} ${x2},${y2} ${x},${y} `;
+      } else if (act === 'A') {
+        const rx = len(a['svg:rx']), ry = len(a['svg:ry']);
+        const rot = parseFloat(a['librevenge:rotate'] || '0') || 0;
+        const large = ['1', 'true'].includes(a['librevenge:large-arc']) ? 1 : 0;
+        const sweep = ['1', 'true'].includes(a['librevenge:sweep']) ? 1 : 0;
+        // The bbox of an arc is not just its end points: include the whole ellipse
+        // around the chord midpoint when it is a half ellipse (Publisher ellipses).
+        const prev = pts.length ? pts[pts.length - 1] : { x, y };
+        const cx = (prev.x + x) / 2, cy = (prev.y + y) / 2;
+        pts.push({ x: cx - rx, y: cy - ry }, { x: cx + rx, y: cy + ry }, { x, y });
+        d += `A${rx} ${ry} ${rot} ${large} ${sweep} ${x},${y} `; // radii space-separated so relativePath leaves them alone
       } else if (act === 'Q') {
         const x1 = len(a['svg:x1']), y1 = len(a['svg:y1']);
         pts.push({ x: x1, y: y1 }, { x, y });
@@ -83,10 +152,18 @@
     if (p['fo:font-weight'] === 'bold') css.push('font-weight:bold');
     if (p['fo:font-style'] === 'italic') css.push('font-style:italic');
     if (p['fo:color']) css.push(`color:${p['fo:color']}`);
-    if (p['style:text-underline-type'] && p['style:text-underline-type'] !== 'none') css.push('text-decoration:underline');
-    if (p['style:text-line-through-type'] && p['style:text-line-through-type'] !== 'none') css.push('text-decoration:line-through');
+    const deco = [];
+    if (p['style:text-underline-type'] && p['style:text-underline-type'] !== 'none') deco.push('underline');
+    if (p['style:text-line-through-type'] && p['style:text-line-through-type'] !== 'none') deco.push('line-through');
+    if (deco.length) css.push(`text-decoration:${deco.join(' ')}`);
     if (p['fo:text-transform']) css.push(`text-transform:${p['fo:text-transform']}`);
+    if (p['fo:font-variant'] === 'small-caps') css.push('font-variant:small-caps');
+    if (p['fo:text-shadow'] && p['fo:text-shadow'] !== 'none') css.push(`text-shadow:${p['fo:text-shadow']} rgba(0,0,0,0.5)`);
     if (p['fo:background-color']) css.push(`background-color:${p['fo:background-color']}`);
+    // Publisher tracking (character spacing). libmspub gives an approximate
+    // fo:letter-spacing; keep the raw percentage so it survives editing.
+    if (p['fo:letter-spacing']) css.push(`letter-spacing:${len(p['fo:letter-spacing']).toFixed(2)}pt`);
+    if (p['librevenge:tracking']) css.push(`--pub-tracking:${parseFloat(p['librevenge:tracking'])}`);
     const pos = p['style:text-position'];
     if (pos) {
       const parts = pos.split(/\s+/);
@@ -98,16 +175,56 @@
     return { css: css.join(';'), size: pos && size ? size * 0.67 : size };
   }
 
-  function paraStyle(p) {
+  function paraStyle(p, maxLine, size) {
     const css = [];
     const align = p['fo:text-align'];
     if (align) css.push(`text-align:${align === 'end' ? 'right' : align === 'start' ? 'left' : align}`);
-    const lh = lineHeight(p['fo:line-height']);
-    if (lh) css.push(`line-height:${lh}`);
-    for (const k of ['margin-top', 'margin-bottom', 'margin-left', 'margin-right', 'text-indent']) {
+    css.push(`line-height:${lineHeight(p['fo:line-height'], maxLine, size)}`);
+    // Publisher adds space before and space after (CSS margins between
+    // paragraphs would collapse to the larger one), so space before
+    // becomes padding.
+    if (p['fo:margin-top']) css.push(`padding-top:${len(p['fo:margin-top']).toFixed(2)}pt`);
+    for (const k of ['margin-bottom', 'margin-left', 'margin-right', 'text-indent']) {
       if (p['fo:' + k]) css.push(`${k}:${len(p['fo:' + k]).toFixed(2)}pt`);
     }
     return css.join(';');
+  }
+
+  // Dash style of a librevenge stroke, in the editor's names (dash, dot, dashdot).
+  function dashOf(st) {
+    if (st['draw:stroke'] !== 'dash') return undefined;
+    const w = len(st['svg:stroke-width'], 0.75) || 0.75;
+    const l = (v) => (String(v || '').trim().endsWith('%') ? w * parseFloat(v) / 100 : len(v));
+    if (st['draw:dots2'] && st['draw:dots1']) return 'dashdot';
+    const l1 = l(st['draw:dots1-length']);
+    return l1 && l1 <= w * 1.5 ? 'dot' : 'dash';
+  }
+
+  // Publisher WordArt (pub:wordart* properties from our libmspub): outline and
+  // shadow as text CSS. Gradient fills are kept as data only (fill2).
+  function wordArtOf(p) {
+    if (!p['pub:wordart']) return null;
+    const wa = { shape: p['pub:wordart'], fill: p['pub:wordart-fill'] || '#000000' };
+    if (p['pub:wordart-fill2']) wa.fill2 = p['pub:wordart-fill2'];
+    if (p['pub:wordart-stroke']) { wa.stroke = p['pub:wordart-stroke']; wa.strokeWidth = len(p['pub:wordart-stroke-width'], 0.75); }
+    if (p['pub:wordart-shadow']) {
+      wa.shadow = p['pub:wordart-shadow'];
+      wa.shadowDx = len(p['pub:wordart-shadow-dx'], 2); wa.shadowDy = len(p['pub:wordart-shadow-dy'], 2);
+    }
+    return wa;
+  }
+
+  function wordArtCss(wa) {
+    const css = [];
+    if (wa.stroke && wa.strokeWidth) css.push(`-webkit-text-stroke:${wa.strokeWidth.toFixed(2)}pt ${wa.stroke};paint-order:stroke fill`);
+    if (wa.shadow) css.push(`text-shadow:${wa.shadowDx.toFixed(2)}pt ${wa.shadowDy.toFixed(2)}pt 0 ${wa.shadow}`);
+    return css.join(';');
+  }
+
+  function fieldHtml(p) {
+    const t = p['librevenge:field-type'];
+    const f = t === 'text:page-count' ? '#Seiten' : '#Seite';
+    return `<span class="field" contenteditable="false" data-field="${f}">${f === '#Seite' ? '#' : '##'}</span>`;
   }
 
   function convert(events, name) {
@@ -119,6 +236,9 @@
     let nextId = 1;
     const id = () => 'o' + (nextId++);
     let master = false;
+    const mastersByName = {};
+    let table = null;
+    let listCount = {};
 
     function push(obj) {
       if (page) page.objects.push(obj);
@@ -131,10 +251,14 @@
         case 'startMasterPage':
           page = { w: len(p['svg:width'], 595), h: len(p['svg:height'], 842), objects: [] };
           master = ev.e === 'startMasterPage';
+          if (p['librevenge:master-page-name']) page.masterName = p['librevenge:master-page-name'];
           break;
         case 'endPage':
         case 'endMasterPage':
-          if (page) (master ? doc.masters : doc.pages).push(page);
+          if (page) {
+            if (master) mastersByName[page.masterName || ('M' + Object.keys(mastersByName).length)] = page;
+            else doc.pages.push(page);
+          }
           page = null;
           break;
         case 'setStyle':
@@ -143,7 +267,9 @@
         case 'polygon':
         case 'polyline':
         case 'path': {
-          const closed = ev.e === 'polygon';
+          // Publisher lines arrive as two-point polygons: draw them open.
+          const closed = ev.e === 'polygon' ? (p['svg:points'] || []).length > 2
+            : ev.e === 'path' && (p['svg:d'] || []).some((a) => a['librevenge:path-action'] === 'Z');
           const r = ev.e === 'path' ? pathFrom(p['svg:d'], false) : pathFrom(p['svg:points'], closed);
           if (style['draw:fill'] === 'bitmap' && style['draw:fill-image']) {
             const rot = parseFloat(style['librevenge:rotate'] || '0') || 0;
@@ -162,6 +288,7 @@
             vw: r.bbox.w, vh: r.bbox.h, d: relativePath(r.d, r.bbox.x, r.bbox.y),
             fill, stroke, strokeWidth: stroke === 'none' ? 0 : len(style['svg:stroke-width'], 0.75) || 0.75,
             opacity: style['draw:opacity'] ? parseFloat(style['draw:opacity']) / 100 : 1,
+            ...(stroke !== 'none' && dashOf(style) ? { dash: dashOf(style) } : {}),
           });
           break;
         }
@@ -175,10 +302,12 @@
             fill: style['draw:fill'] === 'solid' ? (style['draw:fill-color'] || '#ffffff') : 'none',
             stroke: style['draw:stroke'] === 'none' ? 'none' : (style['svg:stroke-color'] || '#000000'),
             strokeWidth: len(style['svg:stroke-width'], 0.75) || 0.75, opacity: 1,
+            ...(dashOf(style) ? { dash: dashOf(style) } : {}),
           });
           break;
         }
         case 'startText':
+          listCount = {};
           text = {
             id: id(), type: 'text',
             x: len(p['svg:x']), y: len(p['svg:y']), w: len(p['svg:width']), h: len(p['svg:height']),
@@ -188,32 +317,93 @@
             html: '',
           };
           if (p['fo:background-color']) text.fill = p['fo:background-color'];
+          if (parseInt(p['fo:column-count'], 10) > 1) {
+            text.cols = parseInt(p['fo:column-count'], 10);
+            text.colGap = len(p['fo:column-gap'], 5.67);
+          }
+          if (wordArtOf(p)) text.wordart = wordArtOf(p);
           break;
         case 'endText':
           if (text) push(text);
           text = null;
           break;
+        // Tables: the editor has no table object, so every cell becomes a text
+        // frame at its place in the grid.
+        case 'startTable': {
+          const cols = (p['librevenge:table-columns'] || []).map((c) => len(c['style:column-width']));
+          table = { x: len(p['svg:x']), y: len(p['svg:y']), cols, rows: [], rowY: 0, id: id(), spanned: [] };
+          break;
+        }
+        case 'openRow':
+          if (table) table.rows.push(len(p['librevenge:row-height']));
+          break;
+        case 'closeRow':
+          if (table) table.rowY += table.rows[table.rows.length - 1] || 0;
+          break;
+        case 'openCell': {
+          if (!table) break;
+          const c = parseInt(p['librevenge:column'], 10) || 0;
+          const r = table.rows.length - 1;
+          const cs = parseInt(p['table:number-columns-spanned'], 10) || 1;
+          const rs = parseInt(p['table:number-rows-spanned'], 10) || 1;
+          const sum = (a, from, n) => a.slice(from, from + n).reduce((t, v) => t + v, 0);
+          const cx = table.x + sum(table.cols, 0, c);
+          const ch = table.rows[r] || 0;
+          text = {
+            id: id(), type: 'text', x: cx, y: table.y + table.rowY, w: sum(table.cols, c, cs) || 36,
+            h: ch || 14, pad: [3.6, 3.6, 3.6, 3.6], valign: 'top', rot: 0, html: '',
+            table: table.id, cell: [r, c],
+          };
+          // later rows are not known yet: spanned heights are set at the end of the table
+          if (rs > 1) table.spanned.push({ o: text, r, rs });
+          break;
+        }
+        case 'closeCell':
+          if (text) push(text);
+          text = null;
+          break;
+        case 'endTable':
+          if (table) for (const sp of table.spanned) sp.o.h = table.rows.slice(sp.r, sp.r + sp.rs).reduce((t, v) => t + v, 0) || sp.o.h;
+          table = null;
+          break;
         case 'openPara': {
           if (!text) break;
-          const tabs = (p['style:tab-stops'] || []).map((t) => len(t['style:position'])).filter((v) => v > 0);
-          para = { style: paraStyle(p), tabs, body: '' };
+          const tabs = (p['style:tab-stops'] || []).filter((t) => len(t['style:position']) > 0).map(tabToken);
+          // List marker: a bullet or number, then a tab to the hanging indent.
+          let marker = '';
+          const key = listKey(p);
+          if (key) {
+            let label;
+            if (key === 'u') label = p['text:bullet-char'] || '\u2022';
+            else {
+              const start = p['text:start-value'] !== undefined ? parseInt(p['text:start-value'], 10) : null;
+              const n = start !== null && !isNaN(start) ? start : (listCount[key] || 0) + 1;
+              listCount = { [key]: n };
+              label = (p['style:num-prefix'] || '') + listNumber(p['style:num-format'], n) + (p['style:num-suffix'] || '');
+            }
+            marker = `<span class="list-marker" contenteditable="false">${esc(label)}</span><span class="tab">\t</span>`;
+          } else listCount = {};
+          para = { p, tabs, marker, body: '' };
           break;
         }
         case 'closePara':
           if (text && para) {
-            const tabsAttr = para.tabs.length ? ` data-tabs="${para.tabs.map((t) => t.toFixed(1)).join(' ')}"` : '';
+            const tabsAttr = para.tabs.length ? ` data-tabs="${para.tabs.join(' ')}"` : '';
             // The paragraph's own font size sets the minimum line height.
             const fsz = para.maxSize || para.cur;
-            const pst = para.style + (fsz ? `;font-size:${fsz.toFixed(1)}pt` : '');
-            text.html += `<p style="${pst}"${tabsAttr}>${para.body || '<br>'}</p>`;
+            const maxLine = para.maxLine || (para.curLine && para.cur ? para.curLine * para.cur : 0);
+            const pst = paraStyle(para.p, maxLine, fsz) + (fsz ? `;font-size:${fsz.toFixed(1)}pt` : '');
+            text.html += `<p style="${pst}"${tabsAttr}>${para.marker}${para.body || '<br>'}</p>`;
           }
           para = null;
           break;
         case 'openSpan':
           if (para) {
             const st = spanStyle(p);
-            para.body += `<span style="${st.css}">`;
+            const wa = text && text.wordart ? wordArtCss(text.wordart) : '';
+            para.body += `<span style="${st.css}${wa ? ';' + wa : ''}">`;
             para.cur = st.size;
+            para.curLine = fontLine(p['style:font-name'] || 'calibri');
           }
           break;
         case 'closeSpan':
@@ -224,7 +414,10 @@
             // Publisher shows merge fields as «Name»: turn them into fields.
             para.body += esc(ev.t || '').replace(/«([^«»<>]{1,60})»/g,
               (_m, f) => `<span class="field" contenteditable="false" data-field="${f.replace(/"/g, '&quot;')}">«${f}»</span>`);
-            if (para.cur && ev.t) para.maxSize = Math.max(para.maxSize || 0, para.cur);
+            if (para.cur && ev.t) {
+              para.maxSize = Math.max(para.maxSize || 0, para.cur);
+              para.maxLine = Math.max(para.maxLine || 0, para.cur * (para.curLine || 1.22));
+            }
           }
           break;
         case 'tab':
@@ -234,13 +427,30 @@
           if (para) para.body += '<br>';
           break;
         case 'field':
-          if (para) para.body += '<span class="field">#</span>';
+          if (para) para.body += fieldHtml(p);
           break;
         default:
           break;
       }
     }
     if (!doc.pages.length) doc.pages.push({ w: 595.3, h: 841.9, objects: [] });
+    // Master pages: the editor has one master. The one the first page uses
+    // becomes it; pages on another master get a copy of its objects instead.
+    const names = Object.keys(mastersByName);
+    if (names.length) {
+      const mainName = (doc.pages.find((pg) => pg.masterName && mastersByName[pg.masterName]) || {}).masterName || names[0];
+      const main = mastersByName[mainName];
+      doc.master = { w: main.w, h: main.h, objects: main.objects };
+      for (const pg of doc.pages) {
+        const m = pg.masterName ? mastersByName[pg.masterName] : null;
+        if (!m) pg.noMaster = true;
+        else if (m !== main) {
+          pg.objects = m.objects.map((o) => ({ ...o, id: id() })).concat(pg.objects);
+          pg.noMaster = true;
+        }
+      }
+    }
+    for (const pg of doc.pages) delete pg.masterName;
     return doc;
   }
 

@@ -10,13 +10,17 @@ Basis: libmspub `master` (Commit `33709dc`). Getestet mit echten Publisher-Datei
 | Zeilenumbrüche (`\r`, `\v`) innerhalb eines Absatzes erhalten | Mehrzeilige Absätze liefen vorher in eine Zeile zusammen. |
 | Tabstopps ausgeben | Tabstopps wurden gelesen, aber nie an das Ausgabeformat übergeben. Alle Einträge eines Tabstopps werden jetzt gelesen. |
 | Hoch- und Tiefstellung: nur das untere Byte auswerten | Fußnotenzeichen wie „39,90 €¹“ waren nicht hochgestellt. |
+| Leere Seiten ausgeben | Seiten ohne eigene Objekte fehlten (leeres Dokument, A5-Seite, erste Seite eines zweiseitigen Dokuments). Seitenzahl und Seitengröße bleiben jetzt erhalten. |
+| Masterseiten als eigene Masterseite ausgeben | Objekte der Masterseite wurden nur in Seiten mit eigenen Objekten kopiert. Jetzt einmal als `startMasterPage`, die Seiten verweisen per `librevenge:master-page-name` darauf. |
+| Seitenzahlfeld (Quill-Chunk `TOKN`) | Das „#“ im Text ist ein Feld, wenn `TOKN` an dieser Zeichenposition den Typ 1 (Eigenschaft 0x2201) meldet. Wird als `insertField` (`text:page-number`) ausgegeben. |
+| WordArt: Größe, Stil, Effekt | Publisher speichert keine Schriftgröße (gtextSize fehlt), der Text füllt die Form: Größe = Höhe / 1,4 (36 pt bei der Standardform). Fett/kursiv aus den gtext-Bool-Eigenschaften (0x00FF) statt immer fett. Formeffekt, Füllung, zweite Verlaufsfarbe, Kontur und Schatten als `pub:wordart*`-Eigenschaften am Textrahmen. |
+| Absatzformat „Normal“ (erste Absatzvorlage) als Vorgabe | Absätze ohne eigene Vorlage erben jetzt Zeilenabstand 1,19 sp und 6 pt Abstand nach, wie in Publisher. Zeilenabstand wird immer ausgegeben, auch 1 sp. |
+| Tabstopp-Ausrichtung und Füllzeichen | Eintrag 0x01 (unteres Byte: 0 links, 1 rechts, 2 zentriert, 3 dezimal) und 0x02 (Füllzeichen, z. B. `.`) jedes Tabstopps. |
+| Aufzählungen und Nummerierung | Block 0x57 wurde mit falschen Daten gelesen. Typ 0x17 = Aufzählungszeichen (Zeichen in 0x01, Symbol-Code), sonst Zahlenformat; Trennzeichen aus 0x58 (oberes Wort, 2 = „1.“). Ausgabe als Absatzeigenschaften `librevenge:list-type`, `text:bullet-char`, `style:num-format/-prefix/-suffix`. |
 
 ## Offene Punkte
 
-- Zeilenabstand (Publisher-Einheit „sp“) wirkt teils zu eng. Messung an der Publisher-Druckvorschau des Mitgliedsantrags (Calibri 12 pt):
-  - Absatz mit gelesenem Wert 0,8 sp: Zeilenabstand in Publisher ca. 15,3 pt (unsere Ausgabe: 80 % ≈ 11,7 pt)
-  - Absatz mit gelesenem Wert 0,5 sp: Zeilenabstand in Publisher ca. 13,0 pt (unsere Ausgabe: 50 % ≈ 7,3 pt)
-  - Das passt weder zu einem festen Faktor noch zur bisherigen Umrechnung. Vermutung: Publisher setzt eine Mindesthöhe pro Zeile, oder die Absatzformate werden noch dem falschen Absatz zugeordnet (siehe FIXME zu STSH in `parseDefaultStyle`). Weitere Referenzen nötig.
-  - 80 % ist mit Abstand der häufigste Wert in allen 57 Testdateien (1961 Absätze), also vermutlich der Publisher-Standard.
-- Art der Tabstopps (links, rechts, Dezimal) und Füllzeichen sind noch unbekannt.
-- WordArt-Effekte (Verlauf, Schatten, Formen) werden vereinfacht dargestellt.
+- Zeilenabstand: gelöst. Gemessen an Publisher-PDFs: Zeilenabstand von N sp = N × (Zeilenhöhe der Schrift) × Schriftgröße, Calibri 1,2207 em, Impact 1,2197 em; dazu 6 pt Abstand nach aus der Vorlage „Normal“. Punktwerte (Bit 0 gesetzt, Wert in 1/8 EMU) gelten exakt.
+- Tabstopps zentriert/dezimal (Werte 2/3) sind aus echten Dateien abgeleitet, aber nicht mit einer Referenzdatei geprüft.
+- WordArt-Effekte: Kontur und Schatten werden dargestellt, Formen (Bogen, Welle, …) und Verläufe nur als Daten am Objekt (`wordart.shape`, `wordart.fill2`).
+- Tabellen: Zellränder und Zellfüllungen werden noch nicht gelesen; Zellen werden als einzelne Textrahmen importiert.
