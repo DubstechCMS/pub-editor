@@ -26,5 +26,9 @@ contextBridge.exposeInMainWorld('api', {
   recoveryLoad: (id) => ipcRenderer.invoke('recovery-load', id),
   recentList: () => ipcRenderer.invoke('recent-list'),
   setTitle: (t) => ipcRenderer.send('set-title', t),
+  getFonts: () => ipcRenderer.invoke('fonts-list'),
+  downloadAllFonts: () => ipcRenderer.invoke('fonts-download-all'),
+  cancelFontDownload: () => ipcRenderer.invoke('fonts-download-cancel'),
+  onFontDownloadProgress: (cb) => ipcRenderer.on('font-download-progress', (_e, p) => cb(p)),
   onOpenRequest: (cb) => ipcRenderer.on('open-request', (_e, p) => cb(p)),
 });

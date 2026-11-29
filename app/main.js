@@ -7,6 +7,10 @@ const os = require('os');
 const { execFile } = require('child_process');
 const data = require('./data');
 const updater = require('./updater');
+const fonts = require('./fonts');
+
+// pubfont:// serves the bundled and downloaded Google Fonts (see fonts.js).
+fonts.registerScheme();
 
 let win;
 
@@ -273,6 +277,6 @@ if (!app.requestSingleInstanceLock()) {
     const f = argv.slice(1).find((a) => /\.(pub|pbe)$/i.test(a));
     if (f) win.webContents.send('open-request', f);
   });
-  app.whenReady().then(createWindow);
+  app.whenReady().then(() => { fonts.setupProtocol(); createWindow(); });
 }
 app.on('window-all-closed', () => app.quit());

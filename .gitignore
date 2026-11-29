@@ -18,4 +18,5 @@ stamp-h1
 app/node_modules/
 app/bin/
 app/dist/
+app/fonts-bundle/
 package-lock.json

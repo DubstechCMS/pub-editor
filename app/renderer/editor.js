@@ -42,6 +42,7 @@
     preview: false,
     record: 0,
     systemFonts: [],
+    googleFonts: [],
   };
 
   // ---------- document helpers ----------
@@ -719,12 +720,33 @@
     };
   }
 
+  // #print-root is hidden on screen, so fonts used only there are not loaded
+  // yet. Load them before printing, or the PDF would miss them (font-display:
+  // block even hides the text while a font loads).
+  async function loadPrintFonts() {
+    if (!document.fonts) return;
+    const root = $('#print-root');
+    if (!root) return;
+    const want = new Set();
+    for (const e of root.querySelectorAll('*')) {
+      if (!e.firstChild || e.firstChild.nodeType !== 3) continue;
+      const cs = getComputedStyle(e);
+      want.add(`${cs.fontStyle} ${cs.fontWeight} 16px ${cs.fontFamily}`);
+    }
+    const sample = root.textContent.slice(0, 2000) || 'a';
+    await Promise.race([
+      Promise.all([...want].map((f) => document.fonts.load(f, sample).catch(() => null))).then(() => document.fonts.ready),
+      new Promise((r) => setTimeout(r, 10000)),
+    ]);
+  }
+
   async function exportPdf(merge) {
     hideBackstage();
     if (merge === true && !mergeRows().length) { status('Bitte zuerst eine Datenquelle oder Nummerierung festlegen.'); return; }
     const o = await outputDialog('pdf', merge === true);
     if (!o) return;
     const first = preparePrint(o.merge, o);
+    await loadPrintFonts();
     if (api) {
       const out = await api.exportPdf({ suggestedName: state.name.replace(/\.pbe$/i, '') + '.pdf', widthIn: first.w / 72, heightIn: first.h / 72 });
       if (out) status('PDF gespeichert: ' + out);
@@ -739,6 +761,7 @@
     const o = await outputDialog('print', merge === true);
     if (!o) return;
     preparePrint(o.merge, o);
+    await loadPrintFonts();
     if (api) await api.print(); else window.print();
   }
 
@@ -1142,15 +1165,143 @@
     fs.value = size;
   }
 
-  function collectFonts() {
-    const set = new Set(FONTS.concat(state.systemFonts));
-    if (state.doc) for (const p of state.doc.pages) for (const o of p.objects) {
-      if (o.type === 'text') for (const m of (o.html || '').matchAll(/font-family:\s*'?([^;'"]+)/g)) set.add(m[1].trim());
+  // Font picker: groups "Im Dokument", Google Fonts (bundled/downloaded)
+  // and "System". Each family is listed once, in the first group it fits.
+  function docFonts() {
+    const set = new Set();
+    if (state.doc) for (const p of state.doc.pages.concat(state.doc.masters || [])) for (const o of (p.objects || [])) {
+      if (o.type === 'text') for (const m of (o.html || '').matchAll(/font-family:\s*(?:&quot;|["'])?([^;'"&,]+)/g)) set.add(m[1].trim());
     }
+    return set;
+  }
+
+  function collectFonts() {
     const fam = $('#font-family');
+    const keep = fam.value;
+    const seen = new Set();
+    const groups = [
+      ['Im Dokument', [...docFonts()], true],
+      ['Google Fonts (mitgeliefert)', state.googleFonts.filter((f) => f.source === 'bundle').map((f) => f.family), true],
+      // Up to ~1700 families: no preview font, or opening the list would load all of them.
+      ['Google Fonts (heruntergeladen)', state.googleFonts.filter((f) => f.source === 'user').map((f) => f.family), false],
+      ['System', FONTS.concat(state.systemFonts), true],
+    ];
     fam.innerHTML = '';
-    for (const f of [...set].sort()) { const op = new Option(f, f); op.style.fontFamily = `'${f}'`; fam.add(op); }
-    fam.value = 'Calibri';
+    for (const [label, list, preview] of groups) {
+      const names = [...new Set(list)].filter((f) => f && !seen.has(f.toLowerCase())).sort((a, b) => a.localeCompare(b, 'de'));
+      if (!names.length) continue;
+      const g = document.createElement('optgroup');
+      g.label = label;
+      for (const f of names) {
+        seen.add(f.toLowerCase());
+        const op = new Option(f, f);
+        if (preview) op.style.fontFamily = `'${f}'`;
+        g.appendChild(op);
+      }
+      fam.appendChild(g);
+    }
+    fam.value = keep && seen.has(keep.toLowerCase()) ? keep : 'Calibri';
+  }
+
+  // ---------- Google Fonts (offline, served by pubfont://) ----------
+
+  const cssStr = (s) => "'" + String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
+
+  // Office fonts missing on this computer render with a metric-compatible
+  // substitute (window.FONT_SUBSTITUTES, e.g. Calibri -> Carlito). A real
+  // installed font still wins through local().
+  function substituteCss() {
+    const subs = window.FONT_SUBSTITUTES;
+    if (!subs || typeof subs !== 'object') return '';
+    const installed = new Set(state.systemFonts.map((f) => f.toLowerCase()));
+    const byName = new Map(state.googleFonts.map((f) => [f.family.toLowerCase(), f]));
+    let css = '';
+    for (const [office, sub] of Object.entries(subs)) {
+      const g = byName.get(String(sub).toLowerCase());
+      if (!g || installed.has(office.toLowerCase()) || byName.has(office.toLowerCase())) continue;
+      for (const x of g.files) {
+        const w = parseInt(x.weight, 10) || 400;
+        const suffix = [w >= 600 ? 'Bold' : '', x.style === 'italic' ? 'Italic' : ''].filter(Boolean).join(' ');
+        const local = w === 400 || w === 700 || /\s/.test(x.weight) ? `local(${cssStr(suffix ? office + ' ' + suffix : office)}), ` : '';
+        css += `@font-face{font-family:${cssStr(office)};src:${local}url("${x.url}") format("truetype");font-style:${x.style};font-weight:${x.weight};font-display:block}\n`;
+      }
+    }
+    return css;
+  }
+
+  function applyFontCss(css) {
+    let st = $('#google-fonts-css');
+    if (!st) { st = document.createElement('style'); st.id = 'google-fonts-css'; document.head.appendChild(st); }
+    if (css !== undefined) st.dataset.base = css;
+    st.textContent = (st.dataset.base || '') + '\n' + substituteCss();
+  }
+
+  async function loadGoogleFonts() {
+    if (!api || !api.getFonts) return;
+    try {
+      const r = await api.getFonts();
+      state.googleFonts = r.families || [];
+      applyFontCss(r.css || '');
+      collectFonts();
+      updateRibbonState();
+    } catch (e) { /* no fonts available */ }
+  }
+
+  const mb = (n) => (n / 1048576).toLocaleString('de-DE', { maximumFractionDigits: 0 }) + ' MB';
+  const fontDl = { running: false, shown: false };
+
+  function showFontProgress(p) {
+    if (p) fontDl.last = p;
+    p = fontDl.last || { phase: 'list' };
+    const btn = $('[data-cmd="google-fonts"]');
+    const text = p.phase === 'list' ? 'Liste der Schriften wird geladen …'
+      : `${p.familiesDone} von ${p.familiesTotal} Schriftfamilien · ${mb(p.bytesDone)} von ${mb(p.bytesTotal)}`;
+    if (btn) btn.title = fontDl.running ? 'Google Fonts: ' + text : 'Alle Google Fonts herunterladen';
+    if (!fontDl.shown) { if (fontDl.running) $('#status-msg').textContent = 'Google Fonts: ' + text; return; }
+    const pct = p.bytesTotal ? Math.min(100, p.bytesDone / p.bytesTotal * 100) : 0;
+    $('#dialog .body').innerHTML = `<p>${escHtml(text)}</p><progress max="100" value="${pct.toFixed(1)}" style="width:100%"></progress>` +
+      `<p class="hint">${p.current ? escHtml(p.current) : ''}${p.failed ? ` · ${p.failed} fehlgeschlagen` : ''}</p>`;
+  }
+
+  function openFontProgress() {
+    const bd = $('#dialog-backdrop');
+    $('#dialog h2').textContent = 'Google Fonts herunterladen';
+    const bar = $('#dialog .buttons');
+    bar.innerHTML = '';
+    const hide = el('button', null, bar); hide.textContent = 'Im Hintergrund';
+    const stop = el('button', null, bar); stop.textContent = 'Abbrechen';
+    hide.addEventListener('click', () => { fontDl.shown = false; bd.hidden = true; showFontProgress(); });
+    stop.addEventListener('click', () => { stop.disabled = true; stop.textContent = 'Wird abgebrochen …'; api.cancelFontDownload(); });
+    fontDl.shown = true;
+    bd.hidden = false;
+    showFontProgress();
+  }
+
+  async function downloadGoogleFonts() {
+    if (!api || !api.downloadAllFonts) { status('Nur in der Desktop-Version verfügbar.'); return; }
+    if (fontDl.running) { openFontProgress(); return; }
+    const r = await dialog('Alle Google Fonts herunterladen', `
+      <p>Publitor lädt alle frei verfügbaren Google Fonts (etwa 1&nbsp;700 Schriftfamilien) von GitHub herunter.</p>
+      <p>Der Download ist <b>ca. 1&nbsp;GB</b> groß und kann je nach Verbindung längere Zeit dauern. Er kann abgebrochen und später fortgesetzt werden; bereits geladene Schriften bleiben erhalten.</p>
+      <p class="hint">Danach sind die Schriften ohne Internet verfügbar und werden in PDF-Dateien eingebettet.</p>`,
+    ['Herunterladen', 'Abbrechen']);
+    if (r !== 0) return;
+    fontDl.running = true;
+    fontDl.last = null;
+    openFontProgress();
+    let res;
+    try { res = await api.downloadAllFonts(); } catch (e) { res = { phase: 'error', error: e.message }; }
+    fontDl.running = false;
+    if (fontDl.shown) { fontDl.shown = false; $('#dialog-backdrop').hidden = true; }
+    showFontProgress();
+    $('#status-msg').textContent = '';
+    await loadGoogleFonts();
+    renderAll();
+    const n = state.googleFonts.filter((f) => f.source === 'user').length;
+    const msg = res.phase === 'done' ? `<p>Fertig: ${n} Schriftfamilien sind jetzt verfügbar.</p>`
+      : res.phase === 'cancelled' ? `<p>Abgebrochen. ${n} Schriftfamilien sind bereits verfügbar; ein erneuter Start setzt den Download fort.</p>`
+        : `<p>Der Download ist fehlgeschlagen${res.error ? ': ' + escHtml(res.error) : ''}.</p><p>${n} Schriftfamilien sind verfügbar. Ein erneuter Start setzt den Download fort.</p>`;
+    await dialog('Google Fonts', msg + (res.failed ? `<p class="hint">${res.failed} Schriftfamilien konnten nicht geladen werden.</p>` : ''), ['OK']);
   }
 
   function applyColor(kind, color) {
@@ -1506,6 +1657,7 @@
         if (opts.pdf) {
           state.doc = d; state.preview = false;
           const first = preparePrint(false);
+          await loadPrintFonts();
           await api.pdfToFile(await api.batchTarget(f, src, out, '.pdf'), first.w / 72, first.h / 72);
         }
       } catch (e) {
@@ -1603,6 +1755,7 @@
       state.doc.pages.splice(state.page + 1, 0, copy); state.page++; renderAll();
     },
     'page-size': pageSizeDialog,
+    'google-fonts': downloadGoogleFonts,
     'batch-convert': batchConvert,
     duplicate: duplicateSelected,
     shortcuts: () => { hideBackstage(); showShortcuts(); },
@@ -1953,7 +2106,9 @@
 
     $('#merge-field').addEventListener('change', (e) => { const v = e.target.value; e.target.value = ''; if (v) insertField(v); });
     if (api) {
-      api.listFonts().then((f) => { state.systemFonts = f || []; collectFonts(); updateRibbonState(); }).catch(() => {});
+      api.listFonts().then((f) => { state.systemFonts = f || []; applyFontCss(); collectFonts(); updateRibbonState(); }).catch(() => {});
+      loadGoogleFonts();
+      if (api.onFontDownloadProgress) api.onFontDownloadProgress((p) => showFontProgress(p));
       api.version().then((v) => { $('#app-version').textContent = 'Version ' + v; }).catch(() => {});
     }
     $('#font-family').addEventListener('change', (e) => { exec('fontName', e.target.value); });
@@ -2088,6 +2243,6 @@
     }
   }
 
-  window.pubEditor = { state, commands, confirmUnsaved, startEditing: (id) => startEditing(findObj(id)), select, finishEditing, gotoPage, setZoom, newFromTemplate, preparePrint, extractAssets, autoSave };
+  window.pubEditor = { state, commands, confirmUnsaved, startEditing: (id) => startEditing(findObj(id)), select, finishEditing, gotoPage, setZoom, newFromTemplate, preparePrint, extractAssets, autoSave, loadGoogleFonts, collectFonts, loadPrintFonts };
   init();
 })();
