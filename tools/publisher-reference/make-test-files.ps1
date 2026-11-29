@@ -3,7 +3,9 @@
 param([string]$Ziel = (Join-Path $env:USERPROFILE 'Desktop\Publitor-Referenz\Tests'))
 
 New-Item -ItemType Directory -Force -Path $Ziel | Out-Null
-$pub = New-Object -ComObject Publisher.Application
+# Use the Publisher window that is already open (a new hidden instance can hang on a start dialog).
+try { $pub = [System.Runtime.InteropServices.Marshal]::GetActiveObject('Publisher.Application') }
+catch { Write-Host 'Bitte zuerst Publisher normal starten (leere Publikation), dann dieses Skript erneut ausfuehren.' -ForegroundColor Yellow; exit 1 }
 $log = Join-Path $Ziel 'protokoll.txt'
 "Publisher-Version: $($pub.Version) $($pub.Build)" | Out-File $log -Encoding utf8
 
