@@ -16,7 +16,6 @@ function Test($name, [scriptblock]$machen) {
     $seite = $doc.Pages.Item(1)
     & $machen $doc $seite
     $doc.SaveAs((Join-Path $Ziel "$name.pub"))
-    $doc.ExportAsFixedFormat(2, (Join-Path $Ziel "$name.pdf"))
     $doc.Close()
     "OK     $name" | Out-File $log -Append -Encoding utf8
   } catch {
@@ -89,7 +88,6 @@ Test '82-zwei-seiten' { param($d, $p) $d.Pages.Add(1, 1) | Out-Null; Box $d.Page
 # Seitengroesse
 Test '90-seite-a5' { param($d, $p) $d.PageSetup.PageWidth = 419.5; $d.PageSetup.PageHeight = 595.3 }
 
-$pub.Quit()
 [System.Runtime.InteropServices.Marshal]::ReleaseComObject($pub) | Out-Null
 Write-Host ""
 Write-Host "Fertig. Dateien in $Ziel (Details in protokoll.txt)." -ForegroundColor Green
