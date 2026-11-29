@@ -221,7 +221,9 @@
           break;
         case 'text':
           if (para) {
-            para.body += esc(ev.t || '');
+            // Publisher shows merge fields as «Name»: turn them into fields.
+            para.body += esc(ev.t || '').replace(/«([^«»<>]{1,60})»/g,
+              (_m, f) => `<span class="field" contenteditable="false" data-field="${f.replace(/"/g, '&quot;')}">«${f}»</span>`);
             if (para.cur && ev.t) para.maxSize = Math.max(para.maxSize || 0, para.cur);
           }
           break;

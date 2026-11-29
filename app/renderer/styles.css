@@ -128,3 +128,25 @@ body.tool-active .page.interactive, body.tool-active .page.interactive .obj { cu
   #print-root .page:last-child { break-after: auto; page-break-after: auto; }
   #print-root .guides { display: none; }
 }
+
+/* merge fields */
+.obj.text .content .field { background: rgba(43,123,214,.14); border-radius: 2px; }
+body.merge-preview .obj.text .content .field, #print-root .field { background: none; }
+#print-root .field { background: none !important; }
+.muted { color: #777; font-size: 11px; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#merge-field { width: 170px; }
+#merge-record { min-width: 70px; text-align: center; }
+#backstage h1 small { font-size: 14px; color: #777; }
+
+/* dialogs */
+#dialog-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.3); display: flex; align-items: center; justify-content: center; z-index: 100; }
+#dialog-backdrop[hidden] { display: none; }
+#dialog { background: #fff; min-width: 360px; max-width: 520px; box-shadow: 0 8px 30px rgba(0,0,0,.35); border-top: 4px solid var(--accent); }
+#dialog h2 { font-size: 15px; font-weight: 600; margin: 0; padding: 14px 18px 6px; }
+#dialog .body { padding: 6px 18px 12px; line-height: 1.5; }
+#dialog .body label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 6px 0; }
+#dialog .body input, #dialog .body select { font: inherit; padding: 3px 5px; border: 1px solid #bbb; width: 180px; }
+#dialog .body .hint { color: #666; font-size: 11px; margin-top: 8px; }
+#dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 18px 14px; background: #f5f5f5; }
+#dialog .buttons button { min-width: 84px; padding: 5px 12px; border: 1px solid #aaa; background: #fff; cursor: pointer; }
+#dialog .buttons button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }

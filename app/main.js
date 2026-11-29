@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { execFile } = require('child_process');
+const data = require('./data');
 
 let win;
 
@@ -57,6 +58,14 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js') },
   });
   Menu.setApplicationMenu(null);
+  let closing = false;
+  win.on('close', async (e) => {
+    if (closing) return;
+    e.preventDefault();
+    let ok = true;
+    try { ok = await win.webContents.executeJavaScript('window.pubEditor ? window.pubEditor.confirmUnsaved() : true'); } catch (_) { ok = true; }
+    if (ok) { closing = true; win.close(); }
+  });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   const fileArg = process.argv.slice(1).find((a) => /\.(pub|pbe)$/i.test(a));
   if (fileArg) win.webContents.once('did-finish-load', () => win.webContents.send('open-request', fileArg));
@@ -121,6 +130,33 @@ ipcMain.handle('export-pdf', async (_e, { suggestedName, widthIn, heightIn }) =>
 ipcMain.handle('print', () => new Promise((resolve) => {
   win.webContents.print({ printBackground: true }, (ok) => resolve(ok));
 }));
+
+ipcMain.handle('ask-save', async (_e, name) => {
+  const r = await dialog.showMessageBox(win, {
+    type: 'question',
+    buttons: ['Speichern', 'Nicht speichern', 'Abbrechen'],
+    defaultId: 0,
+    cancelId: 2,
+    title: 'pub-editor',
+    message: `Möchten Sie die Änderungen an „${name}“ speichern?`,
+  });
+  return r.response;
+});
+
+ipcMain.handle('list-fonts', () => data.listFonts());
+
+ipcMain.handle('load-data', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    properties: ['openFile'],
+    filters: [
+      { name: 'Datenquellen', extensions: ['xlsx', 'csv', 'txt', 'mdb', 'accdb'] },
+    ],
+  });
+  if (r.canceled || !r.filePaths.length) return null;
+  return data.loadTables(r.filePaths[0]);
+});
+
+ipcMain.handle('app-version', () => app.getVersion());
 
 ipcMain.on('set-title', (_e, t) => win && win.setTitle(t));
 

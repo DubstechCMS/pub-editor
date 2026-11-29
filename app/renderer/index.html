@@ -23,6 +23,7 @@
     <button class="tab active" data-tab="home">Start</button>
     <button class="tab" data-tab="insert">Einfügen</button>
     <button class="tab" data-tab="layout">Seitenentwurf</button>
+    <button class="tab" data-tab="mail">Sendungen</button>
     <button class="tab" data-tab="view">Ansicht</button>
   </nav>
 
@@ -144,6 +145,42 @@
       </div>
     </div>
 
+    <div class="panel" data-panel="mail">
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="merge-numbers"><i class="ic ic-numbers"></i><span>Nummerierung</span></button>
+          <button class="big" data-cmd="merge-load"><i class="ic ic-table"></i><span>Datenquelle<br>laden</span></button>
+          <button class="big" data-cmd="merge-clear"><i class="ic ic-delete"></i><span>Datenquelle<br>entfernen</span></button>
+        </div>
+        <label>Empfänger</label>
+      </div>
+      <div class="group">
+        <div class="col">
+          <select id="merge-field" title="Feld einfügen"><option value="">Feld einfügen …</option></select>
+          <span id="merge-source" class="muted">Keine Datenquelle</span>
+        </div>
+        <label>Felder</label>
+      </div>
+      <div class="group">
+        <div class="col">
+          <button data-cmd="merge-preview" id="merge-preview-btn"><i class="ic ic-zoompage"></i>Vorschau</button>
+          <div class="row">
+            <button data-cmd="merge-prev" title="Vorheriger Datensatz">◀</button>
+            <span id="merge-record">–</span>
+            <button data-cmd="merge-next" title="Nächster Datensatz">▶</button>
+          </div>
+        </div>
+        <label>Vorschau</label>
+      </div>
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="merge-pdf"><i class="ic ic-pdf"></i><span>Seriendruck<br>als PDF</span></button>
+          <button class="big" data-cmd="merge-print"><i class="ic ic-print"></i><span>Seriendruck<br>drucken</span></button>
+        </div>
+        <label>Fertigstellen</label>
+      </div>
+    </div>
+
     <div class="panel" data-panel="view">
       <div class="group">
         <div class="row">
@@ -167,7 +204,7 @@
       <button data-cmd="print">Drucken</button>
     </aside>
     <main>
-      <h1>pub-editor</h1>
+      <h1>pub-editor <small id="app-version"></small></h1>
       <p>Öffnet Publisher-Dateien (<code>.pub</code>) und speichert im offenen Format <code>.pbe</code>.</p>
       <div class="cards">
         <button data-cmd="open" class="card"><i class="ic ic-open"></i><b>Öffnen</b><span>.pub- oder .pbe-Datei</span></button>
@@ -198,6 +235,8 @@
     <span id="zoom-label">100 %</span>
   </footer>
 </div>
+<div id="dialog-backdrop" hidden><div id="dialog"><h2></h2><div class="body"></div><div class="buttons"></div></div></div>
+<input type="file" id="data-input" accept=".csv,.txt" hidden>
 <input type="file" id="file-input" accept=".pbe,.json" hidden>
 <input type="file" id="image-input" accept="image/*" hidden>
 <div id="print-root"></div>

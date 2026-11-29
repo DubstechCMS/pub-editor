@@ -25,6 +25,9 @@
     redo: [],
     tool: null,
     clipboard: null,
+    preview: false,
+    record: 0,
+    systemFonts: [],
   };
 
   // ---------- document helpers ----------
@@ -221,6 +224,57 @@
     return null;
   }
 
+  // ---------- mail merge ----------
+
+  function mergeRows() {
+    const m = state.doc && state.doc.merge;
+    return m && m.rows ? m.rows : [];
+  }
+
+  // Field names in document order (first occurrence).
+  function docFields() {
+    const names = [];
+    for (const p of state.doc.pages) for (const o of p.objects) {
+      if (o.type !== 'text') continue;
+      for (const m of (o.html || '').matchAll(/data-field="([^"]*)"/g)) {
+        const n = m[1].replace(/&quot;/g, '"');
+        if (!names.includes(n)) names.push(n);
+      }
+    }
+    return names;
+  }
+
+  function fillFields(root, record) {
+    for (const f of $$('.field', root)) {
+      const name = f.dataset.field;
+      f.textContent = record ? (record[name] ?? '') : `«${name}»`;
+    }
+  }
+
+  function placeholderHtml(c) {
+    const clone = c.cloneNode(true);
+    fillFields(clone, null);
+    return clone.innerHTML;
+  }
+
+  function previewRecord() {
+    const rows = mergeRows();
+    return state.preview && rows.length ? rows[Math.min(state.record, rows.length - 1)] : null;
+  }
+
+  function updateMergeUi() {
+    const m = state.doc && state.doc.merge;
+    const rows = mergeRows();
+    $('#merge-source').textContent = m ? `${m.name} (${rows.length} Datensätze)` : 'Keine Datenquelle';
+    $('#merge-record').textContent = rows.length ? `${Math.min(state.record, rows.length - 1) + 1} / ${rows.length}` : '–';
+    $('#merge-preview-btn').classList.toggle('on', state.preview);
+    document.body.classList.toggle('merge-preview', state.preview);
+    const sel = $('#merge-field');
+    const cols = new Set([...(m ? m.columns : []), ...(state.doc ? docFields() : [])]);
+    sel.innerHTML = '<option value="">Feld einfügen …</option>';
+    for (const c of cols) sel.add(new Option(c, c));
+  }
+
   function renderCanvas() {
     const canvas = $('#canvas');
     canvas.innerHTML = '';
@@ -231,8 +285,10 @@
     canvas.appendChild(p);
     const sel = el('div', null, p); sel.id = 'selection'; sel.hidden = true;
     for (const h of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) { const hd = el('div', 'h', sel); hd.dataset.h = h; }
+    fillFields(p, previewRecord());
     layoutTabs(p);
     updateSelection();
+    updateMergeUi();
     $('#status-page').textContent = `Seite ${state.page + 1} von ${state.doc.pages.length}`;
   }
 
@@ -345,6 +401,7 @@
 
   async function openFile() {
     hideBackstage();
+    if (!(await confirmUnsaved())) return;
     if (api) {
       try { loadResult(await api.openFile()); } catch (e) { status('Öffnen fehlgeschlagen: ' + e.message); }
     } else {
@@ -362,7 +419,7 @@
     const data = serialize();
     if (api) {
       const r = await api.saveFile(data, asNew ? null : state.path);
-      if (!r) return;
+      if (!r) return false;
       state.path = r.path; state.name = r.name;
     } else {
       const a = el('a');
@@ -373,13 +430,34 @@
     state.dirty = false;
     updateTitle();
     status('Gespeichert.');
+    return true;
   }
 
-  function preparePrint() {
+  // Ask before throwing away unsaved changes. Resolves true when it is ok to continue.
+  async function confirmUnsaved() {
+    if (state.editing) finishEditing();
+    if (!state.dirty) return true;
+    let choice;
+    if (api) choice = await api.askSave(state.name);
+    else choice = await dialog('Änderungen speichern?', `<p>Möchten Sie die Änderungen an „${escHtml(state.name)}“ speichern?</p>`,
+      ['Speichern', 'Nicht speichern', 'Abbrechen']);
+    if (choice === 0) return save(false);
+    return choice === 1;
+  }
+
+  // merge: print the whole document once per data record.
+  function preparePrint(merge) {
     if (state.editing) finishEditing();
     const root = $('#print-root');
     root.innerHTML = '';
-    for (const page of state.doc.pages) root.appendChild(renderPage(page, 1, false));
+    const records = merge ? mergeRows() : [previewRecord()];
+    for (const rec of records) {
+      for (const page of state.doc.pages) {
+        const pg = renderPage(page, 1, false);
+        fillFields(pg, rec);
+        root.appendChild(pg);
+      }
+    }
     const first = state.doc.pages[0];
     let st = $('#page-size-style');
     if (!st) { st = el('style', null, document.head); st.id = 'page-size-style'; }
@@ -390,9 +468,10 @@
     return first;
   }
 
-  async function exportPdf() {
+  async function exportPdf(merge) {
     hideBackstage();
-    const first = preparePrint();
+    if (merge === true && !mergeRows().length) { status('Bitte zuerst eine Datenquelle oder Nummerierung festlegen.'); return; }
+    const first = preparePrint(merge === true);
     if (api) {
       const out = await api.exportPdf({ suggestedName: state.name.replace(/\.pbe$/i, '') + '.pdf', widthIn: first.w / 72, heightIn: first.h / 72 });
       if (out) status('PDF gespeichert: ' + out);
@@ -401,9 +480,10 @@
     }
   }
 
-  async function print() {
+  async function print(merge) {
     hideBackstage();
-    preparePrint();
+    if (merge === true && !mergeRows().length) { status('Bitte zuerst eine Datenquelle oder Nummerierung festlegen.'); return; }
+    preparePrint(merge === true);
     if (api) await api.print(); else window.print();
   }
 
@@ -451,7 +531,7 @@
       const c = $('.content', d);
       c.contentEditable = 'false';
       d.classList.remove('editing');
-      const html = c.innerHTML;
+      const html = placeholderHtml(c);
       if (html !== state.editStart) {
         state.undo.push(state.editSnap);
         state.redo = [];
@@ -611,7 +691,8 @@
     fn(c);
     c.contentEditable = 'false';
     s.removeAllRanges();
-    o.html = c.innerHTML;
+    o.html = placeholderHtml(c);
+    fillFields(c, previewRecord());
     layoutTabs(d);
     renderThumbs();
     return true;
@@ -650,7 +731,7 @@
   }
 
   function collectFonts() {
-    const set = new Set(FONTS);
+    const set = new Set(FONTS.concat(state.systemFonts));
     if (state.doc) for (const p of state.doc.pages) for (const o of p.objects) {
       if (o.type === 'text') for (const m of (o.html || '').matchAll(/font-family:\s*'?([^;'"]+)/g)) set.add(m[1].trim());
     }
@@ -744,12 +825,20 @@
   }
 
   const commands = {
-    new: () => { hideBackstage(); loadDoc(newDoc(), 'Unbenannt.pbe', null); },
+    new: async () => { hideBackstage(); if (await confirmUnsaved()) loadDoc(newDoc(), 'Unbenannt.pbe', null); },
     open: openFile,
     save: () => save(false),
     'save-as': () => save(true),
-    'export-pdf': exportPdf,
-    print,
+    'export-pdf': () => exportPdf(false),
+    print: () => print(false),
+    'merge-numbers': mergeNumbers,
+    'merge-load': mergeLoad,
+    'merge-clear': () => { if (!state.doc.merge) return; checkpoint(); delete state.doc.merge; state.preview = false; renderCanvas(); },
+    'merge-preview': () => { state.preview = !state.preview; renderCanvas(); renderThumbs(); },
+    'merge-prev': () => { if (state.record > 0) { state.record--; state.preview = true; renderCanvas(); } },
+    'merge-next': () => { if (state.record < mergeRows().length - 1) { state.record++; state.preview = true; renderCanvas(); } },
+    'merge-pdf': () => exportPdf(true),
+    'merge-print': () => print(true),
     undo, redo,
     'backstage-close': hideBackstage,
     cut: () => { if (!copySelected(true)) document.execCommand('cut'); },
@@ -796,6 +885,127 @@
     'zoom-in': () => setZoom(state.zoom * 1.1),
     'zoom-out': () => setZoom(state.zoom / 1.1),
   };
+
+  function escHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  // Small modal dialog. Resolves with the index of the pressed button
+  // (the last button and Escape count as cancel).
+  function dialog(title, bodyHtml, buttons, onOpen) {
+    return new Promise((resolve) => {
+      const bd = $('#dialog-backdrop');
+      $('#dialog h2').textContent = title;
+      $('#dialog .body').innerHTML = bodyHtml;
+      const bar = $('#dialog .buttons');
+      bar.innerHTML = '';
+      const close = (i) => { bd.hidden = true; window.removeEventListener('keydown', onKey, true); resolve(i); };
+      const onKey = (e) => {
+        if (e.key === 'Escape') { e.stopPropagation(); close(buttons.length - 1); }
+        if (e.key === 'Enter' && e.target.tagName !== 'SELECT') { e.stopPropagation(); e.preventDefault(); close(0); }
+      };
+      buttons.forEach((b, i) => {
+        const btn = el('button', i === 0 ? 'primary' : '', bar);
+        btn.textContent = b;
+        btn.addEventListener('click', () => close(i));
+      });
+      window.addEventListener('keydown', onKey, true);
+      bd.hidden = false;
+      if (onOpen) onOpen($('#dialog .body'));
+      const first = $('#dialog .body input, #dialog .body select') || $('#dialog .buttons button');
+      if (first) first.focus();
+    });
+  }
+
+  function setMerge(m) {
+    checkpoint();
+    state.doc.merge = m;
+    state.record = 0;
+    state.preview = true;
+    renderCanvas();
+    renderThumbs();
+    status(`${m.rows.length} Datensätze bereit.`);
+  }
+
+  // Numbering for tickets: every field in the document gets the next number,
+  // so a sheet with fields «1er» … «0er» gets ten consecutive numbers.
+  async function mergeNumbers() {
+    let fields = docFields();
+    if (!fields.length) fields = ['Nummer'];
+    const body = `
+      <label>Erste Nummer <input id="n-from" type="number" value="1"></label>
+      <label>Letzte Nummer <input id="n-to" type="number" value="100"></label>
+      <label>Stellen (z. B. 3 → 001) <input id="n-digits" type="number" min="1" max="8" value="3"></label>
+      <label>Text davor <input id="n-prefix" type="text" value=""></label>
+      <div class="hint">${fields.length > 1 ? `Felder pro Durchgang: ${fields.map(escHtml).join(', ')}. Jedes Feld bekommt die nächste Nummer.` : `Die Nummer wird in das Feld «${escHtml(fields[0])}» eingesetzt. Fügen Sie es bei Bedarf über „Feld einfügen“ ein.`}</div>`;
+    let vals;
+    const r = await dialog('Nummerierung', body, ['OK', 'Abbrechen'], () => {});
+    if (r !== 0) return;
+    vals = { from: +$('#n-from').value, to: +$('#n-to').value, digits: +$('#n-digits').value || 1, prefix: $('#n-prefix').value };
+    if (!(vals.to >= vals.from)) { status('Die letzte Nummer muss größer sein als die erste.'); return; }
+    const rows = [];
+    let n = vals.from;
+    while (n <= vals.to) {
+      const row = {};
+      for (const f of fields) {
+        row[f] = n <= vals.to ? vals.prefix + String(n).padStart(vals.digits, '0') : '';
+        n++;
+      }
+      rows.push(row);
+    }
+    setMerge({ type: 'numbers', name: `Nummern ${vals.from}–${vals.to}`, columns: fields, rows, settings: vals });
+  }
+
+  async function mergeLoad() {
+    let res;
+    if (api) {
+      try { res = await api.loadData(); } catch (e) { status('Datenquelle konnte nicht gelesen werden: ' + e.message); return; }
+    } else {
+      res = await new Promise((resolve) => {
+        const inp = $('#data-input');
+        inp.onchange = async () => {
+          const f = inp.files[0]; inp.value = '';
+          if (!f) return resolve(null);
+          const text = await f.text();
+          const rows = text.split(/\r?\n/).filter(Boolean).map((l) => l.split(/[;,\t]/));
+          const cols = rows[0];
+          resolve({ name: f.name, tables: [{ name: f.name, columns: cols, rows: rows.slice(1).map((r) => Object.fromEntries(cols.map((c, i) => [c, r[i] || '']))) }] });
+        };
+        inp.click();
+      });
+    }
+    if (!res) return;
+    let table = res.tables.filter((t) => t.rows.length)[0] || res.tables[0];
+    if (!table) { status('Die Datei enthält keine Daten.'); return; }
+    if (res.tables.length > 1) {
+      const opts = res.tables.map((t, i) => `<option value="${i}">${escHtml(t.name)} (${t.rows.length})</option>`).join('');
+      const r = await dialog('Tabelle wählen', `<label>Tabelle <select id="t-pick">${opts}</select></label>`, ['OK', 'Abbrechen'], (b) => { $('select', b).value = res.tables.indexOf(table); });
+      if (r !== 0) return;
+      table = res.tables[+$('#t-pick').value];
+    }
+    setMerge({ type: 'table', name: res.name + (res.tables.length > 1 ? ' – ' + table.name : ''), columns: table.columns, rows: table.rows });
+    const missing = docFields().filter((f) => !table.columns.includes(f));
+    if (missing.length) status('Diese Felder fehlen in der Datenquelle: ' + missing.join(', '));
+  }
+
+  function insertField(name) {
+    const o = state.selected && findObj(state.selected);
+    if (!o || o.type !== 'text') { status('Bitte zuerst in ein Textfeld klicken.'); return; }
+    if (state.editing === o.id) {
+      const c = $('.content', objEl(o.id));
+      c.focus();
+      if (state.lastRange && c.contains(state.lastRange.startContainer)) {
+        const s = getSelection(); s.removeAllRanges(); s.addRange(state.lastRange);
+      }
+    } else {
+      startEditing(o);
+      const c = $('.content', objEl(o.id));
+      const r = document.createRange(); r.selectNodeContents(c); r.collapse(false);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    }
+    document.execCommand('insertHTML', false, `<span class="field" contenteditable="false" data-field="${escHtml(name)}">«${escHtml(name)}»</span>&#8203;`);
+    fillFields(objEl(o.id), previewRecord());
+  }
 
   function setValign(v) {
     const o = state.selected && findObj(state.selected);
@@ -846,6 +1056,11 @@
       $$('#ribbon .panel').forEach((p) => p.classList.toggle('active', p.dataset.panel === t.dataset.tab));
     }));
 
+    $('#merge-field').addEventListener('change', (e) => { const v = e.target.value; e.target.value = ''; if (v) insertField(v); });
+    if (api) {
+      api.listFonts().then((f) => { state.systemFonts = f || []; collectFonts(); updateRibbonState(); }).catch(() => {});
+      api.version().then((v) => { $('#app-version').textContent = 'Version ' + v; }).catch(() => {});
+    }
     $('#font-family').addEventListener('change', (e) => { exec('fontName', e.target.value); });
     fs.addEventListener('change', (e) => setFontSize(parseFloat(e.target.value)));
     $('#font-color').addEventListener('input', (e) => exec('foreColor', e.target.value));
@@ -862,7 +1077,13 @@
     wrap.addEventListener('dblclick', onDblClick);
     wrap.addEventListener('wheel', (e) => { if (e.ctrlKey) { e.preventDefault(); setZoom(state.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1)); } }, { passive: false });
     wrap.addEventListener('input', (e) => { const d = e.target.closest('.obj'); if (d) layoutTabs(d); });
-    document.addEventListener('selectionchange', () => { if (state.editing) updateRibbonState(); });
+    document.addEventListener('selectionchange', () => {
+      if (!state.editing) return;
+      const sel = getSelection();
+      const d = objEl(state.editing);
+      if (sel.rangeCount && d && d.contains(sel.anchorNode)) state.lastRange = sel.getRangeAt(0).cloneRange();
+      updateRibbonState();
+    });
 
     $('#thumbs').addEventListener('contextmenu', (e) => { e.preventDefault(); if (state.doc.pages.length > 1 && confirm('Diese Seite löschen?')) deletePage(); });
 
@@ -937,6 +1158,6 @@
     }
   }
 
-  window.pubEditor = { state, commands, startEditing: (id) => startEditing(findObj(id)), select, finishEditing, gotoPage, setZoom };
+  window.pubEditor = { state, commands, confirmUnsaved, startEditing: (id) => startEditing(findObj(id)), select, finishEditing, gotoPage, setZoom };
   init();
 })();
