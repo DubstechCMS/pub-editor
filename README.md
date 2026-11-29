@@ -1,4 +1,4 @@
-# pub-editor (Arbeitstitel)
+# Publitor
 
 Kostenloses DTP-Programm für Windows, das Microsoft-Publisher-Dateien (`.pub`) öffnet und bearbeitet.
 

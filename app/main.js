@@ -1,4 +1,4 @@
-// pub-editor main process: window, file dialogs, .pub import via pub2json,
+// Publitor main process: window, file dialogs, .pub import via pub2json,
 // PDF export and printing.
 const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron');
 const path = require('path');
@@ -75,9 +75,23 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1400,
     height: 900,
-    title: 'pub-editor',
+    title: 'Publitor',
     backgroundColor: '#e9e9e9',
-    webPreferences: { preload: path.join(__dirname, 'preload.js') },
+    icon: path.join(__dirname, 'renderer', 'icon.png'),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), spellcheck: true },
+  });
+  // German spell checking in text boxes, with suggestions on right click.
+  try { win.webContents.session.setSpellCheckerLanguages(['de-DE']); } catch (e) { /* Windows uses the system languages */ }
+  win.webContents.on('context-menu', (event, params) => {
+    if (!params.isEditable) return;
+    const items = [];
+    for (const s of params.dictionarySuggestions.slice(0, 6)) items.push({ label: s, click: () => win.webContents.replaceMisspelling(s) });
+    if (params.misspelledWord) {
+      if (!items.length) items.push({ label: 'Keine Vorschläge', enabled: false });
+      items.push({ type: 'separator' }, { label: 'Zum Wörterbuch hinzufügen', click: () => win.webContents.session.addWordToSpellCheckerDictionary(params.misspelledWord) }, { type: 'separator' });
+    }
+    items.push({ label: 'Ausschneiden', role: 'cut' }, { label: 'Kopieren', role: 'copy' }, { label: 'Einfügen', role: 'paste' });
+    Menu.buildFromTemplate(items).popup({ window: win });
   });
   Menu.setApplicationMenu(null);
   let closing = false;
@@ -100,7 +114,7 @@ ipcMain.handle('open-file', async () => {
     filters: [
       { name: 'Alle unterstützten Dateien', extensions: ['pub', 'pbe'] },
       { name: 'Publisher-Dateien', extensions: ['pub'] },
-      { name: 'pub-editor-Dokumente', extensions: ['pbe'] },
+      { name: 'Publitor-Dokumente', extensions: ['pbe'] },
     ],
   });
   if (r.canceled || !r.filePaths.length) return null;
@@ -145,7 +159,7 @@ ipcMain.handle('save-file', async (_e, data, current) => {
   let target = current;
   if (!target) {
     const r = await dialog.showSaveDialog(win, {
-      filters: [{ name: 'pub-editor-Dokument', extensions: ['pbe'] }],
+      filters: [{ name: 'Publitor-Dokument', extensions: ['pbe'] }],
     });
     if (r.canceled || !r.filePath) return null;
     target = r.filePath;
@@ -193,7 +207,7 @@ ipcMain.handle('ask-save', async (_e, name) => {
     buttons: ['Speichern', 'Nicht speichern', 'Abbrechen'],
     defaultId: 0,
     cancelId: 2,
-    title: 'pub-editor',
+    title: 'Publitor',
     message: `Möchten Sie die Änderungen an „${name}“ speichern?`,
   });
   return r.response;
@@ -244,6 +258,9 @@ ipcMain.handle('recovery-load', (_e, id) => fs.readFileSync(path.join(recoveryDi
 ipcMain.handle('check-updates', () => updater.check(win, true));
 
 ipcMain.on('set-title', (_e, t) => win && win.setTitle(t));
+
+// Keep the settings folder from before the rename (recent files, backups).
+app.setPath('userData', path.join(app.getPath('appData'), 'pub-editor'));
 
 // One window only: opening another file hands it to the running program.
 if (!app.requestSingleInstanceLock()) {

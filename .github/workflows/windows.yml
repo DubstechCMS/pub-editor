@@ -81,7 +81,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version.outputs.v }}
-          name: pub-editor ${{ steps.version.outputs.v }}
+          name: Publitor ${{ steps.version.outputs.v }}
           target_commitish: ${{ github.sha }}
           # latest.yml and the blockmap are read by the built-in updater
           files: |
@@ -90,5 +90,5 @@ jobs:
             app/dist/latest.yml
           prerelease: ${{ startsWith(steps.version.outputs.v, '0.') }}
           body: |
-            Testversion für Windows. Herunterladen, `pub-editor Setup ….exe` starten und installieren.
+            Testversion für Windows. Herunterladen, `Publitor-Setup-….exe` starten und installieren.
             Windows zeigt beim ersten Start evtl. „Der Computer wurde durch Windows geschützt“: auf „Weitere Informationen“ und dann „Trotzdem ausführen“ klicken (das Programm ist noch nicht signiert).

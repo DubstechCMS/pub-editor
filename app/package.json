@@ -1,7 +1,7 @@
 {
   "name": "pub-editor",
-  "productName": "pub-editor",
-  "version": "0.8.0",
+  "productName": "Publitor",
+  "version": "0.9.0",
   "description": "Kostenloses DTP-Programm, das .pub-Dateien öffnet und bearbeitet",
   "main": "main.js",
   "scripts": {
@@ -14,7 +14,7 @@
   },
   "build": {
     "appId": "io.github.dubstechcms.pubeditor",
-    "productName": "pub-editor",
+    "productName": "Publitor",
     "files": [
       "main.js",
       "preload.js",
@@ -32,23 +32,29 @@
       {
         "ext": "pub",
         "name": "Publisher-Datei",
-        "role": "Editor"
+        "role": "Editor",
+        "icon": "build/icon.ico"
       },
       {
         "ext": "pbe",
-        "name": "pub-editor-Dokument",
-        "role": "Editor"
+        "name": "Publitor-Dokument",
+        "role": "Editor",
+        "icon": "build/icon.ico"
       }
     ],
     "win": {
-      "target": "nsis"
+      "target": "nsis",
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "language": "1031",
-      "artifactName": "pub-editor-Setup-${version}.${ext}"
+      "artifactName": "Publitor-Setup-${version}.${ext}",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "shortcutName": "Publitor"
     },
     "publish": [
       {

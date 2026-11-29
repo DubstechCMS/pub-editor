@@ -1,4 +1,4 @@
-// pub-editor: page canvas, selection, text editing, ribbon commands.
+// Publitor: page canvas, selection, text editing, ribbon commands.
 (function () {
   'use strict';
 
@@ -444,7 +444,7 @@
   }
 
   function updateTitle() {
-    const t = `${state.dirty ? '• ' : ''}${state.name} – pub-editor`;
+    const t = `${state.dirty ? '• ' : ''}${state.name} – Publitor`;
     $('#doc-title').textContent = t;
     document.title = t;
     if (api) api.setTitle(t);
@@ -1203,6 +1203,49 @@
     return true;
   }
 
+  function duplicateSelected() {
+    const sel = selObjs();
+    if (!sel.length || state.editing) return false;
+    checkpoint();
+    const ids = [];
+    for (const src of sel) {
+      const o = JSON.parse(JSON.stringify(src));
+      o.id = freshId(); o.x += 10; o.y += 10;
+      curPage().objects.push(o);
+      ids.push(o.id);
+    }
+    renderCanvas(); renderThumbs();
+    setSelection(ids);
+    return true;
+  }
+
+  const SHORTCUTS = [
+    ['Strg+N', 'Neues Dokument'], ['Strg+O', 'Öffnen'], ['Strg+S', 'Speichern'], ['Strg+Umschalt+S', 'Speichern unter'],
+    ['Strg+P', 'Drucken'], ['Strg+Z / Strg+Y', 'Rückgängig / Wiederholen'],
+    ['Strg+C / X / V', 'Kopieren / Ausschneiden / Einfügen'], ['Strg+D', 'Duplizieren'], ['Strg+A', 'Alles auf der Seite markieren'],
+    ['Entf', 'Markierte Objekte löschen'], ['Pfeiltasten', 'Verschieben (mit Umschalt: in großen Schritten)'],
+    ['F2 oder Doppelklick', 'Text bearbeiten'], ['Esc', 'Bearbeiten beenden / Auswahl aufheben'],
+    ['Strg+B / I / U', 'Fett / Kursiv / Unterstrichen'], ['Tab (im Text)', 'Tabulator'],
+    ['Umschalt+Klick', 'Mehrere Objekte markieren'], ['Alt beim Ziehen', 'Ohne Einrasten verschieben'],
+    ['Strg + / Strg − / Strg+0', 'Vergrößern / Verkleinern / Ganze Seite'], ['Strg+Mausrad', 'Zoomen'],
+    ['Bild auf / Bild ab', 'Vorherige / nächste Seite'], ['F1', 'Diese Übersicht'],
+  ];
+
+  function showShortcuts() {
+    const rows = SHORTCUTS.map(([k, v]) => `<tr><td><kbd>${k}</kbd></td><td>${v}</td></tr>`).join('');
+    dialog('Tastenkürzel', `<table class="shortcuts">${rows}</table>`, ['Schließen']);
+  }
+
+  async function showAbout() {
+    hideBackstage();
+    let v = '';
+    try { if (api) v = await api.version(); } catch (e) { /* ignore */ }
+    dialog('Über Publitor', `
+      <p style="display:flex;gap:14px;align-items:center"><img src="icon.png" width="56" height="56" alt=""><span><b>Publitor</b>${v ? ' · Version ' + v : ''}<br>Freies Layoutprogramm, öffnet .pub-Dateien.</span></p>
+      <p>Quellcode und Updates: <code>github.com/DubstechCMS/pub-editor</code></p>
+      <p class="hint">Das Öffnen von .pub-Dateien nutzt libmspub (MPL 2.0) und librevenge. Kein Microsoft-Code. „Publisher“ ist eine Marke von Microsoft; dieses Programm steht in keiner Verbindung dazu.</p>`, ['OK']);
+  }
+
   function reorder(front) {
     const sel = selObjs();
     if (!sel.length) return;
@@ -1430,7 +1473,7 @@
     const r = await dialog('Mehrere Dateien umwandeln', `
       <p>Ordner: <b>${escHtml(src)}</b></p>
       <label>Unterordner einbeziehen <input id="b-rec" type="checkbox" checked style="width:auto"></label>
-      <label>Als pub-editor-Dokument (.pbe) <input id="b-pbe" type="checkbox" checked style="width:auto"></label>
+      <label>Als Publitor-Dokument (.pbe) <input id="b-pbe" type="checkbox" checked style="width:auto"></label>
       <label>Als PDF <input id="b-pdf" type="checkbox" style="width:auto"></label>
       <label>Speichern <select id="b-where"><option value="same">neben den Originalen</option><option value="other">in einem anderen Ordner …</option></select></label>
       <div class="hint">Die Originaldateien werden nicht verändert. Vorhandene Dateien mit gleichem Namen werden überschrieben.</div>`,
@@ -1560,6 +1603,9 @@
     },
     'page-size': pageSizeDialog,
     'batch-convert': batchConvert,
+    duplicate: duplicateSelected,
+    shortcuts: () => { hideBackstage(); showShortcuts(); },
+    about: showAbout,
     'check-updates': () => { hideBackstage(); if (api) api.checkUpdates(); else status('Updates gibt es nur im installierten Programm.'); },
     'edit-master': toggleMaster,
     'no-master': toggleNoMaster,
@@ -1952,6 +1998,10 @@
       if (ctrl && k === 'o') { e.preventDefault(); openFile(); return; }
       if (ctrl && k === 'p') { e.preventDefault(); print(); return; }
       if (ctrl && k === 'n') { e.preventDefault(); commands.new(); return; }
+      if (e.key === 'F1') { e.preventDefault(); showShortcuts(); return; }
+      if (ctrl && (e.key === '+' || e.key === '=')) { e.preventDefault(); setZoom(state.zoom * 1.2); return; }
+      if (ctrl && (e.key === '-' || e.key === '_')) { e.preventDefault(); setZoom(state.zoom / 1.2); return; }
+      if (ctrl && e.key === '0') { e.preventDefault(); zoomToPage(); return; }
       if (ctrl && k === 'z' && !state.editing) { e.preventDefault(); undo(); return; }
       if (ctrl && k === 'y' && !state.editing) { e.preventDefault(); redo(); return; }
       if (e.key === 'Escape') { if (state.tool) setTool(null); else if (state.editing) finishEditing(); else select(null); hideBackstage(); return; }
@@ -1963,6 +2013,7 @@
       if (ctrl && k === 'c') { if (copySelected(false)) e.preventDefault(); return; }
       if (ctrl && k === 'x') { if (copySelected(true)) e.preventDefault(); return; }
       if (ctrl && k === 'v') { if (pasteObj()) e.preventDefault(); return; }
+      if (ctrl && k === 'd') { e.preventDefault(); duplicateSelected(); return; }
       if (ctrl && k === 'b') { e.preventDefault(); commands.bold(); return; }
       if (ctrl && k === 'i') { e.preventDefault(); commands.italic(); return; }
       if (ctrl && k === 'u') { e.preventDefault(); commands.underline(); return; }

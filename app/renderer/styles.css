@@ -60,6 +60,9 @@ label.check { display: flex; align-items: center; gap: 4px; }
 
 #backstage { position: absolute; inset: 32px 0 0 0; background: #fff; display: flex; z-index: 50; }
 #backstage[hidden] { display: none; }
+table.shortcuts { border-collapse: collapse; font-size: 13px; }
+table.shortcuts td { padding: 3px 14px 3px 0; vertical-align: top; }
+kbd { font-family: inherit; background: #f3f3f3; border: 1px solid #ccc; border-radius: 3px; padding: 1px 5px; white-space: nowrap; }
 #backstage aside { width: 210px; background: var(--accent); display: flex; flex-direction: column; padding-top: 8px; }
 #backstage aside button { background: none; border: 0; color: #fff; text-align: left; padding: 11px 24px; font-size: 14px; cursor: pointer; }
 #backstage aside button:hover { background: rgba(255,255,255,.15); }

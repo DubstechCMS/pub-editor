@@ -26,7 +26,7 @@ async function check(win, manual) {
     const res = await u.checkForUpdates();
     const latest = res && res.updateInfo && res.updateInfo.version;
     if (!latest || latest === app.getVersion() || !res.isUpdateAvailable) {
-      if (manual) await dialog.showMessageBox(win, { type: 'info', title: 'pub-editor', message: `Sie haben die neueste Version (${app.getVersion()}).` });
+      if (manual) await dialog.showMessageBox(win, { type: 'info', title: 'Publitor', message: `Sie haben die neueste Version (${app.getVersion()}).` });
       return;
     }
     const r = await dialog.showMessageBox(win, {
