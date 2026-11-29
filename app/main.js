@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const { execFile } = require('child_process');
 const data = require('./data');
+const updater = require('./updater');
 
 let win;
 
@@ -40,7 +41,19 @@ function convertPub(file) {
   });
 }
 
+const recentFile = () => path.join(app.getPath('userData'), 'recent.json');
+
+function recentList() {
+  try { return JSON.parse(fs.readFileSync(recentFile(), 'utf8')).filter((p) => fs.existsSync(p)); } catch (_) { return []; }
+}
+
+function recentAdd(p) {
+  const list = [p, ...recentList().filter((x) => x !== p)].slice(0, 12);
+  try { fs.writeFileSync(recentFile(), JSON.stringify(list)); } catch (_) { /* not important */ }
+}
+
 async function loadPath(file) {
+  recentAdd(file);
   const ext = path.extname(file).toLowerCase();
   if (ext === '.pub') {
     return { kind: 'pub', path: file, name: path.basename(file), events: await convertPub(file) };
@@ -76,6 +89,7 @@ function createWindow() {
     if (ok) { closing = true; win.close(); }
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.webContents.once('did-finish-load', () => setTimeout(() => updater.check(win, false), 3000));
   const fileArg = process.argv.slice(1).find((a) => /\.(pub|pbe)$/i.test(a));
   if (fileArg) win.webContents.once('did-finish-load', () => win.webContents.send('open-request', fileArg));
 }
@@ -137,6 +151,7 @@ ipcMain.handle('save-file', async (_e, data, current) => {
     target = r.filePath;
   }
   fs.writeFileSync(target, data, 'utf8');
+  recentAdd(target);
   return { path: target, name: path.basename(target) };
 });
 
@@ -198,6 +213,8 @@ ipcMain.handle('load-data', async () => {
 });
 
 ipcMain.handle('app-version', () => app.getVersion());
+ipcMain.handle('recent-list', () => recentList());
+ipcMain.handle('check-updates', () => updater.check(win, true));
 
 ipcMain.on('set-title', (_e, t) => win && win.setTitle(t));
 

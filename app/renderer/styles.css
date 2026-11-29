@@ -139,6 +139,13 @@ body.tool-active .page.interactive, body.tool-active .page.interactive .obj { cu
 #zoom-label { width: 42px; }
 
 #print-root { display: none; }
+#print-root .sheet { position: relative; background: #fff; }
+#print-root .sheet .page { box-shadow: none; }
+.crop-mark { position: absolute; border-left: 0.5px solid #000; border-top: 0.5px solid #000; }
+#recent-list { display: flex; flex-direction: column; gap: 2px; max-width: 760px; }
+.recent { background: none; border: 1px solid transparent; text-align: left; padding: 6px 10px; cursor: pointer; display: flex; flex-direction: column; }
+.recent:hover { background: var(--accent-light); border-color: #a9c1dc; }
+.recent span { color: #777; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media print {
   @page { margin: 0; }
   html, body { overflow: visible; height: auto; background: #fff; }

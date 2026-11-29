@@ -553,20 +553,32 @@
   }
 
   // merge: print the whole document once per data record.
-  function preparePrint(merge) {
+  // opts: { merge, pages: 'all'|'current'|[from,to], nup: { sheet: [w,h] pt, fill, gap, marks } }
+  function preparePrint(merge, opts = {}) {
     if (state.editing) finishEditing();
     const root = $('#print-root');
     root.innerHTML = '';
     const records = merge ? mergeRows() : [previewRecord()];
+    const total = state.doc.pages.length;
+    let idx = state.doc.pages.map((_p, i) => i);
+    if (opts.pages === 'current') idx = [state.page];
+    else if (Array.isArray(opts.pages)) idx = idx.filter((i) => i >= opts.pages[0] - 1 && i <= opts.pages[1] - 1);
+    const rendered = [];
     for (const rec of records) {
-      for (const [i, page] of state.doc.pages.entries()) {
+      for (const i of idx) {
+        const page = state.doc.pages[i];
         const pg = renderPage(page, 1, false);
         fillFields(pg, rec);
-        fillPageNumbers(pg, i + 1, state.doc.pages.length);
-        root.appendChild(pg);
+        fillPageNumbers(pg, i + 1, total);
+        rendered.push({ el: pg, w: page.w, h: page.h });
       }
     }
-    const first = state.doc.pages[0];
+    let first = state.doc.pages[idx[0] || 0];
+    if (opts.nup && rendered.length) {
+      first = impose(root, rendered, opts.nup);
+    } else {
+      for (const r of rendered) root.appendChild(r.el);
+    }
     let st = $('#page-size-style');
     if (!st) { st = el('style', null, document.head); st.id = 'page-size-style'; }
     st.textContent = `@page { size: ${first.w}pt ${first.h}pt; margin: 0; }`;
@@ -576,10 +588,99 @@
     return first;
   }
 
+  // How many w × h items fit on a sheet (both orientations are tried).
+  function nupLayout(w, h, sheet, gap) {
+    const margin = 14; // ~5 mm printer margin
+    let best = null;
+    for (const [W, H] of [[sheet[0], sheet[1]], [sheet[1], sheet[0]]]) {
+      const cols = Math.max(1, Math.floor((W - 2 * margin + gap) / (w + gap)));
+      const rows = Math.max(1, Math.floor((H - 2 * margin + gap) / (h + gap)));
+      if (!best || cols * rows > best.cols * best.rows) best = { W, H, cols, rows };
+    }
+    return best;
+  }
+
+  // Put several pages on each printed sheet, optionally with crop marks.
+  function impose(root, items, nup) {
+    const { w, h } = items[0];
+    const gap = nup.gap || 0;
+    const L = nupLayout(w, h, nup.sheet, gap);
+    const per = L.cols * L.rows;
+    const gridW = L.cols * w + (L.cols - 1) * gap, gridH = L.rows * h + (L.rows - 1) * gap;
+    const ox = (L.W - gridW) / 2, oy = (L.H - gridH) / 2;
+    let list = items;
+    if (nup.fill) list = items.flatMap((it) => Array.from({ length: per }, (_x, k) => (k === 0 ? it : { ...it, el: it.el.cloneNode(true) })));
+    for (let s = 0; s < list.length; s += per) {
+      const sheet = el('div', 'page sheet', root);
+      sheet.style.width = L.W * PX + 'px';
+      sheet.style.height = L.H * PX + 'px';
+      list.slice(s, s + per).forEach((it, k) => {
+        const c = k % L.cols, r = Math.floor(k / L.cols);
+        it.el.style.position = 'absolute';
+        it.el.style.left = (ox + c * (w + gap)) * PX + 'px';
+        it.el.style.top = (oy + r * (h + gap)) * PX + 'px';
+        it.el.style.breakAfter = 'auto';
+        sheet.appendChild(it.el);
+      });
+      if (nup.marks) {
+        const len = 14, off = 3;
+        const xs = [], ys = [];
+        for (let c = 0; c < L.cols; c++) xs.push(ox + c * (w + gap), ox + c * (w + gap) + w);
+        for (let r = 0; r < L.rows; r++) ys.push(oy + r * (h + gap), oy + r * (h + gap) + h);
+        const mark = (x, y, mw, mh) => { const m = el('div', 'crop-mark', sheet); Object.assign(m.style, { left: x * PX + 'px', top: y * PX + 'px', width: mw * PX + 'px', height: mh * PX + 'px' }); };
+        for (const x of new Set(xs)) { mark(x, oy - off - len, 0, len); mark(x, oy + gridH + off, 0, len); }
+        for (const y of new Set(ys)) { mark(ox - off - len, y, len, 0); mark(ox + gridW + off, y, len, 0); }
+      }
+    }
+    return { w: L.W, h: L.H };
+  }
+
+  const SHEETS = { A4: [595.3, 841.9], A3: [841.9, 1190.6], A5: [419.5, 595.3] };
+
+  // Print / PDF dialog with page range, mail merge and several-per-sheet options.
+  async function outputDialog(kind, merge) {
+    hideBackstage();
+    if (state.editing) finishEditing();
+    const rows = mergeRows();
+    const pg = state.doc.pages[0];
+    const small = pg.w < 400 && pg.h < 560;
+    const lay = nupLayout(pg.w, pg.h, SHEETS.A4, 0);
+    const r = await dialog(kind === 'pdf' ? 'Als PDF speichern' : 'Drucken', `
+      <label>Seiten <select id="o-pages"><option value="all">alle (${state.doc.pages.length})</option><option value="current">aktuelle Seite</option><option value="range">von – bis</option></select></label>
+      <label id="o-range-row" style="display:none">von <input id="o-from" type="number" min="1" value="1" style="width:60px"> bis <input id="o-to" type="number" min="1" value="${state.doc.pages.length}" style="width:60px"></label>
+      <label>Seriendruck <select id="o-merge"${rows.length ? '' : ' disabled'}><option value="0">nein</option><option value="1"${merge ? ' selected' : ''}>ja, ${rows.length} Datensätze</option></select></label>
+      <label>Mehrere pro Blatt <select id="o-nup"><option value="0">nein</option><option value="1"${small ? ' selected' : ''}>ja</option></select></label>
+      <div id="o-nup-opts">
+        <label>Blattgröße <select id="o-sheet"><option>A4</option><option>A3</option><option>A5</option></select></label>
+        <label>Jede Seite <select id="o-fill"><option value="0">einmal</option><option value="1">Blatt füllen (Kopien)</option></select></label>
+        <label>Abstand (mm) <input id="o-gap" type="number" min="0" step="0.5" value="0"></label>
+        <label>Schnittmarken <input id="o-marks" type="checkbox" checked style="width:auto"></label>
+        <div class="hint" id="o-info"></div>
+      </div>`, [kind === 'pdf' ? 'Speichern' : 'Drucken', 'Abbrechen'], (b) => {
+      const upd = () => {
+        $('#o-range-row').style.display = $('#o-pages').value === 'range' ? '' : 'none';
+        $('#o-nup-opts').style.display = $('#o-nup').value === '1' ? '' : 'none';
+        const L = nupLayout(pg.w, pg.h, SHEETS[$('#o-sheet').value], +$('#o-gap').value / 25.4 * 72);
+        $('#o-info').textContent = `${L.cols * L.rows} pro Blatt (${L.cols} × ${L.rows}), Blatt ${L.W > L.H ? 'quer' : 'hoch'}`;
+      };
+      b.addEventListener('change', upd); b.addEventListener('input', upd); upd();
+    });
+    void lay;
+    if (r !== 0) return null;
+    const pv = $('#o-pages').value;
+    return {
+      merge: $('#o-merge').value === '1' && rows.length > 0,
+      pages: pv === 'range' ? [+$('#o-from').value, +$('#o-to').value] : pv,
+      nup: $('#o-nup').value === '1' ? { sheet: SHEETS[$('#o-sheet').value], fill: $('#o-fill').value === '1', gap: +$('#o-gap').value / 25.4 * 72, marks: $('#o-marks').checked } : null,
+    };
+  }
+
   async function exportPdf(merge) {
     hideBackstage();
     if (merge === true && !mergeRows().length) { status('Bitte zuerst eine Datenquelle oder Nummerierung festlegen.'); return; }
-    const first = preparePrint(merge === true);
+    const o = await outputDialog('pdf', merge === true);
+    if (!o) return;
+    const first = preparePrint(o.merge, o);
     if (api) {
       const out = await api.exportPdf({ suggestedName: state.name.replace(/\.pbe$/i, '') + '.pdf', widthIn: first.w / 72, heightIn: first.h / 72 });
       if (out) status('PDF gespeichert: ' + out);
@@ -591,7 +692,9 @@
   async function print(merge) {
     hideBackstage();
     if (merge === true && !mergeRows().length) { status('Bitte zuerst eine Datenquelle oder Nummerierung festlegen.'); return; }
-    preparePrint(merge === true);
+    const o = await outputDialog('print', merge === true);
+    if (!o) return;
+    preparePrint(o.merge, o);
     if (api) await api.print(); else window.print();
   }
 
@@ -1413,6 +1516,7 @@
     },
     'page-size': pageSizeDialog,
     'batch-convert': batchConvert,
+    'check-updates': () => { hideBackstage(); if (api) api.checkUpdates(); else status('Updates gibt es nur im installierten Programm.'); },
     'edit-master': toggleMaster,
     'no-master': toggleNoMaster,
     'page-number': insertPageNumber,
@@ -1683,7 +1787,24 @@
     renderAll();
   }
 
-  function showBackstage() { $('#backstage').hidden = false; renderGallery(); }
+  function showBackstage() { $('#backstage').hidden = false; renderGallery(); renderRecent(); }
+
+  async function renderRecent() {
+    const box = $('#recent-list');
+    if (!box || !api) return;
+    const list = await api.recentList();
+    box.innerHTML = list.length ? '' : '<p class="hint">Noch keine Dateien geöffnet.</p>';
+    for (const p of list) {
+      const b = el('button', 'recent', box);
+      const name = p.split(/[\\/]/).pop();
+      b.innerHTML = `<b>${escHtml(name)}</b><span>${escHtml(p)}</span>`;
+      b.addEventListener('click', async () => {
+        hideBackstage();
+        if (!(await confirmUnsaved())) return;
+        try { loadResult(await api.openPath(p)); } catch (e) { status('Öffnen fehlgeschlagen: ' + e.message); }
+      });
+    }
+  }
 
   function renderGallery() {
     const box = $('#template-gallery');

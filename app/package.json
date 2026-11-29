@@ -1,7 +1,7 @@
 {
   "name": "pub-editor",
   "productName": "pub-editor",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Kostenloses DTP-Programm, das .pub-Dateien öffnet und bearbeitet",
   "main": "main.js",
   "scripts": {
@@ -18,6 +18,8 @@
     "files": [
       "main.js",
       "preload.js",
+      "data.js",
+      "updater.js",
       "renderer/**"
     ],
     "extraResources": [
@@ -45,10 +47,19 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "language": "1031"
-    }
+      "language": "1031",
+      "artifactName": "pub-editor-Setup-${version}.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "DubstechCMS",
+        "repo": "pub-editor"
+      }
+    ]
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "mdb-reader": "^3.2.2",
     "read-excel-file": "^9.3.20"
   }

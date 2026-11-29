@@ -64,7 +64,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: pub-editor-setup
-          path: app/dist/*.exe
+          path: |
+            app/dist/*.exe
+            app/dist/*.blockmap
+            app/dist/latest.yml
 
       # Every push to main publishes the version from app/package.json as a
       # release (tag v<version>); bump the version to start a new release.
@@ -80,7 +83,11 @@ jobs:
           tag_name: v${{ steps.version.outputs.v }}
           name: pub-editor ${{ steps.version.outputs.v }}
           target_commitish: ${{ github.sha }}
-          files: app/dist/*.exe
+          # latest.yml and the blockmap are read by the built-in updater
+          files: |
+            app/dist/*.exe
+            app/dist/*.exe.blockmap
+            app/dist/latest.yml
           prerelease: ${{ startsWith(steps.version.outputs.v, '0.') }}
           body: |
             Testversion für Windows. Herunterladen, `pub-editor Setup ….exe` starten und installieren.

@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('api', {
   pdfToFile: (file, w, h) => ipcRenderer.invoke('pdf-to-file', file, w, h),
   showFolder: (p) => ipcRenderer.invoke('show-folder', p),
   pathForFile: (f) => webUtils.getPathForFile(f),
+  checkUpdates: () => ipcRenderer.invoke('check-updates'),
+  recentList: () => ipcRenderer.invoke('recent-list'),
   setTitle: (t) => ipcRenderer.send('set-title', t),
   onOpenRequest: (cb) => ipcRenderer.on('open-request', (_e, p) => cb(p)),
 });
