@@ -85,9 +85,35 @@
         <label>Objekte</label>
       </div>
       <div class="group">
-        <div class="col">
-          <button data-cmd="front"><i class="ic ic-front"></i>In den Vordergrund</button>
-          <button data-cmd="back"><i class="ic ic-back"></i>In den Hintergrund</button>
+        <div class="row">
+          <div class="col">
+            <button data-cmd="front"><i class="ic ic-front"></i>Vordergrund</button>
+            <button data-cmd="back"><i class="ic ic-back"></i>Hintergrund</button>
+          </div>
+          <div class="col">
+            <div class="row">
+              <button data-cmd="align-obj-left" title="Links ausrichten"><i class="ic ic-oal"></i></button>
+              <button data-cmd="align-obj-center" title="Horizontal zentrieren"><i class="ic ic-oac"></i></button>
+              <button data-cmd="align-obj-right" title="Rechts ausrichten"><i class="ic ic-oar"></i></button>
+              <button data-cmd="dist-h" title="Horizontal verteilen"><i class="ic ic-odh"></i></button>
+            </div>
+            <div class="row">
+              <button data-cmd="align-obj-top" title="Oben ausrichten"><i class="ic ic-oat"></i></button>
+              <button data-cmd="align-obj-middle" title="Vertikal zentrieren"><i class="ic ic-oam"></i></button>
+              <button data-cmd="align-obj-bottom" title="Unten ausrichten"><i class="ic ic-oab"></i></button>
+              <button data-cmd="dist-v" title="Vertikal verteilen"><i class="ic ic-odv"></i></button>
+            </div>
+          </div>
+          <div class="col">
+            <div class="row">
+              <button data-cmd="rotate-left" title="90° nach links drehen"><i class="ic ic-rl"></i></button>
+              <button data-cmd="rotate-right" title="90° nach rechts drehen"><i class="ic ic-rr"></i></button>
+            </div>
+            <div class="row">
+              <button data-cmd="flip-h" title="Horizontal spiegeln"><i class="ic ic-fh"></i></button>
+              <button data-cmd="flip-v" title="Vertikal spiegeln"><i class="ic ic-fv"></i></button>
+            </div>
+          </div>
         </div>
         <label>Anordnen</label>
       </div>
@@ -190,6 +216,12 @@
         </div>
         <label>Zoom</label>
       </div>
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="toggle-rulers"><i class="ic ic-ruler"></i><span>Lineale</span></button>
+        </div>
+        <label>Anzeigen</label>
+      </div>
     </div>
   </section>
 
@@ -219,9 +251,14 @@
       <div class="pane-title">Seiten</div>
       <div id="thumbs"></div>
     </aside>
-    <main id="canvas-wrap">
-      <div id="canvas"></div>
-    </main>
+    <div id="canvas-area">
+      <div id="ruler-corner"></div>
+      <canvas id="ruler-h" title="Ziehen für eine waagerechte Hilfslinie"></canvas>
+      <canvas id="ruler-v" title="Ziehen für eine senkrechte Hilfslinie"></canvas>
+      <main id="canvas-wrap">
+        <div id="canvas"></div>
+      </main>
+    </div>
   </div>
 
   <footer id="statusbar">

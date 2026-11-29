@@ -25,6 +25,7 @@
     redo: [],
     tool: null,
     clipboard: null,
+    extra: [],
     preview: false,
     record: 0,
     systemFonts: [],
@@ -152,7 +153,12 @@
     d.style.top = o.y * PX + 'px';
     d.style.width = Math.max(o.w, 0.5) * PX + 'px';
     d.style.height = Math.max(o.h, 0.5) * PX + 'px';
-    d.style.transform = o.type !== 'image' && o.rot ? `rotate(${o.rot}deg)` : '';
+    const a = objAngle(o);
+    d.style.transform = a ? `rotate(${a}deg)` : '';
+  }
+
+  function objAngle(o) {
+    return ((o.angle || 0) + (o.type !== 'image' ? (o.rot || 0) : 0)) % 360;
   }
 
   function placeImage(img, o) {
@@ -178,6 +184,15 @@
       const g = el('div', 'guides', inner);
       const m = 36;
       Object.assign(g.style, { left: m * PX + 'px', top: m * PX + 'px', width: (page.w - 2 * m) * PX + 'px', height: (page.h - 2 * m) * PX + 'px' });
+    }
+    if (interactive && state.doc.guides) {
+      for (const [axis, list] of Object.entries(state.doc.guides)) {
+        list.forEach((v, i) => {
+          const gl = el('div', 'ruler-guide ' + axis, p);
+          gl.dataset.axis = axis; gl.dataset.index = i;
+          if (axis === 'x') gl.style.left = v * PX * zoom + 'px'; else gl.style.top = v * PX * zoom + 'px';
+        });
+      }
     }
     for (const o of page.objects) inner.appendChild(renderObj(o, state.doc.assets));
     return p;
@@ -285,10 +300,14 @@
     canvas.appendChild(p);
     const sel = el('div', null, p); sel.id = 'selection'; sel.hidden = true;
     for (const h of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) { const hd = el('div', 'h', sel); hd.dataset.h = h; }
+    el('div', 'rot', sel).title = 'Drehen (Umschalt: in 15°-Schritten)';
+    el('div', 'snap-line x', p).hidden = true;
+    el('div', 'snap-line y', p).hidden = true;
     fillFields(p, previewRecord());
     layoutTabs(p);
     updateSelection();
     updateMergeUi();
+    requestAnimationFrame(drawRulers);
     $('#status-page').textContent = `Seite ${state.page + 1} von ${state.doc.pages.length}`;
   }
 
@@ -325,16 +344,21 @@
   function updateSelection() {
     const sel = $('#selection');
     if (!sel) return;
-    const o = state.selected && findObj(state.selected);
-    if (!o || !curPage().objects.includes(o)) { sel.hidden = true; updateRibbonState(); return; }
+    const objs = selObjs();
+    if (!objs.length) { sel.hidden = true; $('#status-pos').textContent = ''; updateRibbonState(); return; }
+    const o = objs.length === 1 ? objs[0] : bboxOf(objs);
     const z = state.zoom * PX;
     sel.hidden = false;
-    sel.classList.toggle('editing', state.editing === o.id);
+    sel.classList.toggle('editing', state.editing === objs[0].id);
+    sel.classList.toggle('multi', objs.length > 1);
     Object.assign(sel.style, { left: o.x * z + 'px', top: o.y * z + 'px', width: Math.max(o.w, 0.5) * z + 'px', height: Math.max(o.h, 0.5) * z + 'px' });
+    const a = objs.length === 1 ? objAngle(o) : 0;
+    sel.style.transform = a ? `rotate(${a}deg)` : '';
     const pos = { nw: [0, 0], n: [50, 0], ne: [100, 0], e: [100, 50], se: [100, 100], s: [50, 100], sw: [0, 100], w: [0, 50] };
     for (const h of $$('.h', sel)) { const [x, y] = pos[h.dataset.h]; h.style.left = x + '%'; h.style.top = y + '%'; }
-    $('#status-pos').textContent = `${(o.x / 72 * 2.54).toFixed(2)} × ${(o.y / 72 * 2.54).toFixed(2)} cm   ${(o.w / 72 * 2.54).toFixed(2)} × ${(o.h / 72 * 2.54).toFixed(2)} cm`;
+    $('#status-pos').textContent = `${(o.x / 72 * 2.54).toFixed(2)} × ${(o.y / 72 * 2.54).toFixed(2)} cm   ${(o.w / 72 * 2.54).toFixed(2)} × ${(o.h / 72 * 2.54).toFixed(2)} cm` + (objs.length > 1 ? `   (${objs.length} Objekte)` : '');
     updateRibbonState();
+    drawRulers();
   }
 
   function updateTitle() {
@@ -497,7 +521,71 @@
   function select(id) {
     if (state.editing && state.editing !== id) finishEditing();
     state.selected = id;
+    state.extra = [];
     updateSelection();
+  }
+
+  function selObjs() {
+    if (!state.doc) return [];
+    const page = curPage().objects;
+    return [state.selected, ...state.extra].filter(Boolean).map(findObj).filter((o) => o && page.includes(o));
+  }
+
+  function setSelection(ids) {
+    if (state.editing) finishEditing();
+    state.selected = ids[0] || null;
+    state.extra = ids.slice(1);
+    updateSelection();
+  }
+
+  function toggleSelect(id) {
+    const ids = selObjs().map((o) => o.id);
+    const i = ids.indexOf(id);
+    if (i >= 0) ids.splice(i, 1); else ids.push(id);
+    setSelection(ids);
+  }
+
+  function bboxOf(objs) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const o of objs) {
+      x0 = Math.min(x0, o.x); y0 = Math.min(y0, o.y);
+      x1 = Math.max(x1, o.x + o.w); y1 = Math.max(y1, o.y + o.h);
+    }
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
+
+  // ---------- snapping ----------
+
+  function snapTargets(exclude) {
+    const pg = curPage();
+    const xs = [0, pg.w / 2, pg.w, 36, pg.w - 36];
+    const ys = [0, pg.h / 2, pg.h, 36, pg.h - 36];
+    const g = state.doc.guides || {};
+    xs.push(...(g.x || [])); ys.push(...(g.y || []));
+    for (const o of pg.objects) {
+      if (exclude.includes(o)) continue;
+      xs.push(o.x, o.x + o.w / 2, o.x + o.w);
+      ys.push(o.y, o.y + o.h / 2, o.y + o.h);
+    }
+    return { xs, ys };
+  }
+
+  // Best snap offset for any of the given positions (null if none is close).
+  function snapAxis(positions, targets) {
+    const th = 5 / (state.zoom * PX);
+    let best = null;
+    for (const p of positions) for (const t of targets) {
+      const d = t - p;
+      if (Math.abs(d) <= th && (!best || Math.abs(d) < Math.abs(best.d))) best = { d, at: t };
+    }
+    return best;
+  }
+
+  function showSnap(sx, sy) {
+    const z = state.zoom * PX;
+    const lx = $('#current-page .snap-line.x'), ly = $('#current-page .snap-line.y');
+    if (lx) { lx.hidden = !sx; if (sx) lx.style.left = sx.at * z + 'px'; }
+    if (ly) { ly.hidden = !sy; if (sy) ly.style.top = sy.at * z + 'px'; }
   }
 
   function startEditing(o, ev) {
@@ -551,6 +639,8 @@
     if (ev.button !== 0) return;
     const page = ev.target.closest('#current-page');
     const handle = ev.target.closest('#selection .h');
+    const rotHandle = ev.target.closest('#selection .rot');
+    const guide = ev.target.closest('.ruler-guide');
     const objDiv = ev.target.closest('#current-page .obj');
     if (!page) {
       if (ev.target.closest('#canvas-wrap')) { finishEditing(); select(null); }
@@ -564,6 +654,17 @@
       const rb = el('div', null, page); rb.id = 'rubber';
       return;
     }
+    if (guide) {
+      ev.preventDefault();
+      drag = { mode: 'guide', axis: guide.dataset.axis, index: +guide.dataset.index, moved: false };
+      return;
+    }
+    if (rotHandle) {
+      ev.preventDefault();
+      const o = findObj(state.selected);
+      drag = { mode: 'rotate', o, orig: { angle: o.angle || 0 }, moved: false };
+      return;
+    }
     if (handle) {
       ev.preventDefault();
       const o = findObj(state.selected);
@@ -574,19 +675,48 @@
       const o = findObj(objDiv.dataset.id);
       if (state.editing === o.id) return; // let the caret move
       ev.preventDefault();
-      select(o.id);
-      drag = { mode: 'move', start: pt, orig: { x: o.x, y: o.y }, o, moved: false };
+      if (ev.shiftKey || ev.ctrlKey || ev.metaKey) { toggleSelect(o.id); return; }
+      if (!selObjs().includes(o)) select(o.id);
+      const objs = selObjs();
+      drag = { mode: 'move', start: pt, objs, origs: objs.map((x) => ({ x: x.x, y: x.y })), moved: false };
       return;
     }
     finishEditing();
     select(null);
+    ev.preventDefault();
+    drag = { mode: 'marquee', start: pt };
+    const rb = el('div', null, page); rb.id = 'rubber';
   }
 
   function onMouseMove(ev) {
     if (!drag) return;
     const pt = toPagePt(ev);
-    let dx = pt.x - drag.start.x, dy = pt.y - drag.start.y;
-    if (drag.mode === 'create') {
+    const st = drag.start || pt;
+    let dx = pt.x - st.x, dy = pt.y - st.y;
+    if (drag.mode === 'guide') {
+      if (!drag.moved) { checkpoint(); drag.moved = true; }
+      const v = drag.axis === 'x' ? pt.x : pt.y;
+      state.doc.guides[drag.axis][drag.index] = v;
+      const gl = $(`#current-page .ruler-guide[data-axis="${drag.axis}"][data-index="${drag.index}"]`);
+      if (gl) { if (drag.axis === 'x') gl.style.left = v * state.zoom * PX + 'px'; else gl.style.top = v * state.zoom * PX + 'px'; }
+      $('#status-pos').textContent = `Hilfslinie ${(v / 72 * 2.54).toFixed(2)} cm`;
+      return;
+    }
+    if (drag.mode === 'rotate') {
+      const o = drag.o;
+      const cx = o.x + o.w / 2, cy = o.y + o.h / 2;
+      let a = Math.atan2(pt.y - cy, pt.x - cx) * 180 / Math.PI + 90 - (o.type !== 'image' ? (o.rot || 0) : 0);
+      a = ((a % 360) + 360) % 360;
+      if (ev.shiftKey) a = Math.round(a / 15) * 15;
+      else for (const t of [0, 90, 180, 270, 360]) if (Math.abs(a - t) < 3) a = t;
+      if (!drag.moved) { checkpoint(); drag.moved = true; }
+      o.angle = a % 360;
+      placeObj(objEl(o.id), o);
+      updateSelection();
+      $('#status-pos').textContent = `Drehung ${Math.round(o.angle)}°`;
+      return;
+    }
+    if (drag.mode === 'create' || drag.mode === 'marquee') {
       const z = state.zoom * PX;
       const rb = $('#rubber');
       Object.assign(rb.style, {
@@ -597,16 +727,47 @@
     }
     if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 1.5 / state.zoom) return;
     if (!drag.moved) { checkpoint(); drag.moved = true; }
-    const o = drag.o;
+    const snapOn = !ev.altKey;
     if (drag.mode === 'move') {
-      o.x = drag.orig.x + dx; o.y = drag.orig.y + dy;
-    } else {
+      const objs = drag.objs;
+      if (snapOn) {
+        const moved = objs.map((o, i) => ({ x: drag.origs[i].x + dx, y: drag.origs[i].y + dy, w: o.w, h: o.h }));
+        const b = bboxOf(moved);
+        const t = snapTargets(objs);
+        const sx = snapAxis([b.x, b.x + b.w / 2, b.x + b.w], t.xs);
+        const sy = snapAxis([b.y, b.y + b.h / 2, b.y + b.h], t.ys);
+        if (sx) dx += sx.d;
+        if (sy) dy += sy.d;
+        showSnap(sx, sy);
+      }
+      objs.forEach((o, i) => {
+        o.x = drag.origs[i].x + dx; o.y = drag.origs[i].y + dy;
+        placeObj(objEl(o.id), o);
+      });
+      updateSelection();
+      return;
+    }
+    const o = drag.o;
+    {
       const g = drag.orig, h = drag.h;
+      const ang = objAngle(g) * Math.PI / 180;
+      if (ang) { // drag in the object's own (rotated) frame
+        const c = Math.cos(-ang), s2 = Math.sin(-ang);
+        [dx, dy] = [dx * c - dy * s2, dx * s2 + dy * c];
+      }
       let x0 = g.x, y0 = g.y, x1 = g.x + g.w, y1 = g.y + g.h;
       if (h.includes('w')) x0 += dx;
       if (h.includes('e')) x1 += dx;
       if (h.includes('n')) y0 += dy;
       if (h.includes('s')) y1 += dy;
+      if (snapOn && !ang) {
+        const t = snapTargets([o]);
+        const sx = snapAxis([h.includes('w') ? x0 : h.includes('e') ? x1 : NaN], t.xs);
+        const sy = snapAxis([h.includes('n') ? y0 : h.includes('s') ? y1 : NaN], t.ys);
+        if (sx) { if (h.includes('w')) x0 += sx.d; else x1 += sx.d; }
+        if (sy) { if (h.includes('n')) y0 += sy.d; else y1 += sy.d; }
+        showSnap(sx, sy);
+      }
       if (ev.shiftKey && h.length === 2 && g.w && g.h) {
         const ratio = g.w / g.h;
         const w = Math.abs(x1 - x0), hh = Math.abs(y1 - y0);
@@ -626,6 +787,24 @@
     if (!drag) return;
     const dd = drag;
     drag = null;
+    showSnap(null, null);
+    if (dd.mode === 'guide') {
+      const pg = curPage();
+      const v = state.doc.guides[dd.axis][dd.index];
+      if (v < 0 || v > (dd.axis === 'x' ? pg.w : pg.h)) state.doc.guides[dd.axis].splice(dd.index, 1);
+      renderCanvas();
+      return;
+    }
+    if (dd.mode === 'marquee') {
+      const rb = $('#rubber'); if (rb) rb.remove();
+      const pt = toPagePt(ev);
+      const x0 = Math.min(pt.x, dd.start.x), y0 = Math.min(pt.y, dd.start.y);
+      const x1 = Math.max(pt.x, dd.start.x), y1 = Math.max(pt.y, dd.start.y);
+      if (x1 - x0 < 2 && y1 - y0 < 2) return;
+      const ids = curPage().objects.filter((o) => o.x >= x0 && o.y >= y0 && o.x + o.w <= x1 && o.y + o.h <= y1).map((o) => o.id);
+      setSelection(ids);
+      return;
+    }
     if (dd.mode === 'create') {
       const rb = $('#rubber'); if (rb) rb.remove();
       const pt = toPagePt(ev);
@@ -756,19 +935,20 @@
   // ---------- commands ----------
 
   function deleteSelected() {
-    const o = state.selected && findObj(state.selected);
-    if (!o || state.editing) return;
+    const sel = selObjs();
+    if (!sel.length || state.editing) return;
     checkpoint();
     const objs = curPage().objects;
-    objs.splice(objs.indexOf(o), 1);
-    state.selected = null;
+    for (const o of sel) objs.splice(objs.indexOf(o), 1);
+    state.selected = null; state.extra = [];
     renderCanvas(); renderThumbs();
   }
 
   function copySelected(cut) {
-    const o = state.selected && findObj(state.selected);
-    if (!o || state.editing) return false;
-    state.clipboard = JSON.stringify(o);
+    const sel = selObjs();
+    if (!sel.length || state.editing) return false;
+    state.clipboard = JSON.stringify(sel);
+    state.pasteCount = 0;
     if (cut) deleteSelected();
     return true;
   }
@@ -776,23 +956,142 @@
   function pasteObj() {
     if (!state.clipboard || state.editing) return false;
     checkpoint();
-    const o = JSON.parse(state.clipboard);
-    o.id = freshId(); o.x += 10; o.y += 10;
-    state.clipboard = JSON.stringify(o);
-    curPage().objects.push(o);
-    state.selected = o.id;
+    const list = JSON.parse(state.clipboard);
+    state.pasteCount = (state.pasteCount || 0) + 1;
+    const ids = [];
+    for (const o of list) {
+      o.id = freshId(); o.x += 10 * state.pasteCount; o.y += 10 * state.pasteCount;
+      curPage().objects.push(o);
+      ids.push(o.id);
+    }
     renderCanvas(); renderThumbs();
+    setSelection(ids);
     return true;
   }
 
   function reorder(front) {
-    const o = state.selected && findObj(state.selected);
-    if (!o) return;
+    const sel = selObjs();
+    if (!sel.length) return;
     checkpoint();
     const objs = curPage().objects;
-    objs.splice(objs.indexOf(o), 1);
-    if (front) objs.push(o); else objs.unshift(o);
+    const ordered = objs.filter((o) => sel.includes(o));
+    for (const o of ordered) objs.splice(objs.indexOf(o), 1);
+    if (front) objs.push(...ordered); else objs.unshift(...ordered);
     renderCanvas(); renderThumbs();
+  }
+
+  // Align selected objects to each other, or a single object to the page margins.
+  function align(how) {
+    const sel = selObjs();
+    if (!sel.length) return;
+    checkpoint();
+    const pg = curPage();
+    const ref = sel.length > 1 ? bboxOf(sel) : { x: 36, y: 36, w: pg.w - 72, h: pg.h - 72 };
+    if (how === 'dist-h' || how === 'dist-v') {
+      const hz = how === 'dist-h';
+      const objs = [...sel].sort((a, b) => hz ? a.x - b.x : a.y - b.y);
+      if (objs.length < 3) { status('Zum Verteilen mindestens drei Objekte auswählen.'); return; }
+      const total = objs.reduce((s2, o) => s2 + (hz ? o.w : o.h), 0);
+      const gap = ((hz ? ref.w : ref.h) - total) / (objs.length - 1);
+      let pos = hz ? ref.x : ref.y;
+      for (const o of objs) { if (hz) { o.x = pos; pos += o.w + gap; } else { o.y = pos; pos += o.h + gap; } }
+    } else {
+      for (const o of sel) {
+        if (how === 'left') o.x = ref.x;
+        if (how === 'center') o.x = ref.x + (ref.w - o.w) / 2;
+        if (how === 'right') o.x = ref.x + ref.w - o.w;
+        if (how === 'top') o.y = ref.y;
+        if (how === 'middle') o.y = ref.y + (ref.h - o.h) / 2;
+        if (how === 'bottom') o.y = ref.y + ref.h - o.h;
+      }
+    }
+    renderCanvas(); renderThumbs();
+  }
+
+  function rotateBy(deg) {
+    const sel = selObjs();
+    if (!sel.length) return;
+    checkpoint();
+    for (const o of sel) o.angle = (((o.angle || 0) + deg) % 360 + 360) % 360;
+    renderCanvas(); renderThumbs();
+  }
+
+  function flip(axis) {
+    const sel = selObjs().filter((o) => o.type === 'shape');
+    if (!sel.length) { status('Spiegeln geht bei Formen und Linien.'); return; }
+    checkpoint();
+    for (const o of sel) {
+      o.d = o.d.replace(/(-?[0-9.]+(?:e-?\d+)?),(-?[0-9.]+(?:e-?\d+)?)/g, (_m, x, y) =>
+        axis === 'h' ? `${+((o.vw || 1) - parseFloat(x)).toFixed(3)},${y}` : `${x},${+((o.vh || 1) - parseFloat(y)).toFixed(3)}`);
+      // arcs keep their sweep only when mirrored on both axes; flip the sweep flag
+      o.d = o.d.replace(/A([^A-Za-z]*?) (\d) (\d) (\d) /g, (_m, r, rot, large, sweep) => `A${r} ${rot} ${large} ${sweep === '1' ? 0 : 1} `);
+    }
+    renderCanvas(); renderThumbs();
+  }
+
+  // ---------- rulers ----------
+
+  function drawRulers() {
+    const page = $('#current-page');
+    for (const id of ['ruler-h', 'ruler-v']) {
+      const cv = $('#' + id);
+      if (!cv) continue;
+      const horiz = id === 'ruler-h';
+      const rect = cv.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      cv.width = Math.round(rect.width * dpr); cv.height = Math.round(rect.height * dpr);
+      const ctx = cv.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = '#f7f7f7'; ctx.fillRect(0, 0, rect.width, rect.height);
+      if (!page || !state.doc) continue;
+      const pr = page.getBoundingClientRect();
+      const origin = horiz ? pr.left - rect.left : pr.top - rect.top;
+      const len = (horiz ? curPage().w : curPage().h) * PX * state.zoom;
+      const cm = 72 / 2.54 * PX * state.zoom;
+      ctx.fillStyle = '#fff';
+      if (horiz) ctx.fillRect(origin, 0, len, rect.height); else ctx.fillRect(0, origin, rect.width, len);
+      ctx.strokeStyle = '#888'; ctx.fillStyle = '#555'; ctx.font = '9px sans-serif';
+      const step = cm < 18 ? 2 : 1;
+      const size = horiz ? rect.width : rect.height;
+      const startI = Math.floor(-origin / cm) - 1, endI = Math.ceil((size - origin) / cm) + 1;
+      ctx.beginPath();
+      for (let i = startI; i <= endI; i++) {
+        const pos = origin + i * cm;
+        for (let k = 1; k < 10 && cm > 40; k++) { // millimetres
+          const q = pos + k * cm / 10;
+          const l = k === 5 ? 6 : 3;
+          if (horiz) { ctx.moveTo(q + .5, rect.height); ctx.lineTo(q + .5, rect.height - l); } else { ctx.moveTo(rect.width, q + .5); ctx.lineTo(rect.width - l, q + .5); }
+        }
+        if (cm <= 40) {
+          const q = pos + cm / 2;
+          if (horiz) { ctx.moveTo(q + .5, rect.height); ctx.lineTo(q + .5, rect.height - 4); } else { ctx.moveTo(rect.width, q + .5); ctx.lineTo(rect.width - 4, q + .5); }
+        }
+        if (horiz) { ctx.moveTo(pos + .5, rect.height); ctx.lineTo(pos + .5, rect.height - 9); } else { ctx.moveTo(rect.width, pos + .5); ctx.lineTo(rect.width - 9, pos + .5); }
+        if (i % step === 0) {
+          if (horiz) ctx.fillText(String(i), pos + 2, 9);
+          else { ctx.save(); ctx.translate(9, pos + 2); ctx.rotate(Math.PI / 2); ctx.fillText(String(i), 0, 0); ctx.restore(); }
+        }
+      }
+      ctx.stroke();
+      // highlight the selection
+      const objs = selObjs();
+      if (objs.length) {
+        const b = bboxOf(objs);
+        ctx.fillStyle = 'rgba(43,123,214,.25)';
+        const z = PX * state.zoom;
+        if (horiz) ctx.fillRect(origin + b.x * z, 0, b.w * z, rect.height); else ctx.fillRect(0, origin + b.y * z, rect.width, b.h * z);
+      }
+    }
+  }
+
+  function startGuideFromRuler(ev, axis) {
+    if (!state.doc) return;
+    ev.preventDefault();
+    checkpoint();
+    state.doc.guides = state.doc.guides || { x: [], y: [] };
+    state.doc.guides[axis].push(-1000);
+    renderCanvas();
+    drag = { mode: 'guide', axis, index: state.doc.guides[axis].length - 1, moved: true };
   }
 
   function addImage(src) {
@@ -865,6 +1164,19 @@
     'tool-ellipse': () => setTool(state.tool === 'ellipse' ? null : 'ellipse'),
     'tool-line': () => setTool(state.tool === 'line' ? null : 'line'),
     'insert-image': insertImage,
+    'align-obj-left': () => align('left'),
+    'align-obj-center': () => align('center'),
+    'align-obj-right': () => align('right'),
+    'align-obj-top': () => align('top'),
+    'align-obj-middle': () => align('middle'),
+    'align-obj-bottom': () => align('bottom'),
+    'dist-h': () => align('dist-h'),
+    'dist-v': () => align('dist-v'),
+    'rotate-left': () => rotateBy(-90),
+    'rotate-right': () => rotateBy(90),
+    'flip-h': () => flip('h'),
+    'flip-v': () => flip('v'),
+    'toggle-rulers': () => { document.body.classList.toggle('hide-rulers'); requestAnimationFrame(drawRulers); },
     front: () => reorder(true),
     back: () => reorder(false),
     'no-fill': () => applyColor('fill', 'none'),
@@ -1071,6 +1383,10 @@
     $('#zoom').addEventListener('input', (e) => setZoom(e.target.value / 100));
 
     const wrap = $('#canvas-wrap');
+    wrap.addEventListener('scroll', () => drawRulers());
+    window.addEventListener('resize', () => drawRulers());
+    $('#ruler-h').addEventListener('mousedown', (e) => startGuideFromRuler(e, 'y'));
+    $('#ruler-v').addEventListener('mousedown', (e) => startGuideFromRuler(e, 'x'));
     wrap.addEventListener('mousedown', onMouseDown);
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
@@ -1115,10 +1431,11 @@
       if (o && moves[e.key]) {
         e.preventDefault();
         checkpoint();
-        o.x += moves[e.key][0]; o.y += moves[e.key][1];
-        placeObj(objEl(o.id), o); updateSelection(); renderThumbs();
+        for (const x of selObjs()) { x.x += moves[e.key][0]; x.y += moves[e.key][1]; placeObj(objEl(x.id), x); }
+        updateSelection(); renderThumbs(); drawRulers();
         return;
       }
+      if (ctrl && k === 'a') { e.preventDefault(); setSelection(curPage().objects.map((x) => x.id)); return; }
       if (e.key === 'F2' && o && o.type === 'text') startEditing(o);
       if (e.key === 'PageDown' && state.page < state.doc.pages.length - 1) gotoPage(state.page + 1);
       if (e.key === 'PageUp' && state.page > 0) gotoPage(state.page - 1);
