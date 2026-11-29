@@ -1,6 +1,6 @@
 // pub-editor main process: window, file dialogs, .pub import via pub2json,
 // PDF export and printing.
-const { app, BrowserWindow, dialog, ipcMain, Menu } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -49,6 +49,15 @@ async function loadPath(file) {
   return { kind: 'doc', path: file, name: path.basename(file), doc: JSON.parse(text) };
 }
 
+function walkPubs(dir, recursive, out = []) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) { if (recursive && !e.name.startsWith('.')) walkPubs(p, recursive, out); }
+    else if (/\.pub$/i.test(e.name)) out.push(p);
+  }
+  return out;
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1400,
@@ -85,6 +94,38 @@ ipcMain.handle('open-file', async () => {
 });
 
 ipcMain.handle('open-path', (_e, p) => loadPath(p));
+
+ipcMain.handle('pick-folder', async (_e, title) => {
+  const r = await dialog.showOpenDialog(win, { title, properties: ['openDirectory', 'createDirectory'] });
+  return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
+});
+
+ipcMain.handle('list-pubs', (_e, dir, recursive) => walkPubs(dir, recursive).sort());
+
+ipcMain.handle('convert-pub', (_e, file) => convertPub(file));
+
+// Output path for a batch conversion: next to the source, or mirrored
+// below outDir relative to baseDir.
+ipcMain.handle('batch-target', (_e, src, baseDir, outDir, ext) => {
+  const rel = path.relative(baseDir, src);
+  const target = outDir ? path.join(outDir, rel) : src;
+  const out = target.replace(/\.pub$/i, ext);
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  return out;
+});
+
+ipcMain.handle('write-text', (_e, file, data) => { fs.writeFileSync(file, data, 'utf8'); return true; });
+
+ipcMain.handle('pdf-to-file', async (_e, file, widthIn, heightIn) => {
+  const pdf = await win.webContents.printToPDF({
+    printBackground: true, preferCSSPageSize: true,
+    pageSize: { width: widthIn, height: heightIn }, margins: { marginType: 'none' },
+  });
+  fs.writeFileSync(file, pdf);
+  return true;
+});
+
+ipcMain.handle('show-folder', (_e, p) => shell.openPath(p));
 
 ipcMain.handle('save-file', async (_e, data, current) => {
   let target = current;
@@ -160,5 +201,17 @@ ipcMain.handle('app-version', () => app.getVersion());
 
 ipcMain.on('set-title', (_e, t) => win && win.setTitle(t));
 
-app.whenReady().then(createWindow);
+// One window only: opening another file hands it to the running program.
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', (_e, argv) => {
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.focus();
+    const f = argv.slice(1).find((a) => /\.(pub|pbe)$/i.test(a));
+    if (f) win.webContents.send('open-request', f);
+  });
+  app.whenReady().then(createWindow);
+}
 app.on('window-all-closed', () => app.quit());

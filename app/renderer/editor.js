@@ -1273,6 +1273,64 @@
     loadDoc(t.make(), t.name + '.pbe', null);
   }
 
+  // ---------- batch conversion of old .pub files ----------
+
+  async function batchConvert() {
+    hideBackstage();
+    if (!api) { status('Die Massenumwandlung gibt es nur im installierten Programm.'); return; }
+    const src = await api.pickFolder('Ordner mit .pub-Dateien wählen');
+    if (!src) return;
+    const r = await dialog('Mehrere Dateien umwandeln', `
+      <p>Ordner: <b>${escHtml(src)}</b></p>
+      <label>Unterordner einbeziehen <input id="b-rec" type="checkbox" checked style="width:auto"></label>
+      <label>Als pub-editor-Dokument (.pbe) <input id="b-pbe" type="checkbox" checked style="width:auto"></label>
+      <label>Als PDF <input id="b-pdf" type="checkbox" style="width:auto"></label>
+      <label>Speichern <select id="b-where"><option value="same">neben den Originalen</option><option value="other">in einem anderen Ordner …</option></select></label>
+      <div class="hint">Die Originaldateien werden nicht verändert. Vorhandene Dateien mit gleichem Namen werden überschrieben.</div>`,
+    ['Umwandeln', 'Abbrechen']);
+    if (r !== 0) return;
+    const opts = { rec: $('#b-rec').checked, pbe: $('#b-pbe').checked, pdf: $('#b-pdf').checked, where: $('#b-where').value };
+    if (!opts.pbe && !opts.pdf) return;
+    let out = null;
+    if (opts.where === 'other') { out = await api.pickFolder('Zielordner wählen'); if (!out) return; }
+    const files = await api.listPubs(src, opts.rec);
+    if (!files.length) { status('In diesem Ordner gibt es keine .pub-Dateien.'); return; }
+    const saved = { doc: state.doc, preview: state.preview };
+    const failed = [];
+    let done = 0;
+    const bd = $('#dialog-backdrop');
+    $('#dialog h2').textContent = 'Umwandeln …';
+    $('#dialog .buttons').innerHTML = '';
+    const stop = el('button', null, $('#dialog .buttons')); stop.textContent = 'Abbrechen';
+    let cancelled = false;
+    stop.addEventListener('click', () => { cancelled = true; });
+    bd.hidden = false;
+    for (const f of files) {
+      if (cancelled) break;
+      $('#dialog .body').innerHTML = `<p>${done + 1} von ${files.length}</p><p class="hint">${escHtml(f)}</p><progress max="${files.length}" value="${done}" style="width:100%"></progress>`;
+      try {
+        const events = await api.convertPub(f);
+        const d = extractAssets(PubImporter.convert(events, f.split(/[\\/]/).pop()));
+        if (opts.pbe) await api.writeText(await api.batchTarget(f, src, out, '.pbe'), JSON.stringify(d));
+        if (opts.pdf) {
+          state.doc = d; state.preview = false;
+          const first = preparePrint(false);
+          await api.pdfToFile(await api.batchTarget(f, src, out, '.pdf'), first.w / 72, first.h / 72);
+        }
+      } catch (e) {
+        failed.push(f);
+      }
+      done++;
+    }
+    state.doc = saved.doc; state.preview = saved.preview;
+    $('#print-root').innerHTML = '';
+    bd.hidden = true;
+    const ok = done - failed.length;
+    const list = failed.length ? `<p>Nicht lesbar (${failed.length}):</p><div class="hint" style="max-height:160px;overflow:auto">${failed.map(escHtml).join('<br>')}</div>` : '';
+    const res = await dialog('Umwandlung fertig', `<p>${ok} von ${files.length} Dateien umgewandelt${cancelled ? ' (abgebrochen)' : ''}.</p>${list}`, ['Ordner öffnen', 'Schließen']);
+    if (res === 0) api.showFolder(out || src);
+  }
+
   function setPageSize(key) {
     checkpoint();
     const [w, h] = PAGE_SIZES[key];
@@ -1354,6 +1412,7 @@
       state.doc.pages.splice(state.page + 1, 0, copy); state.page++; renderAll();
     },
     'page-size': pageSizeDialog,
+    'batch-convert': batchConvert,
     'edit-master': toggleMaster,
     'no-master': toggleNoMaster,
     'page-number': insertPageNumber,
@@ -1773,6 +1832,20 @@
     });
     window.addEventListener('resize', () => renderThumbs());
 
+    // Drop .pub/.pbe files or pictures onto the window.
+    window.addEventListener('dragover', (e) => { e.preventDefault(); });
+    window.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      const f = e.dataTransfer.files[0];
+      if (!f) return;
+      if (/\.(pub|pbe)$/i.test(f.name) && api) {
+        if (!(await confirmUnsaved())) return;
+        try { loadResult(await api.openPath(api.pathForFile(f))); } catch (err) { status('Öffnen fehlgeschlagen: ' + err.message); }
+      } else if (f.type.startsWith('image/')) {
+        const r = new FileReader(); r.onload = () => addImage(r.result); r.readAsDataURL(f);
+      }
+    });
+
     if (api) api.onOpenRequest(async (p) => { try { loadResult(await api.openPath(p)); } catch (err) { status('Öffnen fehlgeschlagen: ' + err.message); } });
 
     loadDoc(newDoc(), 'Unbenannt.pbe', null);
@@ -1793,6 +1866,6 @@
     }
   }
 
-  window.pubEditor = { state, commands, confirmUnsaved, startEditing: (id) => startEditing(findObj(id)), select, finishEditing, gotoPage, setZoom, newFromTemplate };
+  window.pubEditor = { state, commands, confirmUnsaved, startEditing: (id) => startEditing(findObj(id)), select, finishEditing, gotoPage, setZoom, newFromTemplate, preparePrint, extractAssets };
   init();
 })();
