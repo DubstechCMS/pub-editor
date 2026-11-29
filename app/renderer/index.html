@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:">
+<title>pub-editor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="icons.css">
+</head>
+<body>
+<div id="app">
+  <header id="titlebar">
+    <div class="qat">
+      <button data-cmd="save" title="Speichern (Strg+S)"><i class="ic ic-save"></i></button>
+      <button data-cmd="undo" title="Rückgängig (Strg+Z)"><i class="ic ic-undo"></i></button>
+      <button data-cmd="redo" title="Wiederholen (Strg+Y)"><i class="ic ic-redo"></i></button>
+    </div>
+    <div id="doc-title">Unbenannt – pub-editor</div>
+  </header>
+
+  <nav id="ribbon-tabs">
+    <button class="tab file" data-tab="file">Datei</button>
+    <button class="tab active" data-tab="home">Start</button>
+    <button class="tab" data-tab="insert">Einfügen</button>
+    <button class="tab" data-tab="layout">Seitenentwurf</button>
+    <button class="tab" data-tab="view">Ansicht</button>
+  </nav>
+
+  <section id="ribbon">
+    <div class="panel active" data-panel="home">
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="paste"><i class="ic ic-paste"></i><span>Einfügen</span></button>
+          <div class="col">
+            <button data-cmd="cut"><i class="ic ic-cut"></i>Ausschneiden</button>
+            <button data-cmd="copy"><i class="ic ic-copy"></i>Kopieren</button>
+            <button data-cmd="delete"><i class="ic ic-delete"></i>Löschen</button>
+          </div>
+        </div>
+        <label>Zwischenablage</label>
+      </div>
+      <div class="group">
+        <div class="col">
+          <div class="row">
+            <select id="font-family" title="Schriftart"></select>
+            <select id="font-size" title="Schriftgrad"></select>
+            <button data-cmd="grow" title="Schrift vergrößern"><b>A</b><sup>+</sup></button>
+            <button data-cmd="shrink" title="Schrift verkleinern"><b>A</b><sup>−</sup></button>
+          </div>
+          <div class="row">
+            <button data-cmd="bold" title="Fett (Strg+B)"><b>F</b></button>
+            <button data-cmd="italic" title="Kursiv (Strg+I)"><i style="font-family:serif">K</i></button>
+            <button data-cmd="underline" title="Unterstrichen (Strg+U)"><u>U</u></button>
+            <button data-cmd="strike" title="Durchgestrichen"><s>ab</s></button>
+            <button data-cmd="superscript" title="Hochgestellt">x²</button>
+            <button data-cmd="subscript" title="Tiefgestellt">x₂</button>
+            <label class="color" title="Schriftfarbe"><span class="A">A</span><input type="color" id="font-color" value="#c00000"></label>
+          </div>
+        </div>
+        <label>Schriftart</label>
+      </div>
+      <div class="group">
+        <div class="col">
+          <div class="row">
+            <button data-cmd="align-left" title="Linksbündig"><i class="ic ic-al"></i></button>
+            <button data-cmd="align-center" title="Zentriert"><i class="ic ic-ac"></i></button>
+            <button data-cmd="align-right" title="Rechtsbündig"><i class="ic ic-ar"></i></button>
+            <button data-cmd="align-justify" title="Blocksatz"><i class="ic ic-aj"></i></button>
+          </div>
+          <div class="row">
+            <button data-cmd="valign-top" title="Oben ausrichten"><i class="ic ic-vt"></i></button>
+            <button data-cmd="valign-middle" title="Mittig ausrichten"><i class="ic ic-vm"></i></button>
+            <button data-cmd="valign-bottom" title="Unten ausrichten"><i class="ic ic-vb"></i></button>
+          </div>
+        </div>
+        <label>Absatz</label>
+      </div>
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="tool-text"><i class="ic ic-textbox"></i><span>Textfeld<br>zeichnen</span></button>
+          <button class="big" data-cmd="insert-image"><i class="ic ic-image"></i><span>Bild</span></button>
+          <button class="big" data-cmd="tool-rect"><i class="ic ic-shapes"></i><span>Formen</span></button>
+        </div>
+        <label>Objekte</label>
+      </div>
+      <div class="group">
+        <div class="col">
+          <button data-cmd="front"><i class="ic ic-front"></i>In den Vordergrund</button>
+          <button data-cmd="back"><i class="ic ic-back"></i>In den Hintergrund</button>
+        </div>
+        <label>Anordnen</label>
+      </div>
+      <div class="group">
+        <div class="col">
+          <label class="color wide" title="Füllfarbe"><i class="ic ic-fill"></i>Füllung<input type="color" id="fill-color" value="#ffffff"></label>
+          <label class="color wide" title="Linienfarbe"><i class="ic ic-line"></i>Linie<input type="color" id="line-color" value="#000000"></label>
+          <button data-cmd="no-fill">Keine Füllung</button>
+        </div>
+        <label>Formatvorlagen</label>
+      </div>
+    </div>
+
+    <div class="panel" data-panel="insert">
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="add-page"><i class="ic ic-page"></i><span>Seite</span></button>
+          <button class="big" data-cmd="dup-page"><i class="ic ic-pages"></i><span>Seite<br>duplizieren</span></button>
+        </div>
+        <label>Seiten</label>
+      </div>
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="tool-text"><i class="ic ic-textbox"></i><span>Textfeld<br>zeichnen</span></button>
+          <button class="big" data-cmd="insert-image"><i class="ic ic-image"></i><span>Bilder</span></button>
+        </div>
+        <label>Text und Bilder</label>
+      </div>
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="tool-rect"><i class="ic ic-rect"></i><span>Rechteck</span></button>
+          <button class="big" data-cmd="tool-ellipse"><i class="ic ic-ellipse"></i><span>Ellipse</span></button>
+          <button class="big" data-cmd="tool-line"><i class="ic ic-lineshape"></i><span>Linie</span></button>
+        </div>
+        <label>Formen</label>
+      </div>
+    </div>
+
+    <div class="panel" data-panel="layout">
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="size-a4"><i class="ic ic-page"></i><span>A4</span></button>
+          <button class="big" data-cmd="size-a5"><i class="ic ic-page"></i><span>A5</span></button>
+          <button class="big" data-cmd="size-a6"><i class="ic ic-page"></i><span>A6</span></button>
+          <button class="big" data-cmd="orient"><i class="ic ic-orient"></i><span>Ausrichtung</span></button>
+        </div>
+        <label>Seite einrichten</label>
+      </div>
+      <div class="group">
+        <div class="col">
+          <label class="check"><input type="checkbox" id="show-guides" checked> Ränder anzeigen</label>
+          <label class="check"><input type="checkbox" id="show-boundaries"> Objektbegrenzungen</label>
+        </div>
+        <label>Layout</label>
+      </div>
+    </div>
+
+    <div class="panel" data-panel="view">
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="zoom-page"><i class="ic ic-zoompage"></i><span>Ganze<br>Seite</span></button>
+          <button class="big" data-cmd="zoom-width"><i class="ic ic-zoomwidth"></i><span>Seiten-<br>breite</span></button>
+          <button class="big" data-cmd="zoom-100"><i class="ic ic-zoom100"></i><span>100 %</span></button>
+        </div>
+        <label>Zoom</label>
+      </div>
+    </div>
+  </section>
+
+  <div id="backstage" hidden>
+    <aside>
+      <button data-cmd="backstage-close" class="back">←</button>
+      <button data-cmd="new">Neu</button>
+      <button data-cmd="open">Öffnen</button>
+      <button data-cmd="save">Speichern</button>
+      <button data-cmd="save-as">Speichern unter</button>
+      <button data-cmd="export-pdf">Als PDF speichern</button>
+      <button data-cmd="print">Drucken</button>
+    </aside>
+    <main>
+      <h1>pub-editor</h1>
+      <p>Öffnet Publisher-Dateien (<code>.pub</code>) und speichert im offenen Format <code>.pbe</code>.</p>
+      <div class="cards">
+        <button data-cmd="open" class="card"><i class="ic ic-open"></i><b>Öffnen</b><span>.pub- oder .pbe-Datei</span></button>
+        <button data-cmd="new" class="card"><i class="ic ic-page"></i><b>Leere Seite</b><span>A4 hoch</span></button>
+        <button data-cmd="export-pdf" class="card"><i class="ic ic-pdf"></i><b>Als PDF speichern</b><span>für Druckerei oder E-Mail</span></button>
+      </div>
+    </main>
+  </div>
+
+  <div id="workspace">
+    <aside id="pages-pane">
+      <div class="pane-title">Seiten</div>
+      <div id="thumbs"></div>
+    </aside>
+    <main id="canvas-wrap">
+      <div id="canvas"></div>
+    </main>
+  </div>
+
+  <footer id="statusbar">
+    <span id="status-page">Seite 1 von 1</span>
+    <span id="status-pos"></span>
+    <span class="spacer"></span>
+    <span id="status-msg"></span>
+    <button data-cmd="zoom-out">−</button>
+    <input type="range" id="zoom" min="20" max="400" value="100">
+    <button data-cmd="zoom-in">+</button>
+    <span id="zoom-label">100 %</span>
+  </footer>
+</div>
+<input type="file" id="file-input" accept=".pbe,.json" hidden>
+<input type="file" id="image-input" accept="image/*" hidden>
+<div id="print-root"></div>
+<script src="importer.js"></script>
+<script src="editor.js"></script>
+</body>
+</html>

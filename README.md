@@ -8,18 +8,21 @@ Kostenloses DTP-Programm für Windows, das Microsoft-Publisher-Dateien (`.pub`) 
 
 ## Status
 
-Frühe Entwicklung. Noch kein installierbares Programm.
+Frühe Entwicklung. Erste Editor-Version: `.pub` öffnen, Textfelder, Bilder und Formen bearbeiten, als PDF speichern und drucken.
 
 | Schritt | Inhalt | Stand |
 |---|---|---|
 | 1 | `.pub`-Dateien originalgetreu einlesen | in Arbeit |
-| 2 | Offenes Dateiformat und Massenumwandlung alter Dateien | geplant |
-| 3 | Editor im Stil von Publisher (Textfelder, Bilder, Formen, PDF, Druck, Seriendruck) | geplant |
-| 4 | Windows-Installer (`Setup.exe`) und Veröffentlichung | geplant |
+| 2 | Offenes Dateiformat (`.pbe`) und Massenumwandlung alter Dateien | Format da, Massenumwandlung geplant |
+| 3 | Editor (Textfelder, Bilder, Formen, PDF, Druck, Seriendruck) | in Arbeit |
+| 4 | Windows-Installer (`Setup.exe`) und Veröffentlichung | Build eingerichtet |
 
 ## Aufbau
 
 - `import/libmspub/` – Fork von [libmspub](https://git.libreoffice.org/libmspub) (MPL 2.0) mit Verbesserungen am Einlesen, siehe [docs/import-changes.md](docs/import-changes.md)
+- `import/pub2json/` – kleiner Konverter, der eine `.pub`-Datei mit libmspub einliest und als JSON ausgibt
+- `app/` – der Editor (Electron): Menüband, Seitenleiste, Seitenansicht, PDF-Export
+- `.github/workflows/windows.yml` – baut den Windows-Installer
 - `tools/` – Hilfsskripte zum Testen der Umwandlung
 - `docs/` – Notizen zum Dateiformat und zum Projekt
 
@@ -33,6 +36,20 @@ cd import/libmspub
 cd ../..
 tools/convert.sh datei.pub ausgabe/   # PDF mit dem verbesserten Importer erzeugen
 ```
+
+## Den Editor starten (Entwicklung)
+
+```bash
+# nach dem Bauen des Importers (siehe oben):
+L=import/libmspub
+mkdir -p app/bin
+g++ -O2 -std=c++17 import/pub2json/pub2json.cpp -o app/bin/pub2json -I$L/inc \
+  $(pkg-config --cflags --libs librevenge-0.0 librevenge-stream-0.0) -L$L/src/lib/.libs -lmspub-0.1
+cd app && npm install
+LD_LIBRARY_PATH=../import/libmspub/src/lib/.libs npm start
+```
+
+Der Windows-Installer wird bei jedem Push von GitHub Actions gebaut (Artefakt „pub-editor-setup“). Bei einem Tag `v*` wird er als Release veröffentlicht.
 
 ## Rechtliches
 

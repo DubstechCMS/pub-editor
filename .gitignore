@@ -15,3 +15,7 @@ stamp-h1
 /out/
 # private test documents
 *.pub
+app/node_modules/
+app/bin/
+app/dist/
+package-lock.json

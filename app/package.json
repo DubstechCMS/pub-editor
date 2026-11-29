@@ -1,0 +1,32 @@
+{
+  "name": "pub-editor",
+  "productName": "pub-editor",
+  "version": "0.1.0",
+  "description": "Kostenloses DTP-Programm, das .pub-Dateien öffnet und bearbeitet",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^33.4.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "io.github.dubstechcms.pubeditor",
+    "productName": "pub-editor",
+    "files": ["main.js", "preload.js", "renderer/**"],
+    "extraResources": [{ "from": "bin", "to": "bin" }],
+    "fileAssociations": [
+      { "ext": "pub", "name": "Publisher-Datei", "role": "Editor" },
+      { "ext": "pbe", "name": "pub-editor-Dokument", "role": "Editor" }
+    ],
+    "win": { "target": "nsis" },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "language": "1031"
+    }
+  }
+}

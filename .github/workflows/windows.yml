@@ -1,0 +1,74 @@
+name: Windows-Installer
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            autoconf automake libtool make
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-pkgconf
+            mingw-w64-x86_64-librevenge
+            mingw-w64-x86_64-boost
+            mingw-w64-x86_64-icu
+            mingw-w64-x86_64-zlib
+
+      - name: Importer (libmspub) bauen
+        run: |
+          cd import/libmspub
+          ./autogen.sh
+          ./configure --disable-werror --without-docs --disable-tools --enable-static --disable-shared
+          make -j4
+
+      - name: Konverter (pub2json.exe) bauen
+        run: |
+          mkdir -p app/bin
+          g++ -O2 -std=c++17 import/pub2json/pub2json.cpp -o app/bin/pub2json.exe \
+            -Iimport/libmspub/inc $(pkg-config --cflags librevenge-0.0 librevenge-stream-0.0) \
+            import/libmspub/src/lib/.libs/libmspub-0.1.a \
+            $(pkg-config --libs librevenge-0.0 librevenge-stream-0.0 icu-uc zlib) \
+            -static-libgcc -static-libstdc++
+          # Copy the DLLs the converter needs next to it.
+          for dll in $(ldd app/bin/pub2json.exe | grep -i mingw64 | awk '{print $3}'); do cp "$dll" app/bin/; done
+          ls -la app/bin
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Installer bauen
+        shell: pwsh
+        working-directory: app
+        run: |
+          npm install --no-audit --no-fund
+          npx electron-builder --win nsis --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pub-editor-setup
+          path: app/dist/*.exe
+
+      - name: Release veröffentlichen
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: app/dist/*.exe

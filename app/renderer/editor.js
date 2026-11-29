@@ -1,0 +1,942 @@
+// pub-editor: page canvas, selection, text editing, ribbon commands.
+(function () {
+  'use strict';
+
+  const PX = 96 / 72; // CSS px per point
+  const api = window.api || null;
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+
+  const FONTS = ['Arial', 'Arial Black', 'Bradley Hand ITC', 'Calibri', 'Cambria', 'Comic Sans MS', 'Constantia',
+    'Courier New', 'Georgia', 'Impact', 'Segoe UI', 'Tahoma', 'Times New Roman', 'Trebuchet MS', 'Verdana'];
+  const SIZES = [6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 54, 60, 72, 96];
+  const PAGE_SIZES = { a4: [595.3, 841.9], a5: [419.5, 595.3], a6: [297.6, 419.5] };
+
+  const state = {
+    doc: null,
+    page: 0,
+    selected: null,
+    editing: null,
+    zoom: 1,
+    path: null,
+    name: 'Unbenannt.pbe',
+    dirty: false,
+    undo: [],
+    redo: [],
+    tool: null,
+    clipboard: null,
+  };
+
+  // ---------- document helpers ----------
+
+  function newDoc() {
+    return { format: 'pub-editor', version: 1, pages: [{ w: 595.3, h: 841.9, objects: [] }], masters: [], assets: {} };
+  }
+
+  let idCounter = 1;
+  function freshId() {
+    let id;
+    do { id = 'n' + (idCounter++); } while (findObj(id));
+    return id;
+  }
+
+  function findObj(id) {
+    if (!state.doc) return null;
+    for (const p of state.doc.pages) for (const o of p.objects) if (o.id === id) return o;
+    return null;
+  }
+
+  function curPage() { return state.doc.pages[state.page]; }
+
+  // Move inline image data into a shared asset table so undo snapshots stay small.
+  function extractAssets(doc) {
+    doc.assets = doc.assets || {};
+    const bySrc = new Map(Object.entries(doc.assets).map(([k, v]) => [v, k]));
+    let n = Object.keys(doc.assets).length + 1;
+    for (const p of doc.pages.concat(doc.masters || [])) {
+      for (const o of p.objects) {
+        if (o.type === 'image' && o.src) {
+          let key = bySrc.get(o.src);
+          if (!key) { key = 'img' + (n++); doc.assets[key] = o.src; bySrc.set(o.src, key); }
+          o.asset = key;
+          delete o.src;
+        }
+      }
+    }
+    return doc;
+  }
+
+  function snapshot() {
+    return JSON.stringify({ pages: state.doc.pages, masters: state.doc.masters });
+  }
+
+  function checkpoint() {
+    state.undo.push(snapshot());
+    if (state.undo.length > 100) state.undo.shift();
+    state.redo = [];
+    state.dirty = true;
+    updateTitle();
+  }
+
+  function restore(snap) {
+    const s = JSON.parse(snap);
+    state.doc.pages = s.pages;
+    state.doc.masters = s.masters;
+    state.page = Math.min(state.page, state.doc.pages.length - 1);
+    if (state.selected && !findObj(state.selected)) state.selected = null;
+    state.editing = null;
+    renderAll();
+  }
+
+  function undo() {
+    if (state.editing) finishEditing();
+    if (!state.undo.length) return;
+    state.redo.push(snapshot());
+    restore(state.undo.pop());
+  }
+
+  function redo() {
+    if (!state.redo.length) return;
+    state.undo.push(snapshot());
+    restore(state.redo.pop());
+  }
+
+  // ---------- rendering ----------
+
+  function el(tag, cls, parent) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+
+  const SVGNS = 'http://www.w3.org/2000/svg';
+
+  function renderObj(o, assets) {
+    const d = el('div', 'obj ' + o.type);
+    d.dataset.id = o.id;
+    placeObj(d, o);
+    if (o.type === 'shape') {
+      const svg = document.createElementNS(SVGNS, 'svg');
+      svg.setAttribute('viewBox', `0 0 ${o.vw || 1} ${o.vh || 1}`);
+      svg.setAttribute('preserveAspectRatio', 'none');
+      const path = document.createElementNS(SVGNS, 'path');
+      path.setAttribute('d', o.d);
+      path.setAttribute('fill', o.fill || 'none');
+      path.setAttribute('stroke', o.stroke || 'none');
+      path.setAttribute('stroke-width', (o.strokeWidth || 0) * PX);
+      path.setAttribute('vector-effect', 'non-scaling-stroke');
+      if (o.opacity !== undefined && o.opacity < 1) path.setAttribute('opacity', o.opacity);
+      svg.appendChild(path);
+      d.appendChild(svg);
+    } else if (o.type === 'image') {
+      const img = el('img', null, d);
+      img.src = (assets && assets[o.asset]) || o.src || '';
+      img.draggable = false;
+      placeImage(img, o);
+    } else if (o.type === 'text') {
+      if (o.fill) d.style.background = o.fill;
+      d.style.padding = (o.pad || [3.6, 3.6, 3.6, 3.6]).map((v) => v * PX + 'px').join(' ');
+      d.style.justifyContent = o.valign === 'middle' ? 'center' : o.valign === 'bottom' ? 'flex-end' : 'flex-start';
+      const c = el('div', 'content', d);
+      c.innerHTML = o.html || '<p><br></p>';
+    }
+    return d;
+  }
+
+  function placeObj(d, o) {
+    d.style.left = o.x * PX + 'px';
+    d.style.top = o.y * PX + 'px';
+    d.style.width = Math.max(o.w, 0.5) * PX + 'px';
+    d.style.height = Math.max(o.h, 0.5) * PX + 'px';
+    d.style.transform = o.type !== 'image' && o.rot ? `rotate(${o.rot}deg)` : '';
+  }
+
+  function placeImage(img, o) {
+    const rot = o.rot || 0;
+    if (rot === 90 || rot === 270) {
+      img.style.width = o.h * PX + 'px';
+      img.style.height = o.w * PX + 'px';
+      img.style.left = (o.w - o.h) / 2 * PX + 'px';
+      img.style.top = (o.h - o.w) / 2 * PX + 'px';
+    } else {
+      img.style.width = '100%'; img.style.height = '100%'; img.style.left = '0'; img.style.top = '0';
+    }
+    img.style.transform = rot ? `rotate(${rot}deg)` : '';
+  }
+
+  function renderPage(page, zoom, interactive) {
+    const p = el('div', 'page' + (interactive ? ' interactive' : ''));
+    p.style.width = page.w * PX * zoom + 'px';
+    p.style.height = page.h * PX * zoom + 'px';
+    const inner = el('div', 'inner', p);
+    inner.style.transform = `scale(${zoom})`;
+    if (interactive) {
+      const g = el('div', 'guides', inner);
+      const m = 36;
+      Object.assign(g.style, { left: m * PX + 'px', top: m * PX + 'px', width: (page.w - 2 * m) * PX + 'px', height: (page.h - 2 * m) * PX + 'px' });
+    }
+    for (const o of page.objects) inner.appendChild(renderObj(o, state.doc.assets));
+    return p;
+  }
+
+  // Lay out tab characters so that text lines up at the paragraph's tab stops.
+  function layoutTabs(root) {
+    for (const p of $$('p', root)) {
+      const tabs = $$('.tab', p);
+      if (!tabs.length) continue;
+      p.style.position = 'relative';
+      const stops = (p.dataset.tabs || '').split(' ').filter(Boolean).map((v) => parseFloat(v) * PX);
+      for (const t of tabs) t.style.width = '0px';
+      const base = p.getBoundingClientRect().left;
+      const scale = p.getBoundingClientRect().width / (p.offsetWidth || 1) || 1;
+      for (const t of tabs) {
+        const pos = (t.getBoundingClientRect().left - base) / scale;
+        let stop = stops.find((s) => s > pos + 1);
+        if (stop === undefined) {
+          const step = 36 * PX;
+          stop = (Math.floor((pos + 1) / step) + 1) * step;
+        }
+        t.style.width = Math.max(stop - pos, 1) + 'px';
+        // A tab that pushes the following text onto the next line collapses,
+        // which matches how the original program treats a tab past the edge.
+        const next = nextTextPos(t);
+        if (next && next.top >= t.getBoundingClientRect().bottom - 1) t.style.width = '0px';
+      }
+    }
+  }
+
+  // Screen box of the first visible character after node (null if none).
+  function nextTextPos(node) {
+    const w = document.createTreeWalker(node.closest('p'), NodeFilter.SHOW_TEXT);
+    w.currentNode = node.lastChild || node;
+    let tn;
+    while ((tn = w.nextNode())) {
+      if (node.contains(tn) || !tn.data.length) continue;
+      const r = document.createRange();
+      r.setStart(tn, 0); r.setEnd(tn, 1);
+      const rect = r.getClientRects()[0];
+      if (rect) return rect;
+    }
+    return null;
+  }
+
+  function renderCanvas() {
+    const canvas = $('#canvas');
+    canvas.innerHTML = '';
+    if (!state.doc) return;
+    const page = curPage();
+    const p = renderPage(page, state.zoom, true);
+    p.id = 'current-page';
+    canvas.appendChild(p);
+    const sel = el('div', null, p); sel.id = 'selection'; sel.hidden = true;
+    for (const h of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) { const hd = el('div', 'h', sel); hd.dataset.h = h; }
+    layoutTabs(p);
+    updateSelection();
+    $('#status-page').textContent = `Seite ${state.page + 1} von ${state.doc.pages.length}`;
+  }
+
+  let thumbTimer = null;
+  function renderThumbs(now) {
+    clearTimeout(thumbTimer);
+    const run = () => {
+      const box = $('#thumbs');
+      box.innerHTML = '';
+      state.doc.pages.forEach((page, i) => {
+        const t = el('div', 'thumb' + (i === state.page ? ' active' : ''), box);
+        const frame = el('div', 'frame', t);
+        const scale = 110 / (page.w * PX);
+        const mini = el('div', 'mini', frame);
+        mini.style.width = page.w * PX * scale + 'px';
+        mini.style.height = page.h * PX * scale + 'px';
+        mini.appendChild(renderPage(page, scale, false));
+        el('div', null, t).textContent = i + 1;
+        t.addEventListener('click', () => gotoPage(i));
+        layoutTabs(mini);
+      });
+    };
+    if (now) run(); else thumbTimer = setTimeout(run, 250);
+  }
+
+  function renderAll() {
+    renderCanvas();
+    renderThumbs(true);
+    updateTitle();
+  }
+
+  function objEl(id) { return $(`#current-page .obj[data-id="${id}"]`); }
+
+  function updateSelection() {
+    const sel = $('#selection');
+    if (!sel) return;
+    const o = state.selected && findObj(state.selected);
+    if (!o || !curPage().objects.includes(o)) { sel.hidden = true; updateRibbonState(); return; }
+    const z = state.zoom * PX;
+    sel.hidden = false;
+    sel.classList.toggle('editing', state.editing === o.id);
+    Object.assign(sel.style, { left: o.x * z + 'px', top: o.y * z + 'px', width: Math.max(o.w, 0.5) * z + 'px', height: Math.max(o.h, 0.5) * z + 'px' });
+    const pos = { nw: [0, 0], n: [50, 0], ne: [100, 0], e: [100, 50], se: [100, 100], s: [50, 100], sw: [0, 100], w: [0, 50] };
+    for (const h of $$('.h', sel)) { const [x, y] = pos[h.dataset.h]; h.style.left = x + '%'; h.style.top = y + '%'; }
+    $('#status-pos').textContent = `${(o.x / 72 * 2.54).toFixed(2)} × ${(o.y / 72 * 2.54).toFixed(2)} cm   ${(o.w / 72 * 2.54).toFixed(2)} × ${(o.h / 72 * 2.54).toFixed(2)} cm`;
+    updateRibbonState();
+  }
+
+  function updateTitle() {
+    const t = `${state.dirty ? '• ' : ''}${state.name} – pub-editor`;
+    $('#doc-title').textContent = t;
+    document.title = t;
+    if (api) api.setTitle(t);
+  }
+
+  function setZoom(z) {
+    state.zoom = Math.max(0.2, Math.min(4, z));
+    $('#zoom').value = Math.round(state.zoom * 100);
+    $('#zoom-label').textContent = Math.round(state.zoom * 100) + ' %';
+    if (state.editing) finishEditing();
+    renderCanvas();
+  }
+
+  function zoomToPage() {
+    const wrap = $('#canvas-wrap');
+    const pg = curPage();
+    setZoom(Math.min((wrap.clientWidth - 60) / (pg.w * PX), (wrap.clientHeight - 60) / (pg.h * PX)));
+  }
+
+  function zoomToWidth() {
+    const wrap = $('#canvas-wrap');
+    setZoom((wrap.clientWidth - 80) / (curPage().w * PX));
+  }
+
+  function gotoPage(i) {
+    if (state.editing) finishEditing();
+    state.page = i;
+    state.selected = null;
+    renderCanvas();
+    $$('.thumb').forEach((t, j) => t.classList.toggle('active', j === i));
+  }
+
+  // ---------- loading and saving ----------
+
+  function loadDoc(doc, name, path) {
+    state.doc = extractAssets(doc);
+    state.page = 0;
+    state.selected = null;
+    state.editing = null;
+    state.undo = [];
+    state.redo = [];
+    state.dirty = false;
+    state.name = name || 'Unbenannt.pbe';
+    state.path = path || null;
+    collectFonts();
+    renderAll();
+    requestAnimationFrame(zoomToPage);
+  }
+
+  function loadResult(r) {
+    if (!r) return;
+    if (r.kind === 'pub') {
+      const doc = PubImporter.convert(r.events, r.name);
+      loadDoc(doc, r.name.replace(/\.pub$/i, '.pbe'), null);
+      status(`${r.name} wurde importiert.`);
+    } else {
+      loadDoc(r.doc, r.name, r.path);
+    }
+  }
+
+  async function openFile() {
+    hideBackstage();
+    if (api) {
+      try { loadResult(await api.openFile()); } catch (e) { status('Öffnen fehlgeschlagen: ' + e.message); }
+    } else {
+      $('#file-input').click();
+    }
+  }
+
+  function serialize() {
+    if (state.editing) finishEditing();
+    return JSON.stringify(state.doc);
+  }
+
+  async function save(asNew) {
+    hideBackstage();
+    const data = serialize();
+    if (api) {
+      const r = await api.saveFile(data, asNew ? null : state.path);
+      if (!r) return;
+      state.path = r.path; state.name = r.name;
+    } else {
+      const a = el('a');
+      a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+      a.download = state.name;
+      a.click();
+    }
+    state.dirty = false;
+    updateTitle();
+    status('Gespeichert.');
+  }
+
+  function preparePrint() {
+    if (state.editing) finishEditing();
+    const root = $('#print-root');
+    root.innerHTML = '';
+    for (const page of state.doc.pages) root.appendChild(renderPage(page, 1, false));
+    const first = state.doc.pages[0];
+    let st = $('#page-size-style');
+    if (!st) { st = el('style', null, document.head); st.id = 'page-size-style'; }
+    st.textContent = `@page { size: ${first.w}pt ${first.h}pt; margin: 0; }`;
+    root.style.display = 'block';
+    layoutTabs(root);
+    root.style.display = '';
+    return first;
+  }
+
+  async function exportPdf() {
+    hideBackstage();
+    const first = preparePrint();
+    if (api) {
+      const out = await api.exportPdf({ suggestedName: state.name.replace(/\.pbe$/i, '') + '.pdf', widthIn: first.w / 72, heightIn: first.h / 72 });
+      if (out) status('PDF gespeichert: ' + out);
+    } else {
+      window.print();
+    }
+  }
+
+  async function print() {
+    hideBackstage();
+    preparePrint();
+    if (api) await api.print(); else window.print();
+  }
+
+  // ---------- selection and mouse interaction ----------
+
+  function toPagePt(ev) {
+    const r = $('#current-page').getBoundingClientRect();
+    return { x: (ev.clientX - r.left) / (state.zoom * PX), y: (ev.clientY - r.top) / (state.zoom * PX) };
+  }
+
+  function select(id) {
+    if (state.editing && state.editing !== id) finishEditing();
+    state.selected = id;
+    updateSelection();
+  }
+
+  function startEditing(o, ev) {
+    const d = objEl(o.id);
+    if (!d) return;
+    state.selected = o.id;
+    state.editing = o.id;
+    state.editStart = o.html;
+    state.editSnap = snapshot();
+    d.classList.add('editing');
+    const c = $('.content', d);
+    c.contentEditable = 'true';
+    c.focus();
+    document.execCommand('styleWithCSS', false, true);
+    if (ev && document.caretRangeFromPoint) {
+      const r = document.caretRangeFromPoint(ev.clientX, ev.clientY);
+      if (r && c.contains(r.startContainer)) {
+        const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      }
+    }
+    updateSelection();
+  }
+
+  function finishEditing() {
+    const id = state.editing;
+    if (!id) return;
+    const o = findObj(id);
+    const d = objEl(id);
+    state.editing = null;
+    if (o && d) {
+      const c = $('.content', d);
+      c.contentEditable = 'false';
+      d.classList.remove('editing');
+      const html = c.innerHTML;
+      if (html !== state.editStart) {
+        state.undo.push(state.editSnap);
+        state.redo = [];
+        o.html = html;
+        state.dirty = true;
+        updateTitle();
+        renderThumbs();
+      }
+    }
+    getSelection().removeAllRanges();
+    updateSelection();
+  }
+
+  let drag = null;
+
+  function onMouseDown(ev) {
+    if (ev.button !== 0) return;
+    const page = ev.target.closest('#current-page');
+    const handle = ev.target.closest('#selection .h');
+    const objDiv = ev.target.closest('#current-page .obj');
+    if (!page) {
+      if (ev.target.closest('#canvas-wrap')) { finishEditing(); select(null); }
+      return;
+    }
+    const pt = toPagePt(ev);
+    if (state.tool) {
+      ev.preventDefault();
+      finishEditing();
+      drag = { mode: 'create', start: pt, tool: state.tool };
+      const rb = el('div', null, page); rb.id = 'rubber';
+      return;
+    }
+    if (handle) {
+      ev.preventDefault();
+      const o = findObj(state.selected);
+      drag = { mode: 'resize', h: handle.dataset.h, start: pt, orig: { ...o }, o, moved: false };
+      return;
+    }
+    if (objDiv) {
+      const o = findObj(objDiv.dataset.id);
+      if (state.editing === o.id) return; // let the caret move
+      ev.preventDefault();
+      select(o.id);
+      drag = { mode: 'move', start: pt, orig: { x: o.x, y: o.y }, o, moved: false };
+      return;
+    }
+    finishEditing();
+    select(null);
+  }
+
+  function onMouseMove(ev) {
+    if (!drag) return;
+    const pt = toPagePt(ev);
+    let dx = pt.x - drag.start.x, dy = pt.y - drag.start.y;
+    if (drag.mode === 'create') {
+      const z = state.zoom * PX;
+      const rb = $('#rubber');
+      Object.assign(rb.style, {
+        left: Math.min(pt.x, drag.start.x) * z + 'px', top: Math.min(pt.y, drag.start.y) * z + 'px',
+        width: Math.abs(dx) * z + 'px', height: Math.abs(dy) * z + 'px',
+      });
+      return;
+    }
+    if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 1.5 / state.zoom) return;
+    if (!drag.moved) { checkpoint(); drag.moved = true; }
+    const o = drag.o;
+    if (drag.mode === 'move') {
+      o.x = drag.orig.x + dx; o.y = drag.orig.y + dy;
+    } else {
+      const g = drag.orig, h = drag.h;
+      let x0 = g.x, y0 = g.y, x1 = g.x + g.w, y1 = g.y + g.h;
+      if (h.includes('w')) x0 += dx;
+      if (h.includes('e')) x1 += dx;
+      if (h.includes('n')) y0 += dy;
+      if (h.includes('s')) y1 += dy;
+      if (ev.shiftKey && h.length === 2 && g.w && g.h) {
+        const ratio = g.w / g.h;
+        const w = Math.abs(x1 - x0), hh = Math.abs(y1 - y0);
+        if (w / ratio > hh) { const nh = w / ratio; if (h.includes('n')) y0 = y1 - nh; else y1 = y0 + nh; }
+        else { const nw = hh * ratio; if (h.includes('w')) x0 = x1 - nw; else x1 = x0 + nw; }
+      }
+      o.x = Math.min(x0, x1); o.y = Math.min(y0, y1); o.w = Math.abs(x1 - x0); o.h = Math.abs(y1 - y0);
+    }
+    const d = objEl(o.id);
+    placeObj(d, o);
+    if (o.type === 'image') placeImage($('img', d), o);
+    if (o.type === 'text' && drag.mode === 'resize') layoutTabs(d);
+    updateSelection();
+  }
+
+  function onMouseUp(ev) {
+    if (!drag) return;
+    const dd = drag;
+    drag = null;
+    if (dd.mode === 'create') {
+      const rb = $('#rubber'); if (rb) rb.remove();
+      const pt = toPagePt(ev);
+      let x = Math.min(pt.x, dd.start.x), y = Math.min(pt.y, dd.start.y);
+      let w = Math.abs(pt.x - dd.start.x), h = Math.abs(pt.y - dd.start.y);
+      if (dd.tool !== 'line' && (w < 4 || h < 4)) { w = dd.tool === 'text' ? 180 : 100; h = dd.tool === 'text' ? 40 : 100; }
+      checkpoint();
+      let o;
+      if (dd.tool === 'text') {
+        o = { id: freshId(), type: 'text', x, y, w, h, pad: [3.6, 3.6, 3.6, 3.6], valign: 'top', html: `<p><span style="font-family:'Calibri';font-size:11pt;color:#000000"><br></span></p>` };
+      } else if (dd.tool === 'line') {
+        const x0 = dd.start.x - x, y0 = dd.start.y - y, x1 = pt.x - x, y1 = pt.y - y;
+        o = { id: freshId(), type: 'shape', x, y, w: Math.max(w, 0.5), h: Math.max(h, 0.5), vw: Math.max(w, 0.5), vh: Math.max(h, 0.5), d: `M${x0},${y0} L${x1},${y1}`, fill: 'none', stroke: '#000000', strokeWidth: 1 };
+      } else if (dd.tool === 'ellipse') {
+        o = { id: freshId(), type: 'shape', x, y, w, h, vw: w, vh: h, d: `M0,${h / 2} A${w / 2},${h / 2} 0 1 0 ${w},${h / 2} A${w / 2},${h / 2} 0 1 0 0,${h / 2} Z`, fill: '#dce6f1', stroke: '#2d4a6b', strokeWidth: 1 };
+      } else {
+        o = { id: freshId(), type: 'shape', x, y, w, h, vw: w, vh: h, d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: '#dce6f1', stroke: '#2d4a6b', strokeWidth: 1 };
+      }
+      curPage().objects.push(o);
+      setTool(null);
+      state.selected = o.id;
+      renderCanvas();
+      renderThumbs();
+      if (o.type === 'text') startEditing(o);
+      return;
+    }
+    if (dd.moved) renderThumbs();
+  }
+
+  function onDblClick(ev) {
+    const objDiv = ev.target.closest('#current-page .obj.text');
+    if (!objDiv || state.tool) return;
+    const o = findObj(objDiv.dataset.id);
+    if (state.editing !== o.id) startEditing(o, ev);
+  }
+
+  function setTool(t) {
+    state.tool = t;
+    document.body.classList.toggle('tool-active', !!t);
+    $$('[data-cmd^="tool-"]').forEach((b) => b.classList.toggle('on', b.dataset.cmd === 'tool-' + t));
+  }
+
+  // ---------- formatting ----------
+
+  // Run fn with the whole text of the selected text box selected, so that the
+  // same editing commands work for "box selected" and "text selected".
+  function withText(fn) {
+    const o = state.selected && findObj(state.selected);
+    if (!o || o.type !== 'text') return false;
+    if (state.editing === o.id) {
+      fn($('.content', objEl(o.id)));
+      layoutTabs(objEl(o.id));
+      return true;
+    }
+    checkpoint();
+    const d = objEl(o.id);
+    const c = $('.content', d);
+    c.contentEditable = 'true';
+    c.focus();
+    document.execCommand('styleWithCSS', false, true);
+    const r = document.createRange(); r.selectNodeContents(c);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    fn(c);
+    c.contentEditable = 'false';
+    s.removeAllRanges();
+    o.html = c.innerHTML;
+    layoutTabs(d);
+    renderThumbs();
+    return true;
+  }
+
+  function exec(cmd, val) { return withText(() => document.execCommand(cmd, false, val)); }
+
+  function setFontSize(pt) {
+    withText((c) => {
+      document.execCommand('fontSize', false, '7');
+      for (const e of $$('[style]', c)) if (e.style.fontSize === 'xxx-large' || e.style.fontSize === '-webkit-xxx-large') e.style.fontSize = pt + 'pt';
+      for (const f of $$('font[size="7"]', c)) { const s = el('span'); s.style.fontSize = pt + 'pt'; s.innerHTML = f.innerHTML; f.replaceWith(s); }
+    });
+  }
+
+  function currentFontSize() {
+    const o = state.selected && findObj(state.selected);
+    if (!o || o.type !== 'text') return null;
+    let node = state.editing === o.id && getSelection().anchorNode;
+    if (!node || !objEl(o.id).contains(node)) node = $('.content span', objEl(o.id)) || $('.content', objEl(o.id));
+    if (node.nodeType === 3) node = node.parentElement;
+    const cs = getComputedStyle(node);
+    return { size: parseFloat(cs.fontSize) / PX, family: cs.fontFamily.split(',')[0].replace(/["']/g, '').trim() };
+  }
+
+  function updateRibbonState() {
+    const f = currentFontSize();
+    if (!f) return;
+    const fam = $('#font-family');
+    if (![...fam.options].some((op) => op.value === f.family)) fam.add(new Option(f.family, f.family));
+    fam.value = f.family;
+    const size = Math.round(f.size * 2) / 2;
+    const fs = $('#font-size');
+    if (![...fs.options].some((op) => +op.value === size)) fs.add(new Option(size, size));
+    fs.value = size;
+  }
+
+  function collectFonts() {
+    const set = new Set(FONTS);
+    if (state.doc) for (const p of state.doc.pages) for (const o of p.objects) {
+      if (o.type === 'text') for (const m of (o.html || '').matchAll(/font-family:\s*'?([^;'"]+)/g)) set.add(m[1].trim());
+    }
+    const fam = $('#font-family');
+    fam.innerHTML = '';
+    for (const f of [...set].sort()) { const op = new Option(f, f); op.style.fontFamily = `'${f}'`; fam.add(op); }
+    fam.value = 'Calibri';
+  }
+
+  function applyColor(kind, color) {
+    const o = state.selected && findObj(state.selected);
+    if (!o) return;
+    if (kind === 'fill' || kind === 'line') {
+      checkpoint();
+      if (o.type === 'shape') { if (kind === 'fill') o.fill = color; else { o.stroke = color; if (!o.strokeWidth) o.strokeWidth = 1; } }
+      else if (o.type === 'text' && kind === 'fill') o.fill = color;
+      else return;
+      renderCanvas(); renderThumbs();
+    }
+  }
+
+  // ---------- commands ----------
+
+  function deleteSelected() {
+    const o = state.selected && findObj(state.selected);
+    if (!o || state.editing) return;
+    checkpoint();
+    const objs = curPage().objects;
+    objs.splice(objs.indexOf(o), 1);
+    state.selected = null;
+    renderCanvas(); renderThumbs();
+  }
+
+  function copySelected(cut) {
+    const o = state.selected && findObj(state.selected);
+    if (!o || state.editing) return false;
+    state.clipboard = JSON.stringify(o);
+    if (cut) deleteSelected();
+    return true;
+  }
+
+  function pasteObj() {
+    if (!state.clipboard || state.editing) return false;
+    checkpoint();
+    const o = JSON.parse(state.clipboard);
+    o.id = freshId(); o.x += 10; o.y += 10;
+    state.clipboard = JSON.stringify(o);
+    curPage().objects.push(o);
+    state.selected = o.id;
+    renderCanvas(); renderThumbs();
+    return true;
+  }
+
+  function reorder(front) {
+    const o = state.selected && findObj(state.selected);
+    if (!o) return;
+    checkpoint();
+    const objs = curPage().objects;
+    objs.splice(objs.indexOf(o), 1);
+    if (front) objs.push(o); else objs.unshift(o);
+    renderCanvas(); renderThumbs();
+  }
+
+  function addImage(src) {
+    const img = new Image();
+    img.onload = () => {
+      const pg = curPage();
+      let w = img.naturalWidth * 0.75, h = img.naturalHeight * 0.75;
+      const max = Math.min(pg.w, pg.h) * 0.6;
+      if (w > max || h > max) { const s = max / Math.max(w, h); w *= s; h *= s; }
+      checkpoint();
+      const key = 'img' + (Object.keys(state.doc.assets).length + 1) + '_' + Date.now();
+      state.doc.assets[key] = src;
+      const o = { id: freshId(), type: 'image', x: (pg.w - w) / 2, y: (pg.h - h) / 2, w, h, asset: key, rot: 0 };
+      pg.objects.push(o);
+      state.selected = o.id;
+      renderCanvas(); renderThumbs();
+    };
+    img.src = src;
+  }
+
+  async function insertImage() {
+    if (api) { const src = await api.pickImage(); if (src) addImage(src); } else $('#image-input').click();
+  }
+
+  function setPageSize(key) {
+    checkpoint();
+    const [w, h] = PAGE_SIZES[key];
+    for (const p of state.doc.pages) { const land = p.w > p.h; p.w = land ? h : w; p.h = land ? w : h; }
+    renderAll(); zoomToPage();
+  }
+
+  const commands = {
+    new: () => { hideBackstage(); loadDoc(newDoc(), 'Unbenannt.pbe', null); },
+    open: openFile,
+    save: () => save(false),
+    'save-as': () => save(true),
+    'export-pdf': exportPdf,
+    print,
+    undo, redo,
+    'backstage-close': hideBackstage,
+    cut: () => { if (!copySelected(true)) document.execCommand('cut'); },
+    copy: () => { if (!copySelected(false)) document.execCommand('copy'); },
+    paste: () => { if (!pasteObj()) document.execCommand('paste'); },
+    delete: deleteSelected,
+    bold: () => exec('bold'),
+    italic: () => exec('italic'),
+    underline: () => exec('underline'),
+    strike: () => exec('strikeThrough'),
+    superscript: () => exec('superscript'),
+    subscript: () => exec('subscript'),
+    grow: () => { const f = currentFontSize(); if (f) setFontSize(SIZES.find((s) => s > f.size + 0.1) || f.size + 12); updateRibbonState(); },
+    shrink: () => { const f = currentFontSize(); if (f) setFontSize([...SIZES].reverse().find((s) => s < f.size - 0.1) || Math.max(1, f.size - 1)); updateRibbonState(); },
+    'align-left': () => exec('justifyLeft'),
+    'align-center': () => exec('justifyCenter'),
+    'align-right': () => exec('justifyRight'),
+    'align-justify': () => exec('justifyFull'),
+    'valign-top': () => setValign('top'),
+    'valign-middle': () => setValign('middle'),
+    'valign-bottom': () => setValign('bottom'),
+    'tool-text': () => setTool(state.tool === 'text' ? null : 'text'),
+    'tool-rect': () => setTool(state.tool === 'rect' ? null : 'rect'),
+    'tool-ellipse': () => setTool(state.tool === 'ellipse' ? null : 'ellipse'),
+    'tool-line': () => setTool(state.tool === 'line' ? null : 'line'),
+    'insert-image': insertImage,
+    front: () => reorder(true),
+    back: () => reorder(false),
+    'no-fill': () => applyColor('fill', 'none'),
+    'add-page': () => { checkpoint(); const p = curPage(); state.doc.pages.splice(state.page + 1, 0, { w: p.w, h: p.h, objects: [] }); state.page++; renderAll(); },
+    'dup-page': () => {
+      checkpoint();
+      const copy = JSON.parse(JSON.stringify(curPage()));
+      for (const o of copy.objects) o.id = freshId() + '_' + o.id;
+      state.doc.pages.splice(state.page + 1, 0, copy); state.page++; renderAll();
+    },
+    'size-a4': () => setPageSize('a4'),
+    'size-a5': () => setPageSize('a5'),
+    'size-a6': () => setPageSize('a6'),
+    orient: () => { checkpoint(); for (const p of state.doc.pages) [p.w, p.h] = [p.h, p.w]; renderAll(); zoomToPage(); },
+    'zoom-page': zoomToPage,
+    'zoom-width': zoomToWidth,
+    'zoom-100': () => setZoom(1),
+    'zoom-in': () => setZoom(state.zoom * 1.1),
+    'zoom-out': () => setZoom(state.zoom / 1.1),
+  };
+
+  function setValign(v) {
+    const o = state.selected && findObj(state.selected);
+    if (!o || o.type !== 'text') return;
+    if (state.editing) finishEditing();
+    checkpoint();
+    o.valign = v;
+    renderCanvas(); renderThumbs();
+  }
+
+  function deletePage() {
+    if (state.doc.pages.length < 2) return;
+    checkpoint();
+    state.doc.pages.splice(state.page, 1);
+    state.page = Math.max(0, state.page - 1);
+    renderAll();
+  }
+
+  function showBackstage() { $('#backstage').hidden = false; }
+  function hideBackstage() { $('#backstage').hidden = true; }
+
+  let statusTimer;
+  function status(msg) {
+    $('#status-msg').textContent = msg;
+    clearTimeout(statusTimer);
+    statusTimer = setTimeout(() => { $('#status-msg').textContent = ''; }, 6000);
+  }
+
+  // ---------- wiring ----------
+
+  function init() {
+    const fs = $('#font-size');
+    for (const s of SIZES) fs.add(new Option(s, s));
+    fs.value = 11;
+    collectFonts();
+
+    document.addEventListener('mousedown', (ev) => {
+      const b = ev.target.closest('#ribbon button, #titlebar button');
+      if (b) ev.preventDefault(); // keep the text selection while formatting
+    });
+    document.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-cmd]');
+      if (b && commands[b.dataset.cmd]) commands[b.dataset.cmd]();
+    });
+    $$('#ribbon-tabs .tab').forEach((t) => t.addEventListener('click', () => {
+      if (t.dataset.tab === 'file') { showBackstage(); return; }
+      $$('#ribbon-tabs .tab').forEach((x) => x.classList.toggle('active', x === t));
+      $$('#ribbon .panel').forEach((p) => p.classList.toggle('active', p.dataset.panel === t.dataset.tab));
+    }));
+
+    $('#font-family').addEventListener('change', (e) => { exec('fontName', e.target.value); });
+    fs.addEventListener('change', (e) => setFontSize(parseFloat(e.target.value)));
+    $('#font-color').addEventListener('input', (e) => exec('foreColor', e.target.value));
+    $('#fill-color').addEventListener('input', (e) => applyColor('fill', e.target.value));
+    $('#line-color').addEventListener('input', (e) => applyColor('line', e.target.value));
+    $('#show-guides').addEventListener('change', (e) => document.body.classList.toggle('hide-guides', !e.target.checked));
+    $('#show-boundaries').addEventListener('change', (e) => document.body.classList.toggle('show-boundaries', e.target.checked));
+    $('#zoom').addEventListener('input', (e) => setZoom(e.target.value / 100));
+
+    const wrap = $('#canvas-wrap');
+    wrap.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    wrap.addEventListener('dblclick', onDblClick);
+    wrap.addEventListener('wheel', (e) => { if (e.ctrlKey) { e.preventDefault(); setZoom(state.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1)); } }, { passive: false });
+    wrap.addEventListener('input', (e) => { const d = e.target.closest('.obj'); if (d) layoutTabs(d); });
+    document.addEventListener('selectionchange', () => { if (state.editing) updateRibbonState(); });
+
+    $('#thumbs').addEventListener('contextmenu', (e) => { e.preventDefault(); if (state.doc.pages.length > 1 && confirm('Diese Seite löschen?')) deletePage(); });
+
+    window.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (ctrl && k === 's') { e.preventDefault(); save(e.shiftKey); return; }
+      if (ctrl && k === 'o') { e.preventDefault(); openFile(); return; }
+      if (ctrl && k === 'p') { e.preventDefault(); print(); return; }
+      if (ctrl && k === 'n') { e.preventDefault(); commands.new(); return; }
+      if (ctrl && k === 'z' && !state.editing) { e.preventDefault(); undo(); return; }
+      if (ctrl && k === 'y' && !state.editing) { e.preventDefault(); redo(); return; }
+      if (e.key === 'Escape') { if (state.tool) setTool(null); else if (state.editing) finishEditing(); else select(null); hideBackstage(); return; }
+      if (state.editing) {
+        if (e.key === 'Tab') { e.preventDefault(); document.execCommand('insertHTML', false, '<span class="tab">\t</span>'); layoutTabs(objEl(state.editing)); }
+        return;
+      }
+      if (e.target.closest('input, select')) return;
+      if (ctrl && k === 'c') { if (copySelected(false)) e.preventDefault(); return; }
+      if (ctrl && k === 'x') { if (copySelected(true)) e.preventDefault(); return; }
+      if (ctrl && k === 'v') { if (pasteObj()) e.preventDefault(); return; }
+      if (ctrl && k === 'b') { e.preventDefault(); commands.bold(); return; }
+      if (ctrl && k === 'i') { e.preventDefault(); commands.italic(); return; }
+      if (ctrl && k === 'u') { e.preventDefault(); commands.underline(); return; }
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); return; }
+      const o = state.selected && findObj(state.selected);
+      const step = e.shiftKey ? 10 : 1;
+      const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+      if (o && moves[e.key]) {
+        e.preventDefault();
+        checkpoint();
+        o.x += moves[e.key][0]; o.y += moves[e.key][1];
+        placeObj(objEl(o.id), o); updateSelection(); renderThumbs();
+        return;
+      }
+      if (e.key === 'F2' && o && o.type === 'text') startEditing(o);
+      if (e.key === 'PageDown' && state.page < state.doc.pages.length - 1) gotoPage(state.page + 1);
+      if (e.key === 'PageUp' && state.page > 0) gotoPage(state.page - 1);
+    });
+
+    $('#file-input').addEventListener('change', async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      const data = JSON.parse(await f.text());
+      if (Array.isArray(data)) loadDoc(PubImporter.convert(data, f.name), f.name.replace(/\.json$/i, '.pbe'));
+      else loadDoc(data, f.name);
+      e.target.value = '';
+    });
+    $('#image-input').addEventListener('change', (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      const r = new FileReader(); r.onload = () => addImage(r.result); r.readAsDataURL(f);
+      e.target.value = '';
+    });
+    window.addEventListener('resize', () => renderThumbs());
+
+    if (api) api.onOpenRequest(async (p) => { try { loadResult(await api.openPath(p)); } catch (err) { status('Öffnen fehlgeschlagen: ' + err.message); } });
+
+    loadDoc(newDoc(), 'Unbenannt.pbe', null);
+
+    // Text widths change when a font finishes loading: redo the tab layout.
+    const relayout = () => { if ($('#current-page')) layoutTabs($('#current-page')); renderThumbs(); };
+    if (document.fonts) { document.fonts.addEventListener('loadingdone', relayout); document.fonts.ready.then(relayout); }
+
+    // Browser preview / tests: index.html#load=<pub2json output or .pbe>
+    const m = /#load=(.+)$/.exec(location.hash);
+    if (m) {
+      fetch(decodeURIComponent(m[1])).then((r) => r.json()).then((data) => {
+        const name = decodeURIComponent(m[1]).split('/').pop();
+        if (Array.isArray(data)) loadDoc(PubImporter.convert(data, name), name.replace(/\.json$/i, '.pbe'));
+        else loadDoc(data, name);
+        document.body.dataset.loaded = '1';
+      });
+    }
+  }
+
+  window.pubEditor = { state, commands, startEditing: (id) => startEditing(findObj(id)), select, finishEditing, gotoPage, setZoom };
+  init();
+})();
