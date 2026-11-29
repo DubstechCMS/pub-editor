@@ -214,6 +214,33 @@ ipcMain.handle('load-data', async () => {
 
 ipcMain.handle('app-version', () => app.getVersion());
 ipcMain.handle('recent-list', () => recentList());
+
+// Crash recovery: unsaved work is copied here every minute and removed
+// again when the document is saved or closed on purpose.
+const recoveryDir = () => path.join(app.getPath('userData'), 'recovery');
+const safeId = (id) => String(id).replace(/[^a-z0-9_-]/gi, '');
+ipcMain.handle('recovery-write', (_e, id, meta, data) => {
+  fs.mkdirSync(recoveryDir(), { recursive: true });
+  const base = path.join(recoveryDir(), safeId(id));
+  fs.writeFileSync(base + '.tmp', data, 'utf8');
+  fs.renameSync(base + '.tmp', base + '.pbe');
+  fs.writeFileSync(base + '.json', JSON.stringify({ ...meta, time: Date.now() }), 'utf8');
+  return true;
+});
+ipcMain.handle('recovery-clear', (_e, id) => {
+  const base = path.join(recoveryDir(), safeId(id));
+  for (const ext of ['.pbe', '.json', '.tmp']) fs.rmSync(base + ext, { force: true });
+  return true;
+});
+ipcMain.handle('recovery-list', () => {
+  try {
+    return fs.readdirSync(recoveryDir()).filter((f) => f.endsWith('.json')).map((f) => {
+      const id = f.slice(0, -5);
+      try { return { id, ...JSON.parse(fs.readFileSync(path.join(recoveryDir(), f), 'utf8')) }; } catch (_) { return null; }
+    }).filter((m) => m && fs.existsSync(path.join(recoveryDir(), m.id + '.pbe'))).sort((a, b) => b.time - a.time);
+  } catch (_) { return []; }
+});
+ipcMain.handle('recovery-load', (_e, id) => fs.readFileSync(path.join(recoveryDir(), safeId(id) + '.pbe'), 'utf8'));
 ipcMain.handle('check-updates', () => updater.check(win, true));
 
 ipcMain.on('set-title', (_e, t) => win && win.setTitle(t));

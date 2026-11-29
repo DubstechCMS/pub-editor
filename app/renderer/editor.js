@@ -479,7 +479,49 @@
 
   // ---------- loading and saving ----------
 
+  function newDocId() { return 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+
+  function clearRecovery() {
+    if (api && state.docId) api.recoveryClear(state.docId).catch(() => {});
+  }
+
+  async function autoSave() {
+    if (!api || !state.doc || !state.dirty || state.autoSaving) return;
+    state.autoSaving = true;
+    try {
+      if (state.editing) {
+        // keep the box in edit mode; save its current text into the copy
+        const o = findObj(state.editing), d = objEl(state.editing);
+        if (o && d) o.html = placeholderHtml($('.content', d));
+      }
+      await api.recoveryWrite(state.docId, { name: state.name, path: state.path }, JSON.stringify(state.doc));
+    } catch (_) { /* best effort */ }
+    state.autoSaving = false;
+  }
+
+  async function offerRecovery() {
+    if (!api) return;
+    const list = await api.recoveryList().catch(() => []);
+    for (const m of list) {
+      const when = new Date(m.time).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
+      const r = await dialog('Nicht gespeicherte Arbeit gefunden',
+        `<p>„${escHtml(m.name || 'Unbenannt')}“ wurde zuletzt am ${when} automatisch gesichert, aber nicht gespeichert.</p><p>Möchten Sie diesen Stand wiederherstellen?</p>`,
+        ['Wiederherstellen', 'Verwerfen', 'Später']);
+      if (r === 2) return;
+      if (r === 1) { await api.recoveryClear(m.id); continue; }
+      const text = await api.recoveryLoad(m.id);
+      loadDoc(JSON.parse(text), m.name, m.path || null);
+      state.docId = m.id; // keep the copy until the user saves
+      state.dirty = true;
+      updateTitle();
+      status('Wiederhergestellt. Bitte speichern.');
+      return;
+    }
+  }
+
   function loadDoc(doc, name, path) {
+    clearRecovery();
+    state.docId = newDocId();
     state.doc = extractAssets(doc);
     state.page = 0;
     state.selected = null;
@@ -535,6 +577,7 @@
       a.click();
     }
     state.dirty = false;
+    clearRecovery();
     updateTitle();
     status('Gespeichert.');
     return true;
@@ -549,6 +592,7 @@
     else choice = await dialog('Änderungen speichern?', `<p>Möchten Sie die Änderungen an „${escHtml(state.name)}“ speichern?</p>`,
       ['Speichern', 'Nicht speichern', 'Abbrechen']);
     if (choice === 0) return save(false);
+    if (choice === 1) clearRecovery();
     return choice === 1;
   }
 
@@ -1971,6 +2015,11 @@
 
     loadDoc(newDoc(), 'Unbenannt.pbe', null);
 
+    setInterval(autoSave, 60000);
+    setTimeout(offerRecovery, 800);
+    window.addEventListener('error', (e) => status('Interner Fehler: ' + (e.message || e)));
+    window.addEventListener('unhandledrejection', (e) => status('Interner Fehler: ' + ((e.reason && e.reason.message) || e.reason)));
+
     // Text widths change when a font finishes loading: redo the tab layout.
     const relayout = () => { if ($('#current-page')) layoutTabs($('#current-page')); renderThumbs(); };
     if (document.fonts) { document.fonts.addEventListener('loadingdone', relayout); document.fonts.ready.then(relayout); }
@@ -1987,6 +2036,6 @@
     }
   }
 
-  window.pubEditor = { state, commands, confirmUnsaved, startEditing: (id) => startEditing(findObj(id)), select, finishEditing, gotoPage, setZoom, newFromTemplate, preparePrint, extractAssets };
+  window.pubEditor = { state, commands, confirmUnsaved, startEditing: (id) => startEditing(findObj(id)), select, finishEditing, gotoPage, setZoom, newFromTemplate, preparePrint, extractAssets, autoSave };
   init();
 })();
