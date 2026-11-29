@@ -1,0 +1,3 @@
+# Keep LF everywhere: the autotools build breaks on Windows with CRLF.
+* text=auto eol=lf
+*.png binary
