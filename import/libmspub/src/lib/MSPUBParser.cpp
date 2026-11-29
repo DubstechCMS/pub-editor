@@ -1082,6 +1082,7 @@ bool MSPUBParser::parseQuill(librevenge::RVNGInputStream *input)
   std::vector<unsigned> textIDs;
   std::vector<unsigned> textOffsets;
   std::map<unsigned, std::vector<unsigned> > tableCellTextEnds;
+  std::map<unsigned, std::map<unsigned, unsigned> > textTokens; // story -> (char position -> field type)
   unsigned textOffsetAccum = 0;
   std::vector<TextSpanReference> spans;
   std::vector<TextParagraphReference> paras;
@@ -1156,6 +1157,11 @@ bool MSPUBParser::parseQuill(librevenge::RVNGInputStream *input)
       input->seek(i->offset, librevenge::RVNG_SEEK_SET);
       tableCellTextEnds[i->id] = parseTableCellDefinitions(input, *i);
     }
+    else if (i->name == "TOKN")
+    {
+      input->seek(i->offset, librevenge::RVNG_SEEK_SET);
+      textTokens[i->id] = parseTextTokens(input, *i);
+    }
   }
   if (parsedStrs && parsedSyid && parsedFdpc && parsedFdpp && parsedStsh && parsedFont && textChunkReference != chunkReferences.end())
   {
@@ -1212,6 +1218,9 @@ bool MSPUBParser::parseQuill(librevenge::RVNGInputStream *input)
         readParas.push_back(TextParagraph(readSpans, currentTextPara->paraStyle));
         MSPUB_DEBUG_MSG(("Saw paragraph %d in the current text block.\n", (unsigned)readParas.size()));
       }
+      const std::map<unsigned, std::map<unsigned, unsigned> >::const_iterator tok = textTokens.find(j);
+      if (tok != textTokens.end())
+        applyTextTokens(readParas, tok->second);
       m_collector->addTextString(readParas, textIDs[j]);
       m_collector->setTextStringOffset(textIDs[j], textOffsets[j]);
       const std::map<unsigned, std::vector<unsigned> >::const_iterator it = tableCellTextEnds.find(j);
@@ -1221,6 +1230,77 @@ bool MSPUBParser::parseQuill(librevenge::RVNGInputStream *input)
     textChunkReference = chunkReferences.end();
   }
   return true;
+}
+
+// TOKN (one per story; the chunk id is the story index): special characters
+// in the text. Layout as seen in Publisher 2016 files:
+//   u32 count, u32 header length, u32 unknown,
+//   (count + 1) u32 character positions,
+//   then one property block per position: u32 block length, {u16 id, u32 value}...
+// Property 0x2201 is the token type; 1 is the page number ("#" in the text).
+std::map<unsigned, unsigned> MSPUBParser::parseTextTokens(librevenge::RVNGInputStream *input, const QuillChunkReference &chunk)
+{
+  std::map<unsigned, unsigned> tokens;
+  const unsigned long end = chunk.offset + chunk.length;
+  const unsigned count = readU32(input);
+  if (count == 0 || count > chunk.length / 4)
+    return tokens;
+  readU32(input);
+  readU32(input);
+  std::vector<unsigned> positions;
+  for (unsigned k = 0; k <= count && input->tell() + 4 <= long(end); ++k)
+    positions.push_back(readU32(input));
+  for (unsigned k = 0; k < count && k < positions.size(); ++k)
+  {
+    const unsigned long blockStart = input->tell();
+    if (blockStart + 4 > end)
+      break;
+    const unsigned blockLength = readU32(input);
+    if (blockLength < 4 || blockStart + blockLength > end)
+      break;
+    while (input->tell() + 6 <= long(blockStart + blockLength))
+    {
+      const unsigned short id = readU16(input);
+      const unsigned value = readU32(input);
+      if (id == 0x2201 && value == TEXT_FIELD_PAGE_NUMBER)
+        tokens[positions[k]] = TEXT_FIELD_PAGE_NUMBER;
+    }
+    input->seek(blockStart + blockLength, librevenge::RVNG_SEEK_SET);
+  }
+  return tokens;
+}
+
+// Put each token character into a span of its own that carries the field type.
+void MSPUBParser::applyTextTokens(std::vector<TextParagraph> &paras, const std::map<unsigned, unsigned> &tokens)
+{
+  unsigned pos = 0;
+  for (auto &para : paras)
+  {
+    std::vector<TextSpan> spans;
+    for (const auto &span : para.spans)
+    {
+      std::vector<unsigned char> chars;
+      for (size_t c = 0; c + 1 < span.chars.size(); c += 2, ++pos)
+      {
+        const std::map<unsigned, unsigned>::const_iterator tok = tokens.find(pos);
+        if (tok == tokens.end())
+        {
+          chars.push_back(span.chars[c]);
+          chars.push_back(span.chars[c + 1]);
+          continue;
+        }
+        if (!chars.empty())
+          spans.push_back(TextSpan(chars, span.style));
+        chars.clear();
+        TextSpan field(std::vector<unsigned char>(span.chars.begin() + c, span.chars.begin() + c + 2), span.style);
+        field.style.fieldType = tok->second;
+        spans.push_back(field);
+      }
+      if (!chars.empty() || span.chars.empty())
+        spans.push_back(TextSpan(chars, span.style));
+    }
+    para.spans = spans;
+  }
 }
 
 void MSPUBParser::parseFonts(librevenge::RVNGInputStream *input, const QuillChunkReference &)
@@ -1348,6 +1428,7 @@ ParagraphStyle MSPUBParser::getParagraphStyle(librevenge::RVNGInputStream *input
   ParagraphStyle ret;
 
   bool isList = false;
+  bool isBullet = false;
   unsigned bulletChar = 0;
   NumberingType numberingType = STANDARD_WESTERN;
   NumberingDelimiter numberingDelimiter = NO_DELIMITER;
@@ -1413,14 +1494,43 @@ ParagraphStyle MSPUBParser::getParagraphStyle(librevenge::RVNGInputStream *input
             if (tabEntryInfo.type == GENERAL_CONTAINER)
             {
               input->seek(tabEntryInfo.dataOffset + 4, librevenge::RVNG_SEEK_SET);
+              TabStop tab(0);
+              bool hasPosition = false;
               while (stillReading(input, tabEntryInfo.dataOffset + tabEntryInfo.dataLength))
               {
                 MSPUBBlockInfo tabInfo = parseBlock(input, true);
                 if (tabInfo.id == TAB_AMOUNT)
                 {
-                  ret.m_tabStopsInEmu.push_back(tabInfo.data);
+                  tab.m_positionEmu = tabInfo.data;
+                  hasPosition = true;
+                }
+                else if (tabInfo.id == TAB_ALIGNMENT)
+                {
+                  // only the low byte is meaningful: 0 left, 1 right, 2 center, 3 decimal
+                  switch (tabInfo.data & 0xff)
+                  {
+                  case 1:
+                    tab.m_align = TAB_RIGHT;
+                    break;
+                  case 2:
+                    tab.m_align = TAB_CENTER;
+                    break;
+                  case 3:
+                    tab.m_align = TAB_DECIMAL;
+                    break;
+                  default:
+                    tab.m_align = TAB_LEFT;
+                    break;
+                  }
+                }
+                else if (tabInfo.id == TAB_LEADER)
+                {
+                  // the leader character itself, e.g. 0x2e '.'
+                  tab.m_leader = tabInfo.data & 0xffff;
                 }
               }
+              if (hasPosition)
+                ret.m_tabStops.push_back(tab);
             }
           }
         }
@@ -1436,10 +1546,14 @@ ParagraphStyle MSPUBParser::getParagraphStyle(librevenge::RVNGInputStream *input
         switch (listSubInfo.id)
         {
         case PARAGRAPH_LIST_NUMBERING_TYPE:
-          numberingType = readNumberingType(info.data);
+          // 0x17 marks a bulleted list; other values are numbering formats
+          if (listSubInfo.data == LIST_TYPE_BULLET)
+            isBullet = true;
+          else
+            numberingType = readNumberingType(listSubInfo.data);
           break;
         case PARAGRAPH_LIST_BULLET_CHAR:
-          bulletChar = info.data;
+          bulletChar = listSubInfo.data;
           break;
         default:
           break;
@@ -1447,6 +1561,24 @@ ParagraphStyle MSPUBParser::getParagraphStyle(librevenge::RVNGInputStream *input
       }
       break;
     }
+    case PARAGRAPH_LIST_NUMBERING_DELIMITER:
+      // the delimiter is in the high word (2 = "1.", 0 = "1)", ...)
+      switch (info.data >> 16)
+      {
+      case PARENTHESIS:
+      case PARENTHESES_SURROUND:
+      case PERIOD:
+      case SQUARE_BRACKET:
+      case COLON:
+      case SQUARE_BRACKET_SURROUND:
+      case HYPHEN_SURROUND:
+      case IDEOGRAPHIC_HALF_COMMA:
+        numberingDelimiter = NumberingDelimiter(info.data >> 16);
+        break;
+      default:
+        break;
+      }
+      break;
     case PARAGRAPH_LIST_NUMBER_RESTART:
       numberIfRestarted = info.data;
       break;
@@ -1462,9 +1594,9 @@ ParagraphStyle MSPUBParser::getParagraphStyle(librevenge::RVNGInputStream *input
   }
   if (isList)
   {
-    if (bulletChar)
+    if (isBullet || bulletChar)
     {
-      ret.m_listInfo = ListInfo(bulletChar);
+      ret.m_listInfo = ListInfo(bulletChar ? bulletChar : 0xb7);
     }
     else
     {
@@ -1542,7 +1674,12 @@ CharacterStyle MSPUBParser::getCharacterStyle(librevenge::RVNGInputStream *input
       style.engrave = true;
       break;
     case SCALING_ID:
-      style.textScale = double(info.data) / 10;
+      // stored in tenths of a percent (1000 = 100 %); RVNG_PERCENT wants a fraction
+      style.textScale = double(info.data) / 1000;
+      break;
+    case TRACKING_ID:
+      // stored in tenths of a percent (1000 = 100 % = normal)
+      style.tracking = double(info.data) / 1000;
       break;
     case LOCALE_ID:
       style.lcid = info.data;
@@ -1769,9 +1906,40 @@ void MSPUBParser::parseEscherShape(librevenge::RVNGInputStream *input, const Esc
             if (gtext && !gtext->empty())
             {
               const std::vector<unsigned char> *gfont = getIfExists_const(foptValues.m_complexValues, (unsigned short)0xC0C5);
+              MSPUBCollector::WordArtStyle wa;
+              wa.shapeType = st;
+              const unsigned *gbool = getIfExists_const(foptValues.m_scalarValues, (unsigned short)0x00FF);
+              wa.boolProps = gbool ? *gbool : 0;
               unsigned *gcolor = getIfExists(foptValues.m_scalarValues, FIELDID_FILL_COLOR);
               unsigned textColor = gcolor ? *gcolor : 0x0;
+              wa.fillColor = textColor;
+              const unsigned *gfillType = getIfExists_const(foptValues.m_scalarValues, FIELDID_FILL_TYPE);
+              wa.fillType = gfillType ? *gfillType : 0;
+              const unsigned *gback = getIfExists_const(foptValues.m_scalarValues, FIELDID_FILL_BACK_COLOR);
+              if (gback && wa.fillType != 0)
+                wa.fillBackColor = *gback;
+              const unsigned *glineBool = getIfExists_const(foptValues.m_scalarValues, FIELDID_LINE_STYLE_BOOL_PROPS);
+              // fLine (bit 3) with its fUse flag (bit 19); a line is on by default
+              const bool lineOn = !glineBool || !(*glineBool & 0x00080000) || (*glineBool & 0x8);
               unsigned *glineColor = getIfExists(foptValues.m_scalarValues, FIELDID_LINE_COLOR);
+              if (lineOn && glineColor)
+                wa.lineColor = *glineColor;
+              const unsigned *glineWidth = getIfExists_const(foptValues.m_scalarValues, FIELDID_LINE_WIDTH);
+              if (glineWidth)
+                wa.lineWidthEmu = *glineWidth;
+              const unsigned *gshadowBool = getIfExists_const(foptValues.m_scalarValues, FIELDID_SHADOW_BOOL_PROPS);
+              // fShadow (bit 1) with its fUse flag (bit 17)
+              if (gshadowBool && (*gshadowBool & 0x00020002) == 0x00020002)
+              {
+                const unsigned *gshadowColor = getIfExists_const(foptValues.m_scalarValues, FIELDID_SHADOW_COLOR);
+                wa.shadowColor = gshadowColor ? *gshadowColor : 0x808080;
+                const unsigned *dx = getIfExists_const(foptValues.m_scalarValues, FIELDID_SHADOW_OFFSET_X);
+                const unsigned *dy = getIfExists_const(foptValues.m_scalarValues, FIELDID_SHADOW_OFFSET_Y);
+                if (dx)
+                  wa.shadowOffsetXEmu = int(*dx);
+                if (dy)
+                  wa.shadowOffsetYEmu = int(*dy);
+              }
               if (glineColor && !(*glineColor & 0xFF000000) && !(textColor & 0xFF000000))
               {
                 // WordArt with a light fill and a dark outline: the outline carries the visible colour
@@ -1779,8 +1947,8 @@ void MSPUBParser::parseEscherShape(librevenge::RVNGInputStream *input, const Esc
                 if (lum > 190)
                   textColor = *glineColor;
               }
-              m_collector->setShapeWordArt(*shapeSeqNum, *gtext, gfont ? *gfont : std::vector<unsigned char>(),
-                                           textColor);
+              wa.color = textColor;
+              m_collector->setShapeWordArt(*shapeSeqNum, *gtext, gfont ? *gfont : std::vector<unsigned char>(), wa);
             }
           }
           unsigned *pxId = getIfExists(foptValues.m_scalarValues, FIELDID_PXID);

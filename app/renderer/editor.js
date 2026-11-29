@@ -83,7 +83,7 @@
     doc.assets = doc.assets || {};
     const bySrc = new Map(Object.entries(doc.assets).map(([k, v]) => [v, k]));
     let n = Object.keys(doc.assets).length + 1;
-    for (const p of doc.pages.concat(doc.masters || [])) {
+    for (const p of doc.pages.concat(doc.masters || [], doc.master ? [doc.master] : [])) {
       for (const o of p.objects) {
         if (o.type === 'image' && o.src) {
           let key = bySrc.get(o.src);
@@ -174,6 +174,10 @@
       d.style.justifyContent = o.valign === 'middle' ? 'center' : o.valign === 'bottom' ? 'flex-end' : 'flex-start';
       const c = el('div', 'content', d);
       c.innerHTML = o.html || '<p><br></p>';
+      if (o.cols > 1) {
+        // Text flows into the next column at the bottom of the frame.
+        Object.assign(c.style, { columnCount: o.cols, columnGap: (o.colGap || 0) * PX + 'px', columnFill: 'auto', height: '100%' });
+      }
     }
     if (o.type !== 'shape' && o.stroke && o.stroke !== 'none' && o.strokeWidth) {
       const svg = document.createElementNS(SVGNS, 'svg');
@@ -270,27 +274,74 @@
   }
 
   // Lay out tab characters so that text lines up at the paragraph's tab stops.
+  // data-tabs holds tokens like "200.0r." : position in pt from the left edge
+  // of the text area, alignment (l/r/c/d, default left) and a leader character.
+  function parseTabStops(p) {
+    return (p.dataset.tabs || '').split(' ').filter(Boolean).map((tok) => {
+      const m = /^(-?[0-9.]+)([lrcd]?)(.?)$/.exec(tok) || [tok, tok, '', ''];
+      return { pos: parseFloat(m[1]) * PX, align: m[2] || 'l', leader: m[3] || '' };
+    }).filter((s) => !isNaN(s.pos)).sort((a, b) => a.pos - b.pos);
+  }
+
+  // Width of the content between a tab and the next tab (or the paragraph
+  // end) on the tab's line; for decimal tabs only up to the decimal separator.
+  function tabSegmentWidth(t, decimal) {
+    const p = t.closest('p');
+    const r = document.createRange();
+    r.setStartAfter(t);
+    const next = $$('.tab', p).find((x) => x !== t && (t.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING));
+    if (next) r.setEndBefore(next); else r.setEnd(p, p.childNodes.length);
+    if (decimal) {
+      const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+      let tn;
+      while ((tn = w.nextNode())) {
+        if (!r.intersectsNode(tn) || t.contains(tn)) continue;
+        const i = tn.data.search(/[,.]/);
+        if (i >= 0) { r.setEnd(tn, i); break; }
+      }
+    }
+    const rects = [...r.getClientRects()].filter((x) => x.width > 0);
+    if (!rects.length) return 0;
+    const top = rects[0].top;
+    const line = rects.filter((x) => Math.abs(x.top - top) < 2);
+    return Math.max(...line.map((x) => x.right)) - Math.min(...line.map((x) => x.left));
+  }
+
   function layoutTabs(root) {
     for (const p of $$('p', root)) {
       const tabs = $$('.tab', p);
       if (!tabs.length) continue;
       p.style.position = 'relative';
-      const stops = (p.dataset.tabs || '').split(' ').filter(Boolean).map((v) => parseFloat(v) * PX);
-      for (const t of tabs) t.style.width = '0px';
-      const base = p.getBoundingClientRect().left;
+      const stops = parseTabStops(p);
+      const cs = getComputedStyle(p);
+      const indent = parseFloat(cs.marginLeft) || 0;
+      // A hanging indent acts as an extra left stop (bullets, numbering).
+      if ((parseFloat(cs.textIndent) || 0) < 0 && !stops.some((s) => Math.abs(s.pos - indent) < 1)) {
+        stops.push({ pos: indent, align: 'l', leader: '' });
+        stops.sort((a, b) => a.pos - b.pos);
+      }
+      for (const t of tabs) { t.style.width = '0px'; t.removeAttribute('data-leader'); }
       const scale = p.getBoundingClientRect().width / (p.offsetWidth || 1) || 1;
+      // Tab positions count from the text area, not from the indented edge.
+      const base = p.getBoundingClientRect().left - indent * scale;
       for (const t of tabs) {
         const pos = (t.getBoundingClientRect().left - base) / scale;
-        let stop = stops.find((s) => s > pos + 1);
+        let stop = stops.find((s) => s.pos > pos + 1);
         if (stop === undefined) {
           const step = 36 * PX;
-          stop = (Math.floor((pos + 1) / step) + 1) * step;
+          stop = { pos: (Math.floor((pos + 1) / step) + 1) * step, align: 'l', leader: '' };
         }
-        t.style.width = Math.max(stop - pos, 1) + 'px';
+        let width = stop.pos - pos;
+        if (stop.align !== 'l') {
+          const seg = tabSegmentWidth(t, stop.align === 'd') / scale;
+          width -= stop.align === 'c' ? seg / 2 : seg;
+        }
+        t.style.width = Math.max(width, 1) + 'px';
+        if (stop.leader) t.setAttribute('data-leader', stop.leader);
         // A tab that pushes the following text onto the next line collapses,
         // which matches how the original program treats a tab past the edge.
         const next = nextTextPos(t);
-        if (next && next.top >= t.getBoundingClientRect().bottom - 1) t.style.width = '0px';
+        if (next && next.top >= t.getBoundingClientRect().bottom - 1) { t.style.width = '0px'; t.removeAttribute('data-leader'); }
       }
     }
   }
@@ -385,6 +436,7 @@
     document.body.classList.toggle('editing-master', !!state.editMaster);
     $('#master-btn').classList.toggle('on', !!state.editMaster);
     layoutTabs(p);
+    markOverflow(p);
     updateSelection();
     updateMergeUi();
     requestAnimationFrame(drawRulers);
@@ -878,6 +930,7 @@
         state.undo.push(state.editSnap);
         state.redo = [];
         o.html = html;
+        applyAutofit(o);
         state.dirty = true;
         updateTitle();
         renderThumbs();
@@ -1129,6 +1182,7 @@
     o.html = placeholderHtml(c);
     fillFields(c, previewRecord());
     layoutTabs(d);
+    applyAutofit(o);
     renderThumbs();
     return true;
   }
@@ -1154,6 +1208,7 @@
   }
 
   function updateRibbonState() {
+    syncAutofitUi();
     const f = currentFontSize();
     if (!f) return;
     const fam = $('#font-family');
@@ -1334,6 +1389,7 @@
     if (!sel.length || state.editing) return false;
     state.clipboard = JSON.stringify(sel);
     state.pasteCount = 0;
+    shareClipboard(sel);
     if (cut) deleteSelected();
     return true;
   }
@@ -1379,7 +1435,8 @@
     ['Strg+B / I / U', 'Fett / Kursiv / Unterstrichen'], ['Tab (im Text)', 'Tabulator'],
     ['Umschalt+Klick', 'Mehrere Objekte markieren'], ['Alt beim Ziehen', 'Ohne Einrasten verschieben'],
     ['Strg + / Strg − / Strg+0', 'Vergrößern / Verkleinern / Ganze Seite'], ['Strg+Mausrad', 'Zoomen'],
-    ['Bild auf / Bild ab', 'Vorherige / nächste Seite'], ['F1', 'Diese Übersicht'],
+    ['Bild auf / Bild ab', 'Vorherige / nächste Seite'], ['Strg+F / Strg+H', 'Suchen / Ersetzen'],
+    ['Rechtsklick', 'Kontextmenü für Objekt, Text oder Seite'], ['F1', 'Diese Übersicht'],
   ];
 
   function showShortcuts() {
@@ -1700,7 +1757,7 @@
     'backstage-close': hideBackstage,
     cut: () => { if (!copySelected(true)) document.execCommand('cut'); },
     copy: () => { if (!copySelected(false)) document.execCommand('copy'); },
-    paste: () => { if (!pasteObj()) document.execCommand('paste'); },
+    paste: () => { if (state.editing || !document.execCommand('paste')) pasteObj(); },
     delete: deleteSelected,
     bold: () => exec('bold'),
     italic: () => exec('italic'),
@@ -1930,22 +1987,31 @@
     if (!o || o.type !== 'text') { status('Bitte ein Textfeld auswählen.'); return; }
     if (state.editing) finishEditing();
     checkpoint();
-    const d = objEl(o.id);
+    scaleText(o, objEl(o.id), 'best');
+    renderCanvas(); renderThumbs();
+  }
+
+  // Scale every font size in the box by one factor so the text fits its height.
+  // mode 'best': grow or shrink to fill the box; 'shrink': only shrink when it overflows.
+  function scaleText(o, d, mode) {
     const c = $('.content', d);
-    const sized = [c, ...$$('[style*="font-size"]', c)];
+    const pad = o.pad || [3.6, 3.6, 3.6, 3.6];
+    const avail = (o.h - pad[0] - pad[2]) * PX;
+    if (mode === 'shrink' && c.scrollHeight <= avail + 0.5) return false;
+    // blocks without their own size carry the scaled default size, so it is saved too
+    const blocks = $$(':scope > *', c).filter((e) => !e.style.fontSize);
+    const sized = [...blocks, ...$$('[style*="font-size"]', c)];
     const base = sized.map((e) => parseFloat(getComputedStyle(e).fontSize));
-    const avail = (o.h - (o.pad ? o.pad[0] + o.pad[2] : 7.2)) * PX;
     const apply = (f) => { sized.forEach((e, i) => { e.style.fontSize = (base[i] * f / PX).toFixed(2) + 'pt'; }); layoutTabs(d); };
-    let lo = 0.1, hi = 5;
+    let lo = 0.1, hi = mode === 'shrink' ? 1 : 5;
     for (let i = 0; i < 18; i++) {
       const mid = (lo + hi) / 2;
       apply(mid);
       if (c.scrollHeight <= avail) lo = mid; else hi = mid;
     }
     apply(lo);
-    c.style.fontSize = '';
     o.html = placeholderHtml(c);
-    renderCanvas(); renderThumbs();
+    return true;
   }
 
   async function replaceImage() {
@@ -2082,6 +2148,844 @@
     statusTimer = setTimeout(() => { $('#status-msg').textContent = ''; }, 6000);
   }
 
+  // ---------- context menu, find & replace, object format dialog, text tools ----------
+
+  const AUTOFIT = [['none', 'Nicht automatisch anpassen'], ['shrink', 'Text bei Überlauf verkleinern'], ['grow', 'Textfeld an Text anpassen'], ['best', 'Text an Feld anpassen']];
+
+  function selectedText() {
+    const o = state.selected && findObj(state.selected);
+    return o && o.type === 'text' ? o : null;
+  }
+
+  // Keep a text box's size or text in line with its "automatisch anpassen" setting.
+  function applyAutofit(o) {
+    if (!o || o.type !== 'text' || !o.autofit || o.autofit === 'none') return false;
+    const d = objEl(o.id);
+    if (!d) return false;
+    if (o.autofit === 'grow') return growBox(o, d);
+    return scaleText(o, d, o.autofit);
+  }
+
+  function growBox(o, d) {
+    const c = $('.content', d);
+    const pad = o.pad || [3.6, 3.6, 3.6, 3.6];
+    const h = Math.max(c.scrollHeight / PX + pad[0] + pad[2], 6);
+    if (Math.abs(h - o.h) < 0.25) return false;
+    o.h = h;
+    placeObj(d, o);
+    updateSelection();
+    return true;
+  }
+
+  function setAutofit(mode) {
+    const o = selectedText();
+    if (!o) { status('Bitte ein Textfeld auswählen.'); return; }
+    if (state.editing) finishEditing();
+    checkpoint();
+    if (mode === 'none') delete o.autofit; else o.autofit = mode;
+    applyAutofit(o);
+    renderCanvas(); renderThumbs();
+    status(AUTOFIT.find((a) => a[0] === mode)[1] + '.');
+  }
+
+  // Mark text boxes whose text does not fit (shown on screen only).
+  function markOverflow(root) {
+    if (!root) return;
+    const list = root.matches && root.matches('.obj.text') ? [root] : $$('.obj.text', root);
+    for (const d of list) {
+      const o = findObj(d.dataset.id);
+      const c = $('.content', d);
+      if (!o || !c) continue;
+      const pad = o.pad || [3.6, 3.6, 3.6, 3.6];
+      const over = c.scrollHeight > (o.h - pad[0] - pad[2]) * PX + 2;
+      d.classList.toggle('overflow', over);
+      d.title = over ? 'Der Text passt nicht in das Textfeld. Feld vergrößern oder „Text automatisch anpassen“ wählen.' : '';
+    }
+  }
+
+  // Put a plain-text version of copied objects on the system clipboard, so the
+  // next paste can tell whether it still holds our objects.
+  function shareClipboard(sel) {
+    state.clipText = null;
+    const text = sel.filter((o) => o.type === 'text').map((o) => parseHtml(o.html).content.textContent.replace(/\u200b/g, '')).join('\n') || 'Publitor-Objekte';
+    try {
+      if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => { state.clipText = text; }, () => {});
+    } catch (_) { /* clipboard not available */ }
+  }
+
+  // Paste outside of text editing: our own objects, or a picture or text copied
+  // in another program (a picture becomes an image, text a new text box).
+  function onPaste(e) {
+    if (!state.doc || state.editing || (e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]'))) return;
+    if (!$('#dialog-backdrop').hidden) return;
+    const cd = e.clipboardData;
+    const items = cd ? [...cd.items] : [];
+    const img = items.find((i) => i.kind === 'file' && i.type.startsWith('image/'));
+    const text = cd ? cd.getData('text/plain') : '';
+    e.preventDefault();
+    if (state.clipboard && !img && (!state.clipText || text === state.clipText || !text)) { pasteObj(); return; }
+    if (img) {
+      const r = new FileReader();
+      r.onload = () => addImage(r.result);
+      r.readAsDataURL(img.getAsFile());
+      return;
+    }
+    if (text && text.trim()) pasteTextBox(text);
+    else if (state.clipboard) pasteObj();
+  }
+
+  function pasteTextBox(text) {
+    const pg = curPage();
+    const lines = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n');
+    const html = lines.map((l) => `<p><span style="font-family:'Calibri';font-size:11pt;color:#000000">${l ? escHtml(l).replace(/\t/g, '<span class="tab">\t</span>') : '<br>'}</span></p>`).join('');
+    const w = Math.min(pg.w - 72, 360);
+    checkpoint();
+    const o = { id: freshId(), type: 'text', x: (pg.w - w) / 2, y: pg.h / 3, w, h: 40, pad: [3.6, 3.6, 3.6, 3.6], valign: 'top', html, autofit: 'grow' };
+    pg.objects.push(o);
+    renderCanvas();
+    applyAutofit(o);
+    delete o.autofit;
+    setSelection([o.id]);
+    renderThumbs();
+    status('Text als neues Textfeld eingefügt.');
+  }
+
+  function syncAutofitUi() {
+    for (const o of selObjs()) if (o.type === 'text') markOverflow(objEl(o.id));
+    const s = $('#autofit');
+    if (!s) return;
+    const o = selectedText();
+    s.disabled = !o;
+    s.value = (o && o.autofit) || 'none';
+  }
+
+  // Put the caret back where it was before a dialog or ribbon control took the focus.
+  function restoreEditRange() {
+    if (!state.editing) return;
+    const c = $('.content', objEl(state.editing));
+    if (!c) return;
+    c.focus();
+    if (state.lastRange && c.contains(state.lastRange.startContainer)) {
+      const s = getSelection(); s.removeAllRanges(); s.addRange(state.lastRange);
+    }
+  }
+
+  // Wrap the text inside range in spans (or reuse a span that holds exactly
+  // that text) and hand each one to fn. Returns the touched elements.
+  function styleTextRange(c, r, fn) {
+    const nodes = [];
+    const w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = w.nextNode())) if (n.data.length && r.intersectsNode(n) && !n.parentElement.closest('.tab')) nodes.push(n);
+    const out = [];
+    for (let t of nodes) {
+      const start = t === r.startContainer ? r.startOffset : 0;
+      const end = t === r.endContainer ? r.endOffset : t.data.length;
+      if (start >= end) continue;
+      if (end < t.data.length) t.splitText(end);
+      if (start > 0) t = t.splitText(start);
+      const field = t.parentElement.closest('.field');
+      let target;
+      if (field) target = field;
+      else if (t.parentElement.tagName === 'SPAN' && t.parentElement.childNodes.length === 1 && t.parentElement !== c) target = t.parentElement;
+      else { target = el('span'); t.replaceWith(target); target.appendChild(t); }
+      if (!out.includes(target)) { fn(target); out.push(target); }
+    }
+    return out;
+  }
+
+  function setCharSpacing(pt) {
+    const o = selectedText();
+    if (!o) { status('Bitte ein Textfeld auswählen.'); return; }
+    restoreEditRange();
+    if (state.editing && getSelection().isCollapsed) { status('Bitte zuerst Text markieren.'); return; }
+    withText((c) => {
+      const s = getSelection();
+      if (!s.rangeCount) return;
+      const touched = styleTextRange(c, s.getRangeAt(0), (e) => {
+        for (const x of $$('[style*="letter-spacing"]', e)) x.style.letterSpacing = '';
+        e.style.letterSpacing = pt ? pt + 'pt' : '';
+        if (!pt && parseFloat(getComputedStyle(e).letterSpacing)) e.style.letterSpacing = '0pt';
+      });
+      if (state.editing && touched.length) {
+        const r = document.createRange();
+        r.setStartBefore(touched[0]); r.setEndAfter(touched[touched.length - 1]);
+        s.removeAllRanges(); s.addRange(r);
+      }
+    });
+  }
+
+  async function charSpacingDialog() {
+    const saved = state.lastRange;
+    const r = await dialog('Zeichenabstand', `
+      <label>Abstand (pt) <input id="cs-pt" type="number" step="0.1" value="0"></label>
+      <div class="hint">Positive Werte sperren die markierten Zeichen, negative rücken sie zusammen.</div>`, ['OK', 'Abbrechen']);
+    if (r !== 0) return;
+    state.lastRange = saved;
+    setCharSpacing(+$('#cs-pt').value || 0);
+  }
+
+  // Enlarged first letter that spans several lines.
+  function setDropCap(p, lines) {
+    for (const s of $$('span.dropcap', p)) s.replaceWith(...s.childNodes);
+    p.normalize();
+    if (!lines) return;
+    const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => (n.parentElement.closest('.field, .tab') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    });
+    let t;
+    while ((t = w.nextNode()) && !/\S/.test(t.data));
+    if (!t) return;
+    const i = t.data.search(/\S/);
+    if (i > 0) t = t.splitText(i);
+    if (t.data.length > 1) t.splitText(1);
+    const cs = getComputedStyle(t.parentElement);
+    const fs = parseFloat(cs.fontSize);
+    const lh = cs.lineHeight === 'normal' ? fs * 1.2 : parseFloat(cs.lineHeight);
+    // cap height (≈0.7 em) reaches from the top of line 1 to the baseline of the last line
+    const size = ((lines - 1) * lh + 0.7 * fs) / 0.7;
+    const s = el('span', 'dropcap');
+    s.dataset.lines = lines;
+    Object.assign(s.style, {
+      float: 'left', fontSize: (size / PX).toFixed(2) + 'pt', lineHeight: (lines * lh / PX * 0.98).toFixed(2) + 'pt',
+      marginRight: (fs * 0.15 / PX).toFixed(2) + 'pt',
+    });
+    t.replaceWith(s);
+    s.appendChild(t);
+  }
+
+  async function dropCapDialog() {
+    const o = selectedText();
+    if (!o) { status('Bitte ein Textfeld auswählen.'); return; }
+    const saved = state.lastRange;
+    const r = await dialog('Initial', `
+      <label>Höhe in Zeilen <select id="dc-lines"><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
+      <div class="hint">Vergrößert den ersten Buchstaben des Absatzes. Beim Bearbeiten gilt es für die markierten Absätze, sonst für den ersten Absatz im Textfeld.</div>`,
+    ['OK', 'Initial entfernen', 'Abbrechen']);
+    if (r === 2) return;
+    const lines = r === 0 ? +$('#dc-lines').value : 0;
+    const editing = state.editing === o.id;
+    state.lastRange = saved;
+    restoreEditRange();
+    withText((c) => {
+      const paras = editing ? selectedParas(c) : $$('p, li', c).filter((p) => /\S/.test(p.textContent)).slice(0, 1);
+      for (const p of paras) setDropCap(p, lines);
+    });
+  }
+
+  // Insert plain text at the caret of the selected text box.
+  function insertTextAtCaret(text) {
+    const o = selectedText();
+    if (!o) { status('Bitte zuerst in ein Textfeld klicken.'); return; }
+    if (state.editing === o.id) restoreEditRange();
+    else {
+      startEditing(o);
+      const c = $('.content', objEl(o.id));
+      const r = document.createRange(); r.selectNodeContents(c); r.collapse(false);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    }
+    document.execCommand('insertText', false, text);
+  }
+
+  const SYMBOLS = '€ £ $ ¢ © ® ™ § ¶ ° ± × ÷ ≈ ≠ ≤ ≥ ‰ ½ ¼ ¾ ² ³ µ • · – — „ “ ” ‚ ‘ ’ » « › ‹ … † ✓ ✔ ✗ ✘ ☐ ☑ ☒ ○ ● □ ■ ◆ ◇ ▶ ► ★ ☆ ♥ ♦ ♣ ♠ ✿ ❀ ☀ ☁ ☂ ☎ ✆ ✉ ✂ ✎ ✏ ⌚ ♪ ♫ → ← ↑ ↓ ↔ ⇒ ⇐ ⇔ ➔ ➜ α β γ δ π Σ Ω ∞ √ ∑'.split(' ');
+
+  async function symbolDialog() {
+    if (!selectedText()) { status('Bitte zuerst in ein Textfeld klicken.'); return; }
+    const saved = state.lastRange;
+    let pick = null;
+    const r = await dialog('Symbol einfügen', `<div class="symbol-grid">${SYMBOLS.map((s) => `<button type="button" data-sym="${s}" title="U+${s.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}">${s}</button>`).join('')}</div>
+      <div class="hint">Ein Klick fügt das Zeichen an der Schreibmarke ein.</div>`, ['Abbrechen'], (b) => {
+      b.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-sym]');
+        if (!btn) return;
+        pick = btn.dataset.sym;
+        $('#dialog .buttons button').click();
+      });
+    });
+    void r;
+    if (!pick) return;
+    state.lastRange = saved;
+    insertTextAtCaret(pick);
+  }
+
+  function dateFormats(d) {
+    const f = (o) => d.toLocaleString('de-DE', o);
+    const p = (n) => String(n).padStart(2, '0');
+    return [
+      f({ day: '2-digit', month: '2-digit', year: 'numeric' }),
+      f({ day: 'numeric', month: 'long', year: 'numeric' }),
+      f({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
+      f({ day: '2-digit', month: '2-digit', year: '2-digit' }),
+      `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`,
+      f({ month: 'long', year: 'numeric' }),
+      f({ hour: '2-digit', minute: '2-digit' }) + ' Uhr',
+      f({ day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+    ];
+  }
+
+  async function dateDialog() {
+    if (!selectedText()) { status('Bitte zuerst in ein Textfeld klicken.'); return; }
+    const saved = state.lastRange;
+    const list = dateFormats(new Date());
+    const r = await dialog('Datum und Uhrzeit', `
+      <label>Format <select id="dt-format" size="8" style="height:auto">${list.map((t, i) => `<option value="${i}"${i ? '' : ' selected'}>${escHtml(t)}</option>`).join('')}</select></label>
+      <div class="hint">Fügt das heutige Datum als normalen Text ein.</div>`, ['Einfügen', 'Abbrechen']);
+    if (r !== 0) return;
+    state.lastRange = saved;
+    insertTextAtCaret(list[+$('#dt-format').value || 0]);
+  }
+
+  // ---- arrange ----
+
+  function overlaps(a, b) { return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h; }
+
+  // One step forward/backward: past the next object that overlaps (or the neighbour).
+  function reorderStep(dir) {
+    const sel = selObjs();
+    if (!sel.length) return;
+    checkpoint();
+    const a = curPage().objects;
+    const move = (i) => {
+      const o = a[i];
+      let j = i + dir;
+      while (j >= 0 && j < a.length && (sel.includes(a[j]) || !overlaps(o, a[j]))) j += dir;
+      if (j < 0 || j >= a.length) {
+        j = i + dir;
+        if (j < 0 || j >= a.length || sel.includes(a[j])) return;
+      }
+      a.splice(i, 1);
+      a.splice(j, 0, o);
+    };
+    if (dir > 0) { for (let i = a.length - 2; i >= 0; i--) if (sel.includes(a[i])) move(i); } else { for (let i = 1; i < a.length; i++) if (sel.includes(a[i])) move(i); }
+    renderCanvas(); renderThumbs();
+  }
+
+  function movePage(dir) {
+    const i = state.page, j = i + dir;
+    if (state.editMaster || j < 0 || j >= state.doc.pages.length) return;
+    checkpoint();
+    const p = state.doc.pages;
+    [p[i], p[j]] = [p[j], p[i]];
+    state.page = j;
+    renderAll();
+  }
+
+  // ---- object format dialog ----
+
+  function toHex(c, dflt) {
+    if (!c || c === 'none') return dflt;
+    if (/^#[0-9a-f]{6}$/i.test(c)) return c.toLowerCase();
+    if (/^#[0-9a-f]{3}$/i.test(c)) return '#' + c.slice(1).split('').map((x) => x + x).join('').toLowerCase();
+    const m = /rgba?\(\s*(\d+)[ ,]+(\d+)[ ,]+(\d+)/.exec(c);
+    if (m) return '#' + m.slice(1, 4).map((v) => (+v).toString(16).padStart(2, '0')).join('');
+    return dflt;
+  }
+
+  function objKindName(o) {
+    return o.type === 'text' ? 'Textfeld' : o.type === 'image' ? 'Bild' : 'Form';
+  }
+
+  async function formatObjectDialog() {
+    const sel = selObjs();
+    if (!sel.length) { status('Bitte zuerst ein Objekt auswählen.'); return; }
+    if (state.editing) finishEditing();
+    const o = sel[0];
+    const one = sel.length === 1;
+    const cm = (v) => (v / 72 * 2.54).toFixed(2);
+    const num = (id, label, val, step = '0.01', extra = '') => `<label>${label} <input id="${id}" type="number" step="${step}" value="${val}"${extra}></label>`;
+    const canFill = sel.some((x) => x.type !== 'image');
+    const text = one && o.type === 'text' ? o : null;
+    const pad = (text && text.pad) || [3.6, 3.6, 3.6, 3.6];
+    const dash = o.dash || 'solid';
+    let body = '<div class="fmt">';
+    if (one) {
+      body += `<h3>Größe und Position (cm)</h3><div class="fmt-row">${num('f-x', 'Links', cm(o.x))}${num('f-y', 'Oben', cm(o.y))}</div>
+        <div class="fmt-row">${num('f-w', 'Breite', cm(o.w), '0.01', ' min="0.01"')}${num('f-h', 'Höhe', cm(o.h), '0.01', ' min="0.01"')}</div>
+        <div class="fmt-row">${num('f-angle', 'Drehung (°)', Math.round(objAngle(o) * 10) / 10, '1')}<label class="check"><input id="f-ratio" type="checkbox"> Seitenverhältnis sperren</label></div>`;
+    }
+    if (canFill) {
+      body += `<h3>Füllung</h3><div class="fmt-row"><label>Farbe <input id="f-fill" type="color" value="${toHex(o.fill, '#ffffff')}"></label>
+        <label class="check"><input id="f-nofill" type="checkbox"${!o.fill || o.fill === 'none' ? ' checked' : ''}> Keine Füllung</label></div>`;
+    }
+    const hasLine = o.stroke && o.stroke !== 'none' && o.strokeWidth;
+    body += `<h3>Linie</h3><div class="fmt-row"><label>Farbe <input id="f-stroke" type="color" value="${toHex(o.stroke, '#000000')}"></label>
+      ${num('f-sw', 'Stärke (pt)', hasLine ? o.strokeWidth : 0, '0.25', ' min="0"')}</div>
+      <div class="fmt-row"><label>Strichart <select id="f-dash">${[['solid', 'durchgezogen'], ['dash', 'gestrichelt'], ['dot', 'gepunktet'], ['dashdot', 'Strich-Punkt']].map(([v, n]) => `<option value="${v}"${v === dash ? ' selected' : ''}>${n}</option>`).join('')}</select></label></div>`;
+    if (text) {
+      body += `<h3>Textfeld</h3><div class="fmt-row">${num('f-pl', 'Rand links', cm(pad[3]))}${num('f-pr', 'rechts', cm(pad[1]))}</div>
+        <div class="fmt-row">${num('f-pt', 'Rand oben', cm(pad[0]))}${num('f-pb', 'unten', cm(pad[2]))}</div>
+        <div class="fmt-row"><label>Vertikal <select id="f-valign"><option value="top">oben</option><option value="middle">mittig</option><option value="bottom">unten</option></select></label></div>
+        <div class="fmt-row"><label>Automatisch anpassen <select id="f-autofit">${AUTOFIT.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select></label></div>`;
+    }
+    body += '</div>' + (one ? '' : `<div class="hint">${sel.length} Objekte markiert: nur geänderte Felder werden übernommen.</div>`);
+    const touched = new Set();
+    const r = await dialog(one ? objKindName(o) + ' formatieren' : 'Objekte formatieren', body, ['OK', 'Abbrechen'], (b) => {
+      if (text) { $('#f-valign', b).value = text.valign || 'top'; $('#f-autofit', b).value = text.autofit || 'none'; }
+      const mark = (e) => { if (e.target.id) touched.add(e.target.id); };
+      b.addEventListener('input', mark); b.addEventListener('change', mark);
+      const ratio = one && o.h ? o.w / o.h : 1;
+      b.addEventListener('input', (e) => {
+        if (!$('#f-ratio', b) || !$('#f-ratio', b).checked) return;
+        if (e.target.id === 'f-w') { $('#f-h', b).value = (+e.target.value / ratio).toFixed(2); touched.add('f-h'); }
+        if (e.target.id === 'f-h') { $('#f-w', b).value = (+e.target.value * ratio).toFixed(2); touched.add('f-w'); }
+      });
+      if ($('#f-fill', b)) $('#f-fill', b).addEventListener('input', () => { $('#f-nofill', b).checked = false; touched.add('f-nofill'); });
+    });
+    if (r !== 0 || !touched.size) return;
+    const val = (id) => +$('#' + id).value;
+    const pt = (id) => val(id) / 2.54 * 72;
+    checkpoint();
+    if (one) {
+      if (touched.has('f-x')) o.x = pt('f-x');
+      if (touched.has('f-y')) o.y = pt('f-y');
+      for (const [id, k] of [['f-w', 'w'], ['f-h', 'h']]) {
+        if (!touched.has(id) || !(val(id) > 0)) continue;
+        const nv = pt(id);
+        if (o.type === 'shape' && o[k]) { // shapes keep their path; scale the view box instead of the drawing
+          const vk = k === 'w' ? 'vw' : 'vh';
+          o[vk] = o[vk] || o[k];
+        }
+        o[k] = nv;
+      }
+      if (touched.has('f-angle')) o.angle = (((val('f-angle') - (o.type !== 'image' ? (o.rot || 0) : 0)) % 360) + 360) % 360;
+    }
+    for (const x of sel) {
+      if (x.type !== 'image' && (touched.has('f-fill') || touched.has('f-nofill'))) x.fill = $('#f-nofill').checked ? 'none' : $('#f-fill').value;
+      if (touched.has('f-stroke')) { x.stroke = $('#f-stroke').value; if (!x.strokeWidth) x.strokeWidth = 1; }
+      if (touched.has('f-sw')) {
+        x.strokeWidth = Math.max(0, val('f-sw'));
+        if (x.strokeWidth && (!x.stroke || x.stroke === 'none')) x.stroke = $('#f-stroke').value;
+        if (!x.strokeWidth) x.stroke = 'none';
+      }
+      if (touched.has('f-dash')) x.dash = $('#f-dash').value;
+    }
+    if (text) {
+      const np = [...pad];
+      for (const [id, i] of [['f-pt', 0], ['f-pr', 1], ['f-pb', 2], ['f-pl', 3]]) if (touched.has(id)) np[i] = Math.max(0, pt(id));
+      text.pad = np;
+      if (touched.has('f-valign')) text.valign = $('#f-valign').value;
+      if (touched.has('f-autofit')) { const v = $('#f-autofit').value; if (v === 'none') delete text.autofit; else text.autofit = v; }
+    }
+    renderCanvas();
+    if (text && applyAutofit(text)) renderCanvas();
+    renderThumbs();
+  }
+
+  // ---- context menus ----
+
+  function hideContextMenu() { const m = $('#ctx-menu'); if (m) m.remove(); }
+
+  function showContextMenu(x, y, items) {
+    hideContextMenu();
+    const m = el('div', null, document.body);
+    m.id = 'ctx-menu';
+    let lastSep = true;
+    for (const it of items) {
+      if (!it) continue;
+      if (it === '-') { if (!lastSep) el('div', 'sep', m); lastSep = true; continue; }
+      lastSep = false;
+      const b = el('button', null, m);
+      el('span', 'lbl', b).textContent = it.label;
+      el('span', 'key', b).textContent = it.key || '';
+      if (it.disabled) b.disabled = true;
+      b.addEventListener('mousedown', (e) => e.preventDefault()); // keep the text selection
+      b.addEventListener('click', () => { hideContextMenu(); it.run(); });
+    }
+    if (m.lastChild && m.lastChild.className === 'sep') m.lastChild.remove();
+    m.style.left = x + 'px'; m.style.top = y + 'px';
+    const r = m.getBoundingClientRect();
+    if (r.right > innerWidth) m.style.left = Math.max(0, innerWidth - r.width - 4) + 'px';
+    if (r.bottom > innerHeight) m.style.top = Math.max(0, innerHeight - r.height - 4) + 'px';
+    const first = $('button:not([disabled])', m);
+    if (first && !state.editing) first.focus({ preventScroll: true });
+  }
+
+  function textEditMenu(o) {
+    const s = getSelection();
+    const hasSel = s.rangeCount && !s.isCollapsed;
+    return [
+      { label: 'Ausschneiden', key: 'Strg+X', disabled: !hasSel, run: () => document.execCommand('cut') },
+      { label: 'Kopieren', key: 'Strg+C', disabled: !hasSel, run: () => document.execCommand('copy') },
+      { label: 'Einfügen', key: 'Strg+V', run: () => { restoreEditRange(); if (api && api.paste) api.paste(); else document.execCommand('paste'); } },
+      { label: 'Alles markieren', key: 'Strg+A', run: () => { const r = document.createRange(); r.selectNodeContents($('.content', objEl(o.id))); s.removeAllRanges(); s.addRange(r); } },
+      '-',
+      { label: 'Suchen und Ersetzen …', key: 'Strg+H', run: () => openFind(true) },
+      { label: 'Zeichenabstand …', run: charSpacingDialog },
+      { label: 'Initial …', run: dropCapDialog },
+      { label: 'Symbol einfügen …', run: symbolDialog },
+      '-',
+      { label: 'Textfeld formatieren …', run: formatObjectDialog },
+    ];
+  }
+
+  function objectMenu() {
+    const sel = selObjs();
+    const one = sel.length === 1 ? sel[0] : null;
+    return [
+      { label: 'Ausschneiden', key: 'Strg+X', run: () => copySelected(true) },
+      { label: 'Kopieren', key: 'Strg+C', run: () => copySelected(false) },
+      { label: 'Einfügen', key: 'Strg+V', disabled: !state.clipboard, run: pasteObj },
+      { label: 'Duplizieren', key: 'Strg+D', run: duplicateSelected },
+      { label: 'Löschen', key: 'Entf', run: deleteSelected },
+      '-',
+      one && one.type === 'text' && { label: 'Text bearbeiten', key: 'F2', run: () => startEditing(one) },
+      one && one.type === 'image' && { label: 'Bild ersetzen …', run: replaceImage },
+      one && one.type === 'image' && { label: 'Zuschneiden …', run: cropImage },
+      '-',
+      { label: 'In den Vordergrund', run: () => reorder(true) },
+      { label: 'Eine Ebene nach vorne', run: () => reorderStep(1) },
+      { label: 'Eine Ebene nach hinten', run: () => reorderStep(-1) },
+      { label: 'In den Hintergrund', run: () => reorder(false) },
+      '-',
+      { label: one ? objKindName(one) + ' formatieren …' : 'Objekte formatieren …', run: formatObjectDialog },
+    ];
+  }
+
+  function pageMenu(pt) {
+    const n = state.doc.pages.length;
+    return [
+      { label: 'Einfügen', key: 'Strg+V', disabled: !state.clipboard, run: () => pasteAt(pt) },
+      { label: 'Alles markieren', key: 'Strg+A', run: () => setSelection(curPage().objects.map((x) => x.id)) },
+      '-',
+      { label: 'Textfeld zeichnen', run: () => setTool('text') },
+      { label: 'Bild einfügen …', run: insertImage },
+      '-',
+      { label: 'Seitengröße …', run: pageSizeDialog },
+      !state.editMaster && { label: 'Neue Seite danach', run: commands['add-page'] },
+      !state.editMaster && { label: 'Seite löschen', disabled: n < 2, run: deletePageWithNote },
+    ];
+  }
+
+  function thumbMenu() {
+    const n = state.doc.pages.length;
+    return [
+      { label: 'Neue Seite danach', run: commands['add-page'] },
+      { label: 'Seite duplizieren', run: commands['dup-page'] },
+      { label: 'Seite löschen', disabled: n < 2, run: deletePageWithNote },
+      '-',
+      { label: 'Nach oben verschieben', disabled: state.page === 0, run: () => movePage(-1) },
+      { label: 'Nach unten verschieben', disabled: state.page >= n - 1, run: () => movePage(1) },
+      '-',
+      { label: 'Seitengröße …', run: pageSizeDialog },
+    ];
+  }
+
+  function deletePageWithNote() {
+    if (state.doc.pages.length < 2) return;
+    deletePage();
+    status('Seite gelöscht. Strg+Z macht das rückgängig.');
+  }
+
+  // Paste the clipboard objects so that their top left corner lands at pt.
+  function pasteAt(pt) {
+    if (!state.clipboard) return;
+    const list = JSON.parse(state.clipboard);
+    const b = bboxOf(list);
+    const off = 10 * ((state.pasteCount || 0) + 1);
+    state.clipboard = JSON.stringify(list.map((o) => ({ ...o, x: o.x - b.x + pt.x - off, y: o.y - b.y + pt.y - off })));
+    pasteObj();
+    state.clipboard = JSON.stringify(list);
+  }
+
+  function onContextMenu(ev) {
+    if (!state.doc) return;
+    const thumb = ev.target.closest('#thumbs .thumb');
+    if (thumb) {
+      ev.preventDefault();
+      const i = $$('#thumbs .thumb').indexOf(thumb);
+      if (i >= 0 && i !== state.page) gotoPage(i);
+      showContextMenu(ev.clientX, ev.clientY, thumbMenu());
+      return;
+    }
+    const page = ev.target.closest('#current-page');
+    if (!page) return;
+    // While typing, the program's own menu (spelling suggestions, cut/copy/paste) is shown.
+    const editDiv = ev.target.closest('#current-page .obj');
+    if (editDiv && state.editing === editDiv.dataset.id && window.api) return;
+    ev.preventDefault();
+    if (state.tool) setTool(null);
+    const objDiv = ev.target.closest('#current-page .obj');
+    if (objDiv && state.editing === objDiv.dataset.id) {
+      showContextMenu(ev.clientX, ev.clientY, textEditMenu(findObj(objDiv.dataset.id)));
+      return;
+    }
+    if (objDiv && !objDiv.classList.contains('from-master')) {
+      const o = findObj(objDiv.dataset.id);
+      if (!selObjs().includes(o)) select(o.id);
+      showContextMenu(ev.clientX, ev.clientY, objectMenu());
+      return;
+    }
+    const pt = toPagePt(ev);
+    finishEditing();
+    select(null);
+    showContextMenu(ev.clientX, ev.clientY, pageMenu(pt));
+  }
+
+  // ---- find & replace ----
+
+  function findOpts() {
+    return { q: $('#fp-find').value, cs: $('#fp-case').checked, word: $('#fp-word').checked };
+  }
+
+  // Text of a text box as one string (paragraphs separated by \u0001) with
+  // the text nodes it came from. Field placeholders and tabs are skipped.
+  function textIndex(root) {
+    const segs = [];
+    let str = '';
+    let last;
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => (n.parentElement && n.parentElement.closest('.field, .tab') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    });
+    let n;
+    while ((n = w.nextNode())) {
+      const b = n.parentElement ? n.parentElement.closest('p, li, h1, h2, h3, h4, h5, h6') : null;
+      if (segs.length && b !== last) str += '\u0001';
+      last = b;
+      segs.push({ node: n, start: str.length });
+      str += n.data;
+    }
+    return { str, segs };
+  }
+
+  function findIn(str, o) {
+    if (!o.q) return [];
+    let src = o.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (o.word) src = `(?<![\\p{L}\\p{N}_])${src}(?![\\p{L}\\p{N}_])`;
+    const re = new RegExp(src, 'gu' + (o.cs ? '' : 'i'));
+    const out = [];
+    for (const m of str.matchAll(re)) if (m[0].length && !m[0].includes('\u0001')) out.push({ s: m.index, e: m.index + m[0].length });
+    return out;
+  }
+
+  function parseHtml(html) {
+    const t = document.createElement('template');
+    t.innerHTML = html || '';
+    return t;
+  }
+
+  function matchesInHtml(html, o) { return findIn(textIndex(parseHtml(html).content).str, o); }
+
+  // The replacement goes into the first text node of the match; a drop cap
+  // keeps just one letter of it.
+  function replaceInIndex(ix, s, e, repl) {
+    let rest = repl;
+    for (const g of ix.segs) {
+      const d = g.node.data;
+      const a = Math.max(s, g.start), b = Math.min(e, g.start + d.length);
+      if (a >= b) continue;
+      let put = rest;
+      if (rest.length > 1 && g.node.parentElement && g.node.parentElement.closest('.dropcap')) put = rest[0];
+      rest = rest.slice(put.length);
+      g.node.data = d.slice(0, a - g.start) + put + d.slice(b - g.start);
+    }
+  }
+
+  function replaceInHtml(html, matches, repl) {
+    const t = parseHtml(html);
+    const ix = textIndex(t.content);
+    for (const m of [...matches].sort((a, b) => b.s - a.s)) replaceInIndex(ix, m.s, m.e, repl);
+    return t.innerHTML;
+  }
+
+  function rangeAt(ix, s, e) {
+    const pos = (i, end) => {
+      for (const g of ix.segs) {
+        const len = g.node.data.length;
+        if (end ? i > g.start && i <= g.start + len : i >= g.start && i < g.start + len) return [g.node, i - g.start];
+      }
+      return null;
+    };
+    const a = pos(s, false), b = pos(e, true);
+    if (!a || !b) return null;
+    const r = document.createRange();
+    r.setStart(a[0], a[1]); r.setEnd(b[0], b[1]);
+    return r;
+  }
+
+  function clearFindHighlight() {
+    if (window.CSS && CSS.highlights) CSS.highlights.delete('pub-find');
+  }
+
+  function showMatch(pi, o, m) {
+    if (state.editMaster) toggleMaster();
+    if (pi !== state.page) gotoPage(pi);
+    select(o.id);
+    state.find = { id: o.id, s: m.s, e: m.e };
+    const d = objEl(o.id);
+    if (!d) return;
+    const r = rangeAt(textIndex($('.content', d)), m.s, m.e);
+    if (r && window.CSS && CSS.highlights && window.Highlight) CSS.highlights.set('pub-find', new Highlight(r));
+    const rect = (r || d).getBoundingClientRect(), wr = $('#canvas-wrap').getBoundingClientRect();
+    if (rect.top < wr.top || rect.bottom > wr.bottom || rect.left < wr.left || rect.right > wr.right) d.scrollIntoView({ block: 'center', inline: 'nearest' });
+  }
+
+  function findMsg(t) { $('#fp-msg').textContent = t; }
+
+  function findNext() {
+    const fo = findOpts();
+    if (!fo.q) { $('#fp-find').focus(); return false; }
+    if (state.editing) finishEditing();
+    const list = [];
+    state.doc.pages.forEach((p, pi) => p.objects.forEach((o) => { if (o.type === 'text') list.push({ pi, o }); }));
+    const cur = state.find && findObj(state.find.id) ? state.find : null;
+    let start = list.findIndex((x) => x.o.id === (cur ? cur.id : state.selected) && x.pi === state.page);
+    let from = cur && start >= 0 && list[start].o.id === cur.id ? cur.e : 0;
+    if (start < 0) { start = Math.max(0, list.findIndex((x) => x.pi >= state.page)); from = 0; }
+    for (let k = 0; k <= list.length && list.length; k++) {
+      const { pi, o } = list[(start + k) % list.length];
+      const ms = matchesInHtml(o.html, fo);
+      const m = k === 0 ? ms.find((x) => x.s >= from) : k === list.length ? ms.find((x) => x.s < from) : ms[0];
+      if (m) {
+        showMatch(pi, o, m);
+        findMsg(start + k >= list.length ? 'Am Ende angekommen, weiter am Anfang gesucht.' : '');
+        return true;
+      }
+    }
+    state.find = null;
+    clearFindHighlight();
+    findMsg(`„${fo.q}“ wurde nicht gefunden.`);
+    return false;
+  }
+
+  function replaceCurrent() {
+    const fo = findOpts();
+    const cur = state.find;
+    const o = cur && findObj(cur.id);
+    if (o && matchesInHtml(o.html, fo).some((m) => m.s === cur.s && m.e === cur.e)) {
+      checkpoint();
+      const repl = $('#fp-repl').value;
+      o.html = replaceInHtml(o.html, [cur], repl);
+      cur.e = cur.s + repl.length;
+      renderCanvas();
+      applyAutofit(o);
+      renderThumbs();
+    }
+    findNext();
+  }
+
+  function replaceAll() {
+    const fo = findOpts();
+    if (!fo.q) { $('#fp-find').focus(); return; }
+    if (state.editing) finishEditing();
+    const repl = $('#fp-repl').value;
+    const todo = [];
+    for (const p of allPages()) for (const o of p.objects) {
+      if (o.type !== 'text') continue;
+      const ms = matchesInHtml(o.html, fo);
+      if (ms.length) todo.push([o, ms]);
+    }
+    const n = todo.reduce((s, t) => s + t[1].length, 0);
+    if (!n) { findMsg(`„${fo.q}“ wurde nicht gefunden.`); return; }
+    checkpoint();
+    for (const [o, ms] of todo) o.html = replaceInHtml(o.html, ms, repl);
+    state.find = null;
+    clearFindHighlight();
+    renderCanvas();
+    for (const [o] of todo) applyAutofit(o);
+    renderThumbs(true);
+    findMsg(`${n} ${n === 1 ? 'Stelle' : 'Stellen'} in ${todo.length} ${todo.length === 1 ? 'Textfeld' : 'Textfeldern'} ersetzt.`);
+    status(`${n}× ersetzt.`);
+  }
+
+  function openFind(replace) {
+    const p = $('#find-panel');
+    const s = getSelection();
+    if (state.editing && s.rangeCount && !s.isCollapsed) {
+      const t = s.toString();
+      if (t && !t.includes('\n') && t.length < 100) $('#fp-find').value = t;
+    }
+    p.hidden = false;
+    p.classList.toggle('with-replace', !!replace);
+    findMsg('');
+    const f = replace && $('#fp-find').value ? $('#fp-repl') : $('#fp-find');
+    f.focus(); f.select();
+  }
+
+  function closeFind() {
+    $('#find-panel').hidden = true;
+    state.find = null;
+    clearFindHighlight();
+  }
+
+  function initExtras() {
+    const wrap = $('#canvas-wrap');
+    wrap.addEventListener('contextmenu', onContextMenu);
+    $('#thumbs').addEventListener('contextmenu', onContextMenu);
+    document.addEventListener('mousedown', (e) => { if (!e.target.closest('#ctx-menu')) hideContextMenu(); }, true);
+    window.addEventListener('blur', hideContextMenu);
+    window.addEventListener('resize', hideContextMenu);
+    wrap.addEventListener('scroll', hideContextMenu);
+    window.addEventListener('keydown', (e) => {
+      const m = $('#ctx-menu');
+      if (m) {
+        const bs = $$('button:not([disabled])', m);
+        const i = bs.indexOf(document.activeElement);
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); hideContextMenu(); return; }
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault(); e.stopPropagation();
+          const down = e.key === 'ArrowDown';
+          if (bs.length) bs[i < 0 ? (down ? 0 : bs.length - 1) : (i + (down ? 1 : bs.length - 1)) % bs.length].focus();
+          return;
+        }
+        if (e.key === 'Enter' && i >= 0) { e.preventDefault(); e.stopPropagation(); bs[i].click(); return; }
+      }
+      const ctrl = e.ctrlKey || e.metaKey;
+      const k = e.key.toLowerCase();
+      if (!$('#dialog-backdrop').hidden) return;
+      if (ctrl && (k === 'f' || k === 'h')) { e.preventDefault(); e.stopPropagation(); openFind(k === 'h'); return; }
+      // keyboard context menu (menu key or Shift+F10) for the selection
+      if ((e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) && state.doc && !state.editing) {
+        e.preventDefault(); e.stopPropagation();
+        const d = state.selected && objEl(state.selected);
+        const r = (d || $('#current-page')).getBoundingClientRect();
+        showContextMenu(r.left + 10, r.top + 10, d ? objectMenu() : pageMenu({ x: 20, y: 20 }));
+      }
+    }, true);
+    wrap.addEventListener('input', () => {
+      const o = state.editing && findObj(state.editing);
+      if (o && o.autofit === 'grow') growBox(o, objEl(o.id));
+      if (o) markOverflow(objEl(o.id));
+    });
+    document.addEventListener('paste', onPaste);
+
+    const fp = $('#find-panel');
+    fp.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') { e.preventDefault(); closeFind(); return; }
+      if (e.key === 'Enter') { e.preventDefault(); if (e.target.id === 'fp-repl') replaceCurrent(); else findNext(); }
+    });
+    fp.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-fp]');
+      if (!b) return;
+      const a = b.dataset.fp;
+      if (a === 'close') closeFind();
+      if (a === 'next') findNext();
+      if (a === 'replace') { fp.classList.add('with-replace'); replaceCurrent(); }
+      if (a === 'all') { fp.classList.add('with-replace'); replaceAll(); }
+      if (a === 'toggle') fp.classList.toggle('with-replace');
+    });
+    fp.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+    $('#fp-find').addEventListener('input', () => { state.find = null; clearFindHighlight(); findMsg(''); });
+
+    $('#autofit').addEventListener('change', (e) => setAutofit(e.target.value));
+    $('#char-spacing').addEventListener('change', (e) => {
+      const v = e.target.value; e.target.value = '';
+      if (v === 'more') charSpacingDialog(); else if (v !== '') setCharSpacing(+v);
+    });
+  }
+
+  Object.assign(commands, {
+    'format-object': formatObjectDialog,
+    'forward': () => reorderStep(1),
+    'backward': () => reorderStep(-1),
+    'find': () => openFind(false),
+    'replace': () => openFind(true),
+    'dropcap': dropCapDialog,
+    'char-spacing': charSpacingDialog,
+    'insert-symbol': symbolDialog,
+    'insert-date': dateDialog,
+  });
+
   // ---------- wiring ----------
 
   function init() {
@@ -2145,7 +3049,7 @@
       updateRibbonState();
     });
 
-    $('#thumbs').addEventListener('contextmenu', (e) => { e.preventDefault(); if (state.doc.pages.length > 1 && confirm('Diese Seite löschen?')) deletePage(); });
+    initExtras();
 
     window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();
@@ -2168,7 +3072,7 @@
       if (e.target.closest('input, select')) return;
       if (ctrl && k === 'c') { if (copySelected(false)) e.preventDefault(); return; }
       if (ctrl && k === 'x') { if (copySelected(true)) e.preventDefault(); return; }
-      if (ctrl && k === 'v') { if (pasteObj()) e.preventDefault(); return; }
+      if (ctrl && k === 'v') return; // handled by the paste event (own objects, pictures or text)
       if (ctrl && k === 'd') { e.preventDefault(); duplicateSelected(); return; }
       if (ctrl && k === 'b') { e.preventDefault(); commands.bold(); return; }
       if (ctrl && k === 'i') { e.preventDefault(); commands.italic(); return; }

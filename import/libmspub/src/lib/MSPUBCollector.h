@@ -112,7 +112,23 @@ public:
   void setShapeEndArrow(unsigned seqNum, const Arrow &arrow);
 
   void addTextColor(ColorReference c);
-  void setShapeWordArt(unsigned seqNum, const std::vector<unsigned char> &text, const std::vector<unsigned char> &font, unsigned color);
+  struct WordArtStyle
+  {
+    WordArtStyle() : shapeType(0), boolProps(0), color(0), fillColor(0), fillType(0), fillBackColor(),
+      lineColor(), lineWidthEmu(9525), shadowColor(), shadowOffsetXEmu(25400), shadowOffsetYEmu(25400) {}
+    unsigned shapeType;              // OfficeArt shape type (136 = plain text, 144 = arch up, ...)
+    unsigned boolProps;              // 0x00FF geometry text boolean properties
+    unsigned color;                  // colour used for the text itself
+    unsigned fillColor;              // real fill colour (0x0181)
+    unsigned fillType;               // 0x0180
+    boost::optional<unsigned> fillBackColor; // second gradient colour (0x0183)
+    boost::optional<unsigned> lineColor;     // outline colour, if the outline is shown
+    unsigned lineWidthEmu;
+    boost::optional<unsigned> shadowColor;   // shadow colour, if a shadow is shown
+    int shadowOffsetXEmu;
+    int shadowOffsetYEmu;
+  };
+  void setShapeWordArt(unsigned seqNum, const std::vector<unsigned char> &text, const std::vector<unsigned char> &font, const WordArtStyle &style);
   void addFont(std::vector<unsigned char> name);
 
   void addDefaultCharacterStyle(const CharacterStyle &style);
@@ -154,7 +170,7 @@ private:
   {
     std::vector<unsigned char> text;
     std::vector<unsigned char> font;
-    unsigned color;
+    WordArtStyle style;
   };
   std::map<unsigned, WordArtInfo> m_wordArtBySeqNum;
   std::vector<CharacterStyle> m_defaultCharStyles;
@@ -191,6 +207,9 @@ private:
   void addBlackToPaletteIfNecessary();
   void assignShapesToPages();
   void writePage(unsigned pageSeqNum) const;
+  void writeMasterPage(unsigned masterSeqNum) const;
+  void addWordArtProps(const WordArtStyle &style, librevenge::RVNGPropertyList &props) const;
+  bool masterPageHasContent(unsigned masterSeqNum) const;
   void writePageShapes(unsigned pageSeqNum) const;
   void writePageBackground(unsigned pageSeqNum) const;
   void writeImage(double x, double y, double height, double width,

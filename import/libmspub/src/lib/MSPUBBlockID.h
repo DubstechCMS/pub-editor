@@ -43,6 +43,7 @@ enum MSPUBBlockID // Don't be alarmed by multiple elements with the same value; 
   EMBOSS_ID = 0x16,
   ENGRAVE_ID = 0x17,
   SCALING_ID = 0x20,
+  TRACKING_ID = 0x1F,
   TEXT_SIZE_1_ID = 0x0C,
   TEXT_SIZE_2_ID = 0x39,
   COLOR_INDEX_CONTAINER_ID = 0x44,
@@ -88,7 +89,10 @@ enum MSPUBBlockID // Don't be alarmed by multiple elements with the same value; 
   PARAGRAPH_TABS = 0x32,
   TAB_ARRAY = 0x28,
   TAB_ENTRY = 0x0,
-  TAB_AMOUNT = 0x0
+  TAB_AMOUNT = 0x0,
+  TAB_ALIGNMENT = 0x1,
+  TAB_LEADER = 0x2,
+  LIST_TYPE_BULLET = 0x17
 };
 } // namespace libmspub
 

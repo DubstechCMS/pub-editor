@@ -130,6 +130,8 @@ protected:
                                        &guideData);
   std::vector<Vertex> parseVertices(const std::vector<unsigned char>
                                     &vertexData);
+  std::map<unsigned, unsigned> parseTextTokens(librevenge::RVNGInputStream *input, const QuillChunkReference &chunk);
+  static void applyTextTokens(std::vector<TextParagraph> &paras, const std::map<unsigned, unsigned> &tokens);
   std::vector<unsigned> parseTableCellDefinitions(librevenge::RVNGInputStream *input,
                                                   const QuillChunkReference &chunk);
   std::vector<unsigned short> parseSegments(
