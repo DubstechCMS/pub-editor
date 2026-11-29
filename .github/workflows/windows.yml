@@ -72,3 +72,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: app/dist/*.exe
+          prerelease: ${{ startsWith(github.ref, 'refs/tags/v0.') }}
+          body: |
+            Testversion für Windows. Herunterladen, `pub-editor Setup ….exe` starten und installieren.
+            Windows zeigt beim ersten Start evtl. „Der Computer wurde durch Windows geschützt“: auf „Weitere Informationen“ und dann „Trotzdem ausführen“ klicken (das Programm ist noch nicht signiert).
