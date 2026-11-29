@@ -49,7 +49,7 @@ cd app && npm install
 LD_LIBRARY_PATH=../import/libmspub/src/lib/.libs npm start
 ```
 
-Der Windows-Installer wird bei jedem Push von GitHub Actions gebaut (Artefakt „pub-editor-setup“). Bei einem Tag `v*` wird er als Release veröffentlicht.
+Der Windows-Installer wird bei jedem Push von GitHub Actions gebaut (Artefakt „pub-editor-setup“). Jede neue Version (Feld `version` in `app/package.json`) wird automatisch als Release veröffentlicht.
 
 ## Rechtliches
 
