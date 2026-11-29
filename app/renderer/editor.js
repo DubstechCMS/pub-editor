@@ -59,11 +59,23 @@
 
   function findObj(id) {
     if (!state.doc) return null;
-    for (const p of state.doc.pages) for (const o of p.objects) if (o.id === id) return o;
+    for (const p of allPages()) for (const o of p.objects) if (o.id === id) return o;
     return null;
   }
 
-  function curPage() { return state.doc.pages[state.page]; }
+  function allPages() {
+    return state.doc.master ? state.doc.pages.concat([state.doc.master]) : state.doc.pages;
+  }
+
+  // While the master page is being edited it stands in for the current page.
+  function curPage() {
+    if (state.editMaster && state.doc.master) {
+      const pg = state.doc.pages[state.page];
+      state.doc.master.w = pg.w; state.doc.master.h = pg.h;
+      return state.doc.master;
+    }
+    return state.doc.pages[state.page];
+  }
 
   // Move inline image data into a shared asset table so undo snapshots stay small.
   function extractAssets(doc) {
@@ -84,7 +96,7 @@
   }
 
   function snapshot() {
-    return JSON.stringify({ pages: state.doc.pages, masters: state.doc.masters });
+    return JSON.stringify({ pages: state.doc.pages, masters: state.doc.masters, master: state.doc.master || null, guides: state.doc.guides || null });
   }
 
   function checkpoint() {
@@ -99,6 +111,8 @@
     const s = JSON.parse(snap);
     state.doc.pages = s.pages;
     state.doc.masters = s.masters;
+    state.doc.master = s.master || undefined;
+    state.doc.guides = s.guides || undefined;
     state.page = Math.min(state.page, state.doc.pages.length - 1);
     if (state.selected && !findObj(state.selected)) state.selected = null;
     state.editing = null;
@@ -242,6 +256,14 @@
         });
       }
     }
+    const master = state.doc.master;
+    if (master && page !== master && !page.noMaster) {
+      for (const o of master.objects) {
+        const d = renderObj(o, state.doc.assets);
+        d.classList.add('from-master');
+        inner.appendChild(d);
+      }
+    }
     for (const o of page.objects) inner.appendChild(renderObj(o, state.doc.assets));
     return p;
   }
@@ -297,11 +319,11 @@
   // Field names in document order (first occurrence).
   function docFields() {
     const names = [];
-    for (const p of state.doc.pages) for (const o of p.objects) {
+    for (const p of allPages()) for (const o of p.objects) {
       if (o.type !== 'text') continue;
       for (const m of (o.html || '').matchAll(/data-field="([^"]*)"/g)) {
         const n = m[1].replace(/&quot;/g, '"');
-        if (!names.includes(n)) names.push(n);
+        if (!names.includes(n) && !n.startsWith('#')) names.push(n);
       }
     }
     return names;
@@ -310,8 +332,14 @@
   function fillFields(root, record) {
     for (const f of $$('.field', root)) {
       const name = f.dataset.field;
+      if (name.startsWith('#')) { if (!record) f.textContent = name === '#Seite' ? '#' : '##'; continue; }
       f.textContent = record ? (record[name] ?? '') : `«${name}»`;
     }
+  }
+
+  function fillPageNumbers(root, n, total) {
+    for (const f of $$('.field[data-field="#Seite"]', root)) f.textContent = String(n);
+    for (const f of $$('.field[data-field="#Seiten"]', root)) f.textContent = String(total);
   }
 
   function placeholderHtml(c) {
@@ -352,6 +380,9 @@
     el('div', 'snap-line x', p).hidden = true;
     el('div', 'snap-line y', p).hidden = true;
     fillFields(p, previewRecord());
+    if (!state.editMaster) fillPageNumbers(p, state.page + 1, state.doc.pages.length);
+    document.body.classList.toggle('editing-master', !!state.editMaster);
+    $('#master-btn').classList.toggle('on', !!state.editMaster);
     layoutTabs(p);
     updateSelection();
     updateMergeUi();
@@ -372,7 +403,10 @@
         const mini = el('div', 'mini', frame);
         mini.style.width = page.w * PX * scale + 'px';
         mini.style.height = page.h * PX * scale + 'px';
-        mini.appendChild(renderPage(page, scale, false));
+        const rp = renderPage(page, scale, false);
+        fillFields(rp, previewRecord());
+        fillPageNumbers(rp, i + 1, state.doc.pages.length);
+        mini.appendChild(rp);
         el('div', null, t).textContent = i + 1;
         t.addEventListener('click', () => gotoPage(i));
         layoutTabs(mini);
@@ -453,6 +487,7 @@
     state.undo = [];
     state.redo = [];
     state.dirty = false;
+    state.editMaster = false;
     state.name = name || 'Unbenannt.pbe';
     state.path = path || null;
     collectFonts();
@@ -524,9 +559,10 @@
     root.innerHTML = '';
     const records = merge ? mergeRows() : [previewRecord()];
     for (const rec of records) {
-      for (const page of state.doc.pages) {
+      for (const [i, page] of state.doc.pages.entries()) {
         const pg = renderPage(page, 1, false);
         fillFields(pg, rec);
+        fillPageNumbers(pg, i + 1, state.doc.pages.length);
         root.appendChild(pg);
       }
     }
@@ -1167,6 +1203,76 @@
     if (api) { const src = await api.pickImage(); if (src) addImage(src); } else $('#image-input').click();
   }
 
+  const SIZE_PRESETS = [
+    ['A3', 297, 420], ['A4', 210, 297], ['A5', 148, 210], ['A6 / Postkarte', 105, 148],
+    ['DIN lang (Flyer)', 99, 210], ['Visitenkarte', 85, 55], ['Eintrittskarte', 210, 74],
+    ['Quadrat 15 cm', 150, 150], ['US Letter', 215.9, 279.4],
+  ];
+
+  async function pageSizeDialog() {
+    const pg = curPage();
+    const mm = (pt) => (pt / 72 * 25.4).toFixed(1);
+    const opts = SIZE_PRESETS.map(([n, w, h], i) => `<option value="${i}">${n} (${w} × ${h} mm)</option>`).join('');
+    const r = await dialog('Seitengröße', `
+      <label>Vorlage <select id="ps-preset"><option value="">Eigene Größe</option>${opts}</select></label>
+      <label>Breite (mm) <input id="ps-w" type="number" step="0.1" value="${mm(pg.w)}"></label>
+      <label>Höhe (mm) <input id="ps-h" type="number" step="0.1" value="${mm(pg.h)}"></label>
+      <label>Für <select id="ps-scope"><option value="all">alle Seiten</option><option value="one">nur diese Seite</option></select></label>
+      <div class="hint">Objekte behalten ihre Position.</div>`, ['OK', 'Abbrechen'], (b) => {
+      $('#ps-preset', b).addEventListener('change', (e) => {
+        const p = SIZE_PRESETS[+e.target.value]; if (!p) return;
+        const land = pg.w > pg.h && p[1] < p[2];
+        $('#ps-w').value = land ? p[2] : p[1]; $('#ps-h').value = land ? p[1] : p[2];
+      });
+    });
+    if (r !== 0) return;
+    const w = +$('#ps-w').value / 25.4 * 72, h = +$('#ps-h').value / 25.4 * 72;
+    if (!(w > 10 && h > 10)) return;
+    checkpoint();
+    const targets = $('#ps-scope').value === 'one' ? [state.doc.pages[state.page]] : state.doc.pages;
+    for (const p of targets) { p.w = w; p.h = h; }
+    renderAll(); zoomToPage();
+  }
+
+  function toggleMaster() {
+    if (state.editing) finishEditing();
+    if (!state.doc.master) { checkpoint(); state.doc.master = { w: curPage().w, h: curPage().h, objects: [] }; }
+    state.editMaster = !state.editMaster;
+    state.selected = null; state.extra = [];
+    renderAll();
+    status(state.editMaster ? 'Masterseite: Alles hier erscheint auf jeder Seite.' : 'Zurück zu den Seiten.');
+  }
+
+  function insertPageNumber() {
+    const o = state.selected && findObj(state.selected);
+    if (o && o.type === 'text') { insertField('#Seite'); return; }
+    // no text box selected: put a page number box at the bottom centre
+    checkpoint();
+    const pg = curPage();
+    const t = { id: freshId(), type: 'text', x: pg.w / 2 - 40, y: pg.h - 30, w: 80, h: 18, pad: [0, 0, 0, 0], valign: 'middle',
+      html: `<p style="text-align:center"><span style="font-family:'Calibri';font-size:10pt">Seite <span class="field" contenteditable="false" data-field="#Seite">#</span></span></p>` };
+    pg.objects.push(t);
+    state.selected = t.id; state.extra = [];
+    renderAll();
+  }
+
+  function toggleNoMaster() {
+    if (state.editMaster) return;
+    checkpoint();
+    const pg = state.doc.pages[state.page];
+    pg.noMaster = !pg.noMaster;
+    renderAll();
+    status(pg.noMaster ? 'Masterseite auf dieser Seite ausgeblendet.' : 'Masterseite auf dieser Seite eingeblendet.');
+  }
+
+  async function newFromTemplate(key) {
+    hideBackstage();
+    if (!(await confirmUnsaved())) return;
+    const t = window.PubTemplates && window.PubTemplates[key];
+    if (!t) return;
+    loadDoc(t.make(), t.name + '.pbe', null);
+  }
+
   function setPageSize(key) {
     checkpoint();
     const [w, h] = PAGE_SIZES[key];
@@ -1247,6 +1353,10 @@
       for (const o of copy.objects) o.id = freshId() + '_' + o.id;
       state.doc.pages.splice(state.page + 1, 0, copy); state.page++; renderAll();
     },
+    'page-size': pageSizeDialog,
+    'edit-master': toggleMaster,
+    'no-master': toggleNoMaster,
+    'page-number': insertPageNumber,
     'size-a4': () => setPageSize('a4'),
     'size-a5': () => setPageSize('a5'),
     'size-a6': () => setPageSize('a6'),
@@ -1514,7 +1624,31 @@
     renderAll();
   }
 
-  function showBackstage() { $('#backstage').hidden = false; }
+  function showBackstage() { $('#backstage').hidden = false; renderGallery(); }
+
+  function renderGallery() {
+    const box = $('#template-gallery');
+    if (!box || box.dataset.done || !window.PubTemplates) return;
+    box.dataset.done = '1';
+    const saved = state.doc;
+    for (const [key, t] of Object.entries(window.PubTemplates)) {
+      const b = el('button', 'tpl', box);
+      const d = t.make();
+      state.doc = d;
+      const pg = d.pages[0];
+      const scale = Math.min(150 / (pg.w * PX), 120 / (pg.h * PX));
+      const mini = el('div', 'mini', b);
+      mini.style.width = pg.w * PX * scale + 'px';
+      mini.style.height = pg.h * PX * scale + 'px';
+      const rp = renderPage(pg, scale, false);
+      fillFields(rp, null);
+      mini.appendChild(rp);
+      el('b', null, b).textContent = t.name;
+      el('span', null, b).textContent = t.size;
+      b.addEventListener('click', () => newFromTemplate(key));
+    }
+    state.doc = saved;
+  }
   function hideBackstage() { $('#backstage').hidden = true; }
 
   let statusTimer;
@@ -1659,6 +1793,6 @@
     }
   }
 
-  window.pubEditor = { state, commands, confirmUnsaved, startEditing: (id) => startEditing(findObj(id)), select, finishEditing, gotoPage, setZoom };
+  window.pubEditor = { state, commands, confirmUnsaved, startEditing: (id) => startEditing(findObj(id)), select, finishEditing, gotoPage, setZoom, newFromTemplate };
   init();
 })();

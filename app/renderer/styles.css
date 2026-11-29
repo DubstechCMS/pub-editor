@@ -179,3 +179,18 @@ body.merge-preview .obj.text .content .field, #print-root .field { background: n
 #shape-menu[hidden] { display: none; }
 #shape-menu button { width: 36px; height: 36px; border: 1px solid transparent; background: none; cursor: pointer; padding: 3px; }
 #shape-menu button:hover { background: var(--accent-hover); border-color: #a9c1dc; }
+
+.page.interactive .obj.from-master { pointer-events: none; }
+body.editing-master .page.interactive { outline: 3px solid #f2c14e; }
+#master-banner { display: none; position: sticky; top: 0; z-index: 30; background: #fff4d0; border-bottom: 1px solid #e6cf85; padding: 6px 12px; text-align: center; }
+body.editing-master #master-banner { display: block; }
+#master-banner button { margin-left: 10px; }
+#backstage main { overflow-y: auto; }
+#backstage h2 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; color: #444; }
+#template-gallery { display: flex; flex-wrap: wrap; gap: 18px; }
+.tpl { background: none; border: 1px solid transparent; padding: 8px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 6px; width: 170px; }
+.tpl:hover { background: var(--accent-light); border-color: #a9c1dc; }
+.tpl .mini { position: relative; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.3); overflow: hidden; }
+.tpl .mini .page { position: absolute; left: 0; top: 0; box-shadow: none; }
+.tpl b { font-weight: 600; }
+.tpl span { color: #777; font-size: 11px; }
