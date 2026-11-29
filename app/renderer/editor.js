@@ -1243,6 +1243,7 @@
     dialog('Über Publitor', `
       <p style="display:flex;gap:14px;align-items:center"><img src="icon.png" width="56" height="56" alt=""><span><b>Publitor</b>${v ? ' · Version ' + v : ''}<br>Freies Layoutprogramm, öffnet .pub-Dateien.</span></p>
       <p>Quellcode und Updates: <code>github.com/DubstechCMS/pub-editor</code></p>
+      <p>Lizenz: PolyForm Shield 1.0.0. Kostenlos nutzen und weitergeben erlaubt, Verkauf als konkurrierendes Produkt nicht.</p>
       <p class="hint">Das Öffnen von .pub-Dateien nutzt libmspub (MPL 2.0) und librevenge. Kein Microsoft-Code. „Publisher“ ist eine Marke von Microsoft; dieses Programm steht in keiner Verbindung dazu.</p>`, ['OK']);
   }
 

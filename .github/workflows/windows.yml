@@ -90,5 +90,5 @@ jobs:
             app/dist/latest.yml
           prerelease: ${{ startsWith(steps.version.outputs.v, '0.') }}
           body: |
-            Testversion für Windows. Herunterladen, `Publitor-Setup-….exe` starten und installieren.
+            Windows-Installer. Herunterladen, `Publitor-Setup-….exe` starten und installieren.
             Windows zeigt beim ersten Start evtl. „Der Computer wurde durch Windows geschützt“: auf „Weitere Informationen“ und dann „Trotzdem ausführen“ klicken (das Programm ist noch nicht signiert).

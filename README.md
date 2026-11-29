@@ -57,4 +57,6 @@ Dieses Projekt ist nicht mit Microsoft verbunden. „Microsoft“ und „Publish
 
 ## Lizenz
 
-Der Ordner `import/libmspub/` steht unter der Mozilla Public License 2.0 (siehe `import/libmspub/COPYING.MPL`). Die Lizenz für den Rest des Projekts folgt.
+Publitor steht unter der **PolyForm Shield License 1.0.0** (siehe [`LICENSE`](LICENSE)). Kurz gesagt: Du darfst das Programm kostenlos nutzen, weitergeben und verändern, auch in deiner Firma. Nicht erlaubt ist, Publitor oder eine veränderte Fassung als konkurrierendes Produkt anzubieten oder zu verkaufen. Maßgeblich ist der Lizenztext.
+
+Ausnahme: Der Ordner `import/libmspub/` steht weiterhin unter der Mozilla Public License 2.0 (siehe `import/libmspub/COPYING.MPL`). Electron und weitere Bibliotheken behalten ihre eigenen Lizenzen.
