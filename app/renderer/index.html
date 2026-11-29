@@ -25,6 +25,7 @@
     <button class="tab" data-tab="layout">Seitenentwurf</button>
     <button class="tab" data-tab="mail">Sendungen</button>
     <button class="tab" data-tab="view">Ansicht</button>
+    <button class="tab" data-tab="format">Format</button>
   </nav>
 
   <section id="ribbon">
@@ -69,9 +70,17 @@
             <button data-cmd="align-justify" title="Blocksatz"><i class="ic ic-aj"></i></button>
           </div>
           <div class="row">
-            <button data-cmd="valign-top" title="Oben ausrichten"><i class="ic ic-vt"></i></button>
-            <button data-cmd="valign-middle" title="Mittig ausrichten"><i class="ic ic-vm"></i></button>
-            <button data-cmd="valign-bottom" title="Unten ausrichten"><i class="ic ic-vb"></i></button>
+            <button data-cmd="bullets" title="Aufzählungszeichen"><i class="ic ic-bullets"></i></button>
+            <button data-cmd="numbering" title="Nummerierung"><i class="ic ic-numlist"></i></button>
+            <button data-cmd="outdent" title="Einzug verkleinern"><i class="ic ic-outdent"></i></button>
+            <button data-cmd="indent" title="Einzug vergrößern"><i class="ic ic-indent"></i></button>
+          </div>
+          <div class="row">
+            <button data-cmd="valign-top" title="Text oben im Feld"><i class="ic ic-vt"></i></button>
+            <button data-cmd="valign-middle" title="Text mittig im Feld"><i class="ic ic-vm"></i></button>
+            <button data-cmd="valign-bottom" title="Text unten im Feld"><i class="ic ic-vb"></i></button>
+            <select id="line-spacing" title="Zeilenabstand"><option value="">Zeilenabst.</option><option value="1">1,0</option><option value="1.15">1,15</option><option value="1.5">1,5</option><option value="2">2,0</option><option value="2.5">2,5</option><option value="3">3,0</option></select>
+            <select id="para-after" title="Abstand nach Absatz"><option value="">Abst. nach</option><option value="0">0 pt</option><option value="3">3 pt</option><option value="6">6 pt</option><option value="12">12 pt</option><option value="18">18 pt</option></select>
           </div>
         </div>
         <label>Absatz</label>
@@ -80,7 +89,7 @@
         <div class="row">
           <button class="big" data-cmd="tool-text"><i class="ic ic-textbox"></i><span>Textfeld<br>zeichnen</span></button>
           <button class="big" data-cmd="insert-image"><i class="ic ic-image"></i><span>Bild</span></button>
-          <button class="big" data-cmd="tool-rect"><i class="ic ic-shapes"></i><span>Formen</span></button>
+          <button class="big" data-cmd="shapes-menu"><i class="ic ic-shapes"></i><span>Formen</span></button>
         </div>
         <label>Objekte</label>
       </div>
@@ -123,7 +132,7 @@
           <label class="color wide" title="Linienfarbe"><i class="ic ic-line"></i>Linie<input type="color" id="line-color" value="#000000"></label>
           <button data-cmd="no-fill">Keine Füllung</button>
         </div>
-        <label>Formatvorlagen</label>
+        <label>Füllung und Linie</label>
       </div>
     </div>
 
@@ -149,6 +158,40 @@
           <button class="big" data-cmd="tool-line"><i class="ic ic-lineshape"></i><span>Linie</span></button>
         </div>
         <label>Formen</label>
+      </div>
+    </div>
+
+    <div class="panel" data-panel="format">
+      <div class="group">
+        <div class="col">
+          <label class="color wide" title="Füllfarbe"><i class="ic ic-fill"></i>Füllfarbe<input type="color" id="fill-color2" value="#ffffff"></label>
+          <button data-cmd="no-fill">Keine Füllung</button>
+        </div>
+        <label>Füllung</label>
+      </div>
+      <div class="group">
+        <div class="col">
+          <label class="color wide" title="Linienfarbe"><i class="ic ic-line"></i>Linienfarbe<input type="color" id="line-color2" value="#000000"></label>
+          <div class="row">
+            <select id="line-width" title="Linienstärke"><option value="">Stärke</option><option value="0.5">½ pt</option><option value="0.75">¾ pt</option><option value="1">1 pt</option><option value="1.5">1½ pt</option><option value="2.25">2¼ pt</option><option value="3">3 pt</option><option value="4.5">4½ pt</option><option value="6">6 pt</option></select>
+            <select id="line-dash" title="Strichart"><option value="">Strichart</option><option value="solid">durchgezogen</option><option value="dash">gestrichelt</option><option value="dot">gepunktet</option><option value="dashdot">Strich-Punkt</option></select>
+          </div>
+          <button data-cmd="no-line">Keine Linie</button>
+        </div>
+        <label>Rahmen und Linie</label>
+      </div>
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="fit-text"><i class="ic ic-fit"></i><span>Text an Feld<br>anpassen</span></button>
+        </div>
+        <label>Textfeld</label>
+      </div>
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="replace-image"><i class="ic ic-image"></i><span>Bild<br>ersetzen</span></button>
+          <button class="big" data-cmd="crop-image"><i class="ic ic-crop"></i><span>Zuschneiden</span></button>
+        </div>
+        <label>Bild</label>
       </div>
     </div>
 

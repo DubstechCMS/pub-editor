@@ -170,3 +170,12 @@ body.merge-preview .obj.text .content .field, #print-root .field { background: n
 #dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 18px 14px; background: #f5f5f5; }
 #dialog .buttons button { min-width: 84px; padding: 5px 12px; border: 1px solid #aaa; background: #fff; cursor: pointer; }
 #dialog .buttons button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+#line-spacing, #para-after { width: 82px; }
+#line-width, #line-dash { width: 90px; }
+.obj svg.border { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.obj.text .content ul, .obj.text .content ol { margin: 0; padding-left: 1.4em; }
+#shape-menu { position: fixed; z-index: 60; background: #fff; border: 1px solid #bbb; box-shadow: 0 4px 14px rgba(0,0,0,.2); display: grid; grid-template-columns: repeat(5, 36px); gap: 2px; padding: 6px; }
+#shape-menu[hidden] { display: none; }
+#shape-menu button { width: 36px; height: 36px; border: 1px solid transparent; background: none; cursor: pointer; padding: 3px; }
+#shape-menu button:hover { background: var(--accent-hover); border-color: #a9c1dc; }

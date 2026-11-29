@@ -10,6 +10,19 @@
   const FONTS = ['Arial', 'Arial Black', 'Bradley Hand ITC', 'Calibri', 'Cambria', 'Comic Sans MS', 'Constantia',
     'Courier New', 'Georgia', 'Impact', 'Segoe UI', 'Tahoma', 'Times New Roman', 'Trebuchet MS', 'Verdana'];
   const SIZES = [6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 54, 60, 72, 96];
+  // Shape gallery: each returns an SVG path for a w × h box.
+  const SHAPES = {
+    rect: { name: 'Rechteck', d: (w, h) => `M0,0 L${w},0 L${w},${h} L0,${h} Z` },
+    round: { name: 'Abgerundetes Rechteck', d: (w, h) => { const r = Math.min(w, h) * 0.15; return `M${r},0 L${w - r},0 Q${w},0 ${w},${r} L${w},${h - r} Q${w},${h} ${w - r},${h} L${r},${h} Q0,${h} 0,${h - r} L0,${r} Q0,0 ${r},0 Z`; } },
+    ellipse: { name: 'Ellipse', d: (w, h) => `M0,${h / 2} A${w / 2},${h / 2} 0 1 0 ${w},${h / 2} A${w / 2},${h / 2} 0 1 0 0,${h / 2} Z` },
+    triangle: { name: 'Dreieck', d: (w, h) => `M${w / 2},0 L${w},${h} L0,${h} Z` },
+    diamond: { name: 'Raute', d: (w, h) => `M${w / 2},0 L${w},${h / 2} L${w / 2},${h} L0,${h / 2} Z` },
+    star: { name: 'Stern', d: (w, h) => { let d = ''; for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5; const r = i % 2 ? 0.4 : 1; d += `${i ? 'L' : 'M'}${(w / 2 + Math.cos(a) * r * w / 2).toFixed(2)},${(h / 2 + Math.sin(a) * r * h / 2 + h * 0.05).toFixed(2)} `; } return d + 'Z'; } },
+    heart: { name: 'Herz', d: (w, h) => `M${w / 2},${h} C${w * 0.1},${h * 0.7} 0,${h * 0.45} 0,${h * 0.28} C0,${h * 0.05} ${w * 0.3},0 ${w / 2},${h * 0.2} C${w * 0.7},0 ${w},${h * 0.05} ${w},${h * 0.28} C${w},${h * 0.45} ${w * 0.9},${h * 0.7} ${w / 2},${h} Z` },
+    arrow: { name: 'Pfeil', d: (w, h) => `M0,${h * 0.3} L${w * 0.6},${h * 0.3} L${w * 0.6},0 L${w},${h / 2} L${w * 0.6},${h} L${w * 0.6},${h * 0.7} L0,${h * 0.7} Z` },
+    bubble: { name: 'Sprechblase', d: (w, h) => `M0,0 L${w},0 L${w},${h * 0.75} L${w * 0.4},${h * 0.75} L${w * 0.2},${h} L${w * 0.25},${h * 0.75} L0,${h * 0.75} Z` },
+  };
+
   const PAGE_SIZES = { a4: [595.3, 841.9], a5: [419.5, 595.3], a6: [297.6, 419.5] };
 
   const state = {
@@ -130,6 +143,8 @@
       path.setAttribute('stroke', o.stroke || 'none');
       path.setAttribute('stroke-width', (o.strokeWidth || 0) * PX);
       path.setAttribute('vector-effect', 'non-scaling-stroke');
+      const dash = dashArray(o);
+      if (dash) path.setAttribute('stroke-dasharray', dash);
       if (o.opacity !== undefined && o.opacity < 1) path.setAttribute('opacity', o.opacity);
       svg.appendChild(path);
       d.appendChild(svg);
@@ -139,13 +154,35 @@
       img.draggable = false;
       placeImage(img, o);
     } else if (o.type === 'text') {
-      if (o.fill) d.style.background = o.fill;
+      if (o.fill && o.fill !== 'none') d.style.background = o.fill;
       d.style.padding = (o.pad || [3.6, 3.6, 3.6, 3.6]).map((v) => v * PX + 'px').join(' ');
       d.style.justifyContent = o.valign === 'middle' ? 'center' : o.valign === 'bottom' ? 'flex-end' : 'flex-start';
       const c = el('div', 'content', d);
       c.innerHTML = o.html || '<p><br></p>';
     }
+    if (o.type !== 'shape' && o.stroke && o.stroke !== 'none' && o.strokeWidth) {
+      const svg = document.createElementNS(SVGNS, 'svg');
+      svg.setAttribute('class', 'border');
+      const r = document.createElementNS(SVGNS, 'rect');
+      const sw = o.strokeWidth * PX;
+      r.setAttribute('x', sw / 2); r.setAttribute('y', sw / 2);
+      r.setAttribute('width', `calc(100% - ${sw}px)`); r.setAttribute('height', `calc(100% - ${sw}px)`);
+      r.style.width = `calc(100% - ${sw}px)`; r.style.height = `calc(100% - ${sw}px)`;
+      r.setAttribute('fill', 'none'); r.setAttribute('stroke', o.stroke); r.setAttribute('stroke-width', sw);
+      const dash = dashArray(o);
+      if (dash) r.setAttribute('stroke-dasharray', dash);
+      svg.appendChild(r);
+      d.appendChild(svg);
+    }
     return d;
+  }
+
+  function dashArray(o) {
+    const w = (o.strokeWidth || 1) * PX;
+    if (o.dash === 'dash') return `${w * 4} ${w * 2}`;
+    if (o.dash === 'dot') return `${w} ${w * 1.5}`;
+    if (o.dash === 'dashdot') return `${w * 4} ${w * 1.5} ${w} ${w * 1.5}`;
+    return '';
   }
 
   function placeObj(d, o) {
@@ -163,6 +200,17 @@
 
   function placeImage(img, o) {
     const rot = o.rot || 0;
+    const c = o.crop;
+    if (c && !rot) {
+      const fw = 1 - c.l - c.r, fh = 1 - c.t - c.b;
+      img.style.width = o.w / fw * PX + 'px';
+      img.style.height = o.h / fh * PX + 'px';
+      img.style.left = -c.l * o.w / fw * PX + 'px';
+      img.style.top = -c.t * o.h / fh * PX + 'px';
+      img.style.transform = '';
+      img.parentElement && (img.parentElement.style.overflow = 'hidden');
+      return;
+    }
     if (rot === 90 || rot === 270) {
       img.style.width = o.h * PX + 'px';
       img.style.height = o.w * PX + 'px';
@@ -818,6 +866,8 @@
       } else if (dd.tool === 'line') {
         const x0 = dd.start.x - x, y0 = dd.start.y - y, x1 = pt.x - x, y1 = pt.y - y;
         o = { id: freshId(), type: 'shape', x, y, w: Math.max(w, 0.5), h: Math.max(h, 0.5), vw: Math.max(w, 0.5), vh: Math.max(h, 0.5), d: `M${x0},${y0} L${x1},${y1}`, fill: 'none', stroke: '#000000', strokeWidth: 1 };
+      } else if (SHAPES[dd.tool]) {
+        o = { id: freshId(), type: 'shape', x, y, w, h, vw: w, vh: h, d: SHAPES[dd.tool].d(w, h), fill: '#dce6f1', stroke: '#2d4a6b', strokeWidth: 1 };
       } else if (dd.tool === 'ellipse') {
         o = { id: freshId(), type: 'shape', x, y, w, h, vw: w, vh: h, d: `M0,${h / 2} A${w / 2},${h / 2} 0 1 0 ${w},${h / 2} A${w / 2},${h / 2} 0 1 0 0,${h / 2} Z`, fill: '#dce6f1', stroke: '#2d4a6b', strokeWidth: 1 };
       } else {
@@ -925,9 +975,10 @@
     if (!o) return;
     if (kind === 'fill' || kind === 'line') {
       checkpoint();
-      if (o.type === 'shape') { if (kind === 'fill') o.fill = color; else { o.stroke = color; if (!o.strokeWidth) o.strokeWidth = 1; } }
-      else if (o.type === 'text' && kind === 'fill') o.fill = color;
-      else return;
+      for (const x of selObjs()) {
+        if (kind === 'fill' && x.type !== 'image') x.fill = color;
+        if (kind === 'line') { x.stroke = color; if (!x.strokeWidth) x.strokeWidth = 1; }
+      }
       renderCanvas(); renderThumbs();
     }
   }
@@ -1180,6 +1231,15 @@
     front: () => reorder(true),
     back: () => reorder(false),
     'no-fill': () => applyColor('fill', 'none'),
+    'shapes-menu': () => showShapeMenu($('[data-cmd="shapes-menu"]')),
+    'bullets': () => exec('insertUnorderedList'),
+    'numbering': () => exec('insertOrderedList'),
+    'indent': () => exec('indent'),
+    'outdent': () => exec('outdent'),
+    'fit-text': fitText,
+    'replace-image': replaceImage,
+    'crop-image': cropImage,
+    'no-line': () => setLine('strokeWidth', 0),
     'add-page': () => { checkpoint(); const p = curPage(); state.doc.pages.splice(state.page + 1, 0, { w: p.w, h: p.h, objects: [] }); state.page++; renderAll(); },
     'dup-page': () => {
       checkpoint();
@@ -1319,6 +1379,124 @@
     fillFields(objEl(o.id), previewRecord());
   }
 
+  // Paragraphs touched by the current text selection (all when the box is selected).
+  function selectedParas(c) {
+    const sel = getSelection();
+    const ps = $$('p, li', c);
+    if (!sel.rangeCount) return ps;
+    const r = sel.getRangeAt(0);
+    const hit = ps.filter((p) => r.intersectsNode(p));
+    return hit.length ? hit : ps;
+  }
+
+  function setParaStyle(prop, value) {
+    withText((c) => { for (const p of selectedParas(c)) p.style[prop] = value; });
+  }
+
+  function setLine(prop, value) {
+    const sel = selObjs();
+    if (!sel.length) return;
+    checkpoint();
+    for (const o of sel) {
+      if (prop === 'strokeWidth') {
+        o.strokeWidth = value;
+        if (value && (!o.stroke || o.stroke === 'none')) o.stroke = '#000000';
+        if (!value) o.stroke = 'none';
+      } else o[prop] = value;
+    }
+    renderCanvas(); renderThumbs();
+  }
+
+  // Shrink or grow all text in the box so that it fills the box height.
+  function fitText() {
+    const o = state.selected && findObj(state.selected);
+    if (!o || o.type !== 'text') { status('Bitte ein Textfeld auswählen.'); return; }
+    if (state.editing) finishEditing();
+    checkpoint();
+    const d = objEl(o.id);
+    const c = $('.content', d);
+    const sized = [c, ...$$('[style*="font-size"]', c)];
+    const base = sized.map((e) => parseFloat(getComputedStyle(e).fontSize));
+    const avail = (o.h - (o.pad ? o.pad[0] + o.pad[2] : 7.2)) * PX;
+    const apply = (f) => { sized.forEach((e, i) => { e.style.fontSize = (base[i] * f / PX).toFixed(2) + 'pt'; }); layoutTabs(d); };
+    let lo = 0.1, hi = 5;
+    for (let i = 0; i < 18; i++) {
+      const mid = (lo + hi) / 2;
+      apply(mid);
+      if (c.scrollHeight <= avail) lo = mid; else hi = mid;
+    }
+    apply(lo);
+    c.style.fontSize = '';
+    o.html = placeholderHtml(c);
+    renderCanvas(); renderThumbs();
+  }
+
+  async function replaceImage() {
+    const o = state.selected && findObj(state.selected);
+    if (!o || o.type !== 'image') { status('Bitte ein Bild auswählen.'); return; }
+    let src = null;
+    if (api) src = await api.pickImage();
+    else src = await new Promise((resolve) => {
+      const inp = $('#image-input');
+      const old = inp.onchange;
+      inp.onchange = (e) => { const f = e.target.files[0]; inp.onchange = old; if (!f) return resolve(null); const r = new FileReader(); r.onload = () => resolve(r.result); r.readAsDataURL(f); };
+      inp.click();
+    });
+    if (!src) return;
+    const img = new Image();
+    img.onload = () => {
+      checkpoint();
+      const key = 'img' + Date.now();
+      state.doc.assets[key] = src;
+      o.asset = key; o.rot = 0; delete o.crop; delete o.src;
+      o.h = o.w * img.naturalHeight / img.naturalWidth;
+      renderCanvas(); renderThumbs();
+    };
+    img.src = src;
+  }
+
+  async function cropImage() {
+    const o = state.selected && findObj(state.selected);
+    if (!o || o.type !== 'image') { status('Bitte ein Bild auswählen.'); return; }
+    if (o.rot) { status('Gedrehte Bilder aus alten Dateien können noch nicht zugeschnitten werden.'); return; }
+    const c = o.crop || { l: 0, t: 0, r: 0, b: 0 };
+    const f = (k, label) => `<label>${label} (%) <input id="c-${k}" type="number" min="0" max="90" value="${Math.round(c[k] * 100)}"></label>`;
+    const r = await dialog('Bild zuschneiden', f('l', 'Links') + f('t', 'Oben') + f('r', 'Rechts') + f('b', 'Unten') +
+      '<div class="hint">Gibt an, wie viel vom Bild an jeder Seite weggeschnitten wird.</div>', ['OK', 'Zurücksetzen', 'Abbrechen']);
+    if (r === 2) return;
+    checkpoint();
+    // keep the visible scale: the box shrinks or grows with the crop
+    const fullW = o.w / (1 - c.l - c.r), fullH = o.h / (1 - c.t - c.b);
+    const n = r === 1 ? { l: 0, t: 0, r: 0, b: 0 } : Object.fromEntries(['l', 't', 'r', 'b'].map((k) => [k, Math.min(0.9, Math.max(0, (+$('#c-' + k).value || 0) / 100))]));
+    if (n.l + n.r > 0.95) n.r = 0.95 - n.l;
+    if (n.t + n.b > 0.95) n.b = 0.95 - n.t;
+    o.x += (n.l - c.l) * fullW; o.y += (n.t - c.t) * fullH;
+    o.w = fullW * (1 - n.l - n.r); o.h = fullH * (1 - n.t - n.b);
+    if (n.l || n.t || n.r || n.b) o.crop = n; else delete o.crop;
+    renderCanvas(); renderThumbs();
+  }
+
+  function showShapeMenu(btn) {
+    let m = $('#shape-menu');
+    if (!m) {
+      m = el('div', null, document.body); m.id = 'shape-menu';
+      for (const [k, v] of Object.entries(SHAPES)) {
+        const b = el('button', null, m);
+        b.title = v.name;
+        b.innerHTML = `<svg viewBox="-2 -2 28 28" width="28" height="28"><path d="${v.d(24, 24)}" fill="#dce6f1" stroke="#2d4a6b" stroke-width="1.5"/></svg>`;
+        b.addEventListener('click', () => { m.hidden = true; setTool(k); });
+      }
+      const lb = el('button', null, m);
+      lb.title = 'Linie';
+      lb.innerHTML = '<svg viewBox="0 0 24 24" width="28" height="28"><path d="M3 21L21 3" stroke="#2d4a6b" stroke-width="2"/></svg>';
+      lb.addEventListener('click', () => { m.hidden = true; setTool('line'); });
+      document.addEventListener('mousedown', (e) => { if (!e.target.closest('#shape-menu') && !e.target.closest('[data-cmd="shapes-menu"]')) m.hidden = true; });
+    }
+    const r = btn.getBoundingClientRect();
+    m.style.left = r.left + 'px'; m.style.top = r.bottom + 2 + 'px';
+    m.hidden = false;
+  }
+
   function setValign(v) {
     const o = state.selected && findObj(state.selected);
     if (!o || o.type !== 'text') return;
@@ -1376,7 +1554,13 @@
     $('#font-family').addEventListener('change', (e) => { exec('fontName', e.target.value); });
     fs.addEventListener('change', (e) => setFontSize(parseFloat(e.target.value)));
     $('#font-color').addEventListener('input', (e) => exec('foreColor', e.target.value));
+    $('#line-spacing').addEventListener('change', (e) => { if (e.target.value) setParaStyle('lineHeight', e.target.value); e.target.value = ''; });
+    $('#para-after').addEventListener('change', (e) => { if (e.target.value !== '') setParaStyle('marginBottom', e.target.value + 'pt'); e.target.value = ''; });
+    $('#line-width').addEventListener('change', (e) => { if (e.target.value !== '') setLine('strokeWidth', +e.target.value); e.target.value = ''; });
+    $('#line-dash').addEventListener('change', (e) => { if (e.target.value) setLine('dash', e.target.value); e.target.value = ''; });
     $('#fill-color').addEventListener('input', (e) => applyColor('fill', e.target.value));
+    $('#fill-color2').addEventListener('input', (e) => applyColor('fill', e.target.value));
+    $('#line-color2').addEventListener('input', (e) => applyColor('line', e.target.value));
     $('#line-color').addEventListener('input', (e) => applyColor('line', e.target.value));
     $('#show-guides').addEventListener('change', (e) => document.body.classList.toggle('hide-guides', !e.target.checked));
     $('#show-boundaries').addEventListener('change', (e) => document.body.classList.toggle('show-boundaries', e.target.checked));
