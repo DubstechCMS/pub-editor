@@ -45,7 +45,7 @@ jobs:
           g++ -O2 -std=c++17 import/pub2json/pub2json.cpp -o app/bin/pub2json.exe \
             -Iimport/libmspub/inc $(pkg-config --cflags librevenge-0.0 librevenge-stream-0.0) \
             import/libmspub/src/lib/.libs/libmspub-0.1.a \
-            $(pkg-config --libs librevenge-0.0 librevenge-stream-0.0 icu-uc zlib) \
+            $(pkg-config --libs librevenge-0.0 librevenge-stream-0.0 icu-i18n icu-uc zlib) \
             -static-libgcc -static-libstdc++
           # Copy the DLLs the converter needs next to it.
           for dll in $(ldd app/bin/pub2json.exe | grep -i mingw64 | awk '{print $3}'); do cp "$dll" app/bin/; done
