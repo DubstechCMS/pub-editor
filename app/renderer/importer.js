@@ -25,6 +25,12 @@
     return w > 0 ? { c: m[3].toLowerCase(), w: Math.round(w * 100) / 100 } : null;
   }
 
+  // Wingdings, Symbol & Co. -> Unicode (symbol-fonts.js; loaded before this
+  // file in the app, required in Node tests).
+  const SYM = global.SymbolFonts || (() => {
+    try { return typeof require === 'function' ? require('./symbol-fonts.js') : null; } catch (_) { return null; }
+  })();
+
   function esc(s) {
     return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
@@ -606,6 +612,10 @@
         case 'openSpan':
           if (para) {
             const st = spanStyle(p);
+            // A symbol font: its characters become Unicode signs in a font
+            // that has them.
+            para.sym = SYM && SYM.isSymbolFont(p['style:font-name']) ? p['style:font-name'] : null;
+            if (para.sym) st.css = st.css.replace(/font-family:'[^']*'/, 'font-family:' + SYM.convert(para.sym, '').family);
             const wa = text && text.wordart ? wordArtCss(text.wordart) : '';
             para.spanAt = para.body.length;
             para.body += `<span style="${st.css}${wa ? ';' + wa : ''}">`;
@@ -622,11 +632,12 @@
           // takes the size from para.cur.
           if (para.spanEnd === para.body.length) para.body = para.body.slice(0, para.spanAt);
           else para.body += '</span>';
+          para.sym = null;
           break;
         case 'text':
           if (para) {
             // Publisher shows merge fields as «Name»: turn them into fields.
-            para.body += esc(ev.t || '').replace(/«([^«»<>]{1,60})»/g,
+            para.body += esc(para.sym ? SYM.convert(para.sym, ev.t || '').text : ev.t || '').replace(/«([^«»<>]{1,60})»/g,
               (_m, f) => `<span class="field" contenteditable="false" data-field="${f.replace(/"/g, '&quot;')}">«${f}»</span>`);
             if (para.cur && ev.t) {
               para.maxSize = Math.max(para.maxSize || 0, para.cur);

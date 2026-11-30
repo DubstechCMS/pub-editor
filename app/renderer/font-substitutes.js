@@ -45,11 +45,14 @@ window.FONT_SUBSTITUTES = {
   'Bahnschrift': 'Barlow',
   'Tw Cen MT': 'Questrial',
   'Myriad Pro': 'PT Sans',
-  'Agency FB': 'Oswald',
+  // Agency FB is very narrow: Saira Extra Condensed keeps the line breaks
+  // (Oswald set "Rünther Ferienspaß" 48 pt on two lines).
+  'Agency FB': 'Saira Extra Condensed',
   'Haettenschweiler': 'Anton',
   'Impact': 'Anton',
   'Arial Black': 'Archivo Black',
   'Berlin Sans FB': 'Varela Round',
+  'Berlin Sans FB Demi': 'Fredoka',
   'Arial Rounded MT Bold': 'Varela Round',
   'Comic Sans MS': 'Comic Neue',
 
@@ -89,7 +92,8 @@ window.FONT_SUBSTITUTES = {
   'Bradley Hand ITC': 'Caveat',
   'Brush Script MT': 'Yellowtail',
   'Brush Script Std': 'Yellowtail',
-  'Edwardian Script ITC': 'Pinyon Script',
+  // narrow formal script: Pinyon Script set "Piratendiplom" 85 pt too wide
+  'Edwardian Script ITC': 'Great Vibes',
   'Vivaldi': 'Great Vibes',
   'Vladimir Script': 'Alex Brush',
   'French Script MT': 'Parisienne',
@@ -105,4 +109,23 @@ window.FONT_SUBSTITUTES = {
   'Showcard Gothic': 'Bebas Neue',
   'Jokerman': 'Bangers',
   'Chiller': 'Amatic SC',
+  'Amatic': 'Amatic SC',
+  'Bauhaus 93': 'Righteous',
+  'Broadway': 'Abril Fatface',
+  'Blackadder ITC': 'Pirata One',
+  'Dancing Script OT': 'Dancing Script',
+
+  // free (non-Office) fonts used by the bundled sample templates
+  'DK Black Bamboo': 'Bangers',
+  'A Day in September': 'Patrick Hand',
+  'Bernadette': 'Caveat',
+  'Boomshell Font': 'Bangers',
+  'Boomshell': 'Bangers',
+  'Notera Personal Use Only': 'Sacramento',
+  'Notera': 'Sacramento',
+  'Inspecture Script': 'Dancing Script',
+  'Anjelika Rose Thin': 'Sacramento',
+  'Anjelika Rose': 'Sacramento',
+  'Talking to the Moon': 'Indie Flower',
+  'Moenier': 'Caveat',
 };
