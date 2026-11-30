@@ -317,3 +317,15 @@ body.merge-preview .obj.table .content .field, #print-root .obj.table .field { b
 .obj.table > svg.tlines line.tgrid { stroke: #9bb7d8; stroke-width: 1px; stroke-dasharray: 3 3; }
 .page:not(.interactive) .obj.table > svg.tlines line.tgrid, body.hide-guides .obj.table > svg.tlines line.tgrid { display: none; }
 .page.interactive .obj.table > .cell.tsel { box-shadow: inset 0 0 0 999px rgba(43,123,214,.22); }
+
+/* text flow (1.5): wrap spacers, linked text boxes */
+.obj.text .content .flow-sp { pointer-events: none; user-select: none; }
+.obj.text .content [data-cont] { text-indent: 0 !important; margin-top: 0 !important; }
+.obj.text .content [data-split] { margin-bottom: 0 !important; }
+.obj.text .content [data-split][style*="justify"] { text-align-last: justify; }
+.flow-measure { position: fixed; left: -30000px; top: 0; visibility: hidden; pointer-events: none; }
+body.flow-linking .page.interactive, body.flow-linking .page.interactive .obj { cursor: copy; }
+body.flow-linking .page.interactive .obj.text:not(.from-master):hover { outline: 2px solid var(--sel); }
+.page.interactive .obj.text.chain-next::before { content: '\2192'; position: absolute; right: -1px; bottom: -14px; height: 12px; line-height: 11px; padding: 0 3px; font: bold 11px sans-serif; color: var(--sel); background: #fff; border: 1px solid var(--sel); pointer-events: none; z-index: 1; }
+body.hide-guides .page.interactive .obj.text.chain-next::before { display: none; }
+@media print { .flow-measure { display: none; } }
