@@ -10576,8 +10576,9 @@
     window.addEventListener('error', (e) => status('Interner Fehler: ' + (e.message || e)));
     window.addEventListener('unhandledrejection', (e) => status('Interner Fehler: ' + ((e.reason && e.reason.message) || e.reason)));
 
-    // Text widths change when a font finishes loading: redo the tab layout.
-    const relayout = () => { flowFontsChanged(); if ($('#current-page')) layoutTabs($('#current-page')); renderThumbs(); };
+    // Text widths change when a font finishes loading: redo the tab layout
+    // and the overflow marks (they were measured with the fallback font).
+    const relayout = () => { flowFontsChanged(); const cp = $('#current-page'); if (cp) { layoutTabs(cp); markOverflow(cp); } renderThumbs(); };
     if (document.fonts) { document.fonts.addEventListener('loadingdone', relayout); document.fonts.ready.then(relayout); }
 
     // Browser preview / tests: index.html#load=<pub2json output or .pbe>
