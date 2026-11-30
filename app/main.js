@@ -4,10 +4,11 @@ const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell } = require(
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { execFile } = require('child_process');
+const { spawn } = require('child_process');
 const data = require('./data');
 const updater = require('./updater');
 const fonts = require('./fonts');
+const PubAssets = require('./renderer/assets.js');
 
 // pubfont:// serves the bundled and downloaded Google Fonts (see fonts.js).
 fonts.registerScheme();
@@ -23,26 +24,79 @@ function pub2jsonPath() {
   return candidates.find((p) => fs.existsSync(p)) || candidates[1];
 }
 
+// ---- picture store (1.8) ----
+// Every picture of the open document(s) once, by content id (see
+// renderer/assets.js). The renderer sends its document without pictures when
+// saving; the file is put together here, off the editor's thread.
+const assetStore = new Map();
+function storeAssets(assets) {
+  for (const [id, data] of Object.entries(assets || {})) if (typeof data === 'string' && data) assetStore.set(id, data);
+}
+
+// Writes body (a document's JSON without "assets") plus the pictures ids
+// to file, through a temporary file. Returns { missing } when the store lacks
+// a picture (the renderer then sends it and tries again).
+async function writeDoc(file, body, ids) {
+  const missing = (ids || []).filter((id) => !assetStore.has(id));
+  if (missing.length) return { missing };
+  const tmp = file + '.tmp';
+  const fh = await fs.promises.open(tmp, 'w');
+  try {
+    const close = body.lastIndexOf('}');
+    const head = body.slice(0, close).replace(/\s+$/, '');
+    await fh.write(head + (head.endsWith('{') ? '' : ',') + '"assets":{');
+    let first = true;
+    for (const id of ids || []) {
+      const data = assetStore.get(id);
+      // base64 data URLs need no escaping: write them as they are
+      await fh.write((first ? '' : ',') + JSON.stringify(id) + ':');
+      if (/["\\\u0000-\u001f]/.test(data)) await fh.write(JSON.stringify(data));
+      else { await fh.write('"'); await fh.write(data); await fh.write('"'); }
+      first = false;
+    }
+    await fh.write('}}');
+  } finally { await fh.close(); }
+  try { await fs.promises.rename(tmp, file); } catch (_) { await fs.promises.copyFile(tmp, file); await fs.promises.rm(tmp, { force: true }); }
+  return { ok: true };
+}
+
 // Copy to a temporary ASCII-only path first: the converter opens files with
 // the C runtime, which cannot handle every Unicode file name on Windows.
+// The JSON is read from the converter's output as it is written; pictures go
+// to the store once and the events refer to them by id.
 function convertPub(file) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pub-editor-'));
   const src = path.join(dir, 'in.pub');
-  const out = path.join(dir, 'out.json');
   fs.copyFileSync(file, src);
   const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
   return new Promise((resolve, reject) => {
-    execFile(pub2jsonPath(), [src, out], { windowsHide: true }, (err) => {
+    const chunks = [];
+    let failed = false;
+    const child = spawn(pub2jsonPath(), [src], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    child.stdout.on('data', (c) => chunks.push(c));
+    child.on('error', () => { failed = true; });
+    child.on('close', (code) => {
       try {
-        if (err) throw new Error('Die Datei konnte nicht gelesen werden.');
-        resolve(JSON.parse(fs.readFileSync(out, 'utf8')));
+        if (failed || code !== 0) throw new Error('Die Datei konnte nicht gelesen werden.');
+        const buf = Buffer.concat(chunks);
+        chunks.length = 0;
+        const { events, assets } = PubAssets.normalizeEvents(JSON.parse(buf.toString('utf8')));
+        storeAssets(assets);
+        resolve({ events, assets });
       } catch (e) {
-        reject(e);
+        reject(e instanceof SyntaxError ? new Error('Die Datei konnte nicht gelesen werden.') : e);
       } finally {
         cleanup();
       }
     });
   });
+}
+
+// A saved document with its pictures under content ids, pictures in the store.
+function readDocText(text) {
+  const doc = PubAssets.normalizeDoc(JSON.parse(text));
+  storeAssets(doc.assets);
+  return doc;
 }
 
 const recentFile = () => path.join(app.getPath('userData'), 'recent.json');
@@ -60,10 +114,11 @@ async function loadPath(file) {
   recentAdd(file);
   const ext = path.extname(file).toLowerCase();
   if (ext === '.pub') {
-    return { kind: 'pub', path: file, name: path.basename(file), events: await convertPub(file) };
+    const { events, assets } = await convertPub(file);
+    return { kind: 'pub', path: file, name: path.basename(file), events, assets };
   }
-  const text = fs.readFileSync(file, 'utf8');
-  return { kind: 'doc', path: file, name: path.basename(file), doc: JSON.parse(text) };
+  const text = await fs.promises.readFile(file, 'utf8');
+  return { kind: 'doc', path: file, name: path.basename(file), doc: readDocText(text) };
 }
 
 function walkPubs(dir, recursive, out = []) {
@@ -170,6 +225,28 @@ ipcMain.handle('pdf-to-file', async (_e, file, widthIn, heightIn) => {
 
 ipcMain.handle('show-folder', (_e, p) => shell.openPath(p));
 
+// Pictures the renderer added (inserted, pasted, from templates or blocks).
+ipcMain.handle('asset-put', (_e, list) => { storeAssets(list); return true; });
+// Keep only the pictures the renderer still uses (after opening another document).
+ipcMain.handle('asset-retain', (_e, ids) => {
+  const keep = new Set(ids || []);
+  for (const id of [...assetStore.keys()]) if (!keep.has(id)) assetStore.delete(id);
+  return assetStore.size;
+});
+async function askSavePath() {
+  const r = await dialog.showSaveDialog(win, { filters: [{ name: 'Publitor-Dokument', extensions: ['pbe'] }] });
+  return r.canceled || !r.filePath ? null : r.filePath;
+}
+// body: the document without pictures; ids: the pictures it uses.
+ipcMain.handle('save-doc', async (_e, body, ids, current) => {
+  const target = current || await askSavePath();
+  if (!target) return null;
+  const r = await writeDoc(target, body, ids);
+  if (r.missing) return { missing: r.missing, path: target };
+  recentAdd(target);
+  return { path: target, name: path.basename(target) };
+});
+
 ipcMain.handle('save-file', async (_e, data, current) => {
   let target = current;
   if (!target) {
@@ -256,6 +333,14 @@ ipcMain.handle('recovery-write', (_e, id, meta, data) => {
   fs.writeFileSync(base + '.json', JSON.stringify({ ...meta, time: Date.now() }), 'utf8');
   return true;
 });
+ipcMain.handle('recovery-write-doc', async (_e, id, meta, body, ids) => {
+  fs.mkdirSync(recoveryDir(), { recursive: true });
+  const base = path.join(recoveryDir(), safeId(id));
+  const r = await writeDoc(base + '.pbe', body, ids);
+  if (r.missing) return { missing: r.missing };
+  await fs.promises.writeFile(base + '.json', JSON.stringify({ ...meta, time: Date.now() }), 'utf8');
+  return true;
+});
 ipcMain.handle('recovery-clear', (_e, id) => {
   const base = path.join(recoveryDir(), safeId(id));
   for (const ext of ['.pbe', '.json', '.tmp']) fs.rmSync(base + ext, { force: true });
@@ -270,6 +355,7 @@ ipcMain.handle('recovery-list', () => {
   } catch (_) { return []; }
 });
 ipcMain.handle('recovery-load', (_e, id) => fs.readFileSync(path.join(recoveryDir(), safeId(id) + '.pbe'), 'utf8'));
+ipcMain.handle('recovery-load-doc', async (_e, id) => readDocText(await fs.promises.readFile(path.join(recoveryDir(), safeId(id) + '.pbe'), 'utf8')));
 ipcMain.handle('check-updates', () => updater.check(win, true));
 
 ipcMain.on('set-title', (_e, t) => win && win.setTitle(t));
@@ -305,6 +391,12 @@ ipcMain.handle('tpl-list', () => {
   } catch (_) { return []; }
 });
 ipcMain.handle('tpl-load', (_e, id) => fs.readFileSync(tplFile(id), 'utf8'));
+ipcMain.handle('tpl-save-doc', async (_e, name, body, ids) => {
+  fs.mkdirSync(tplDir(), { recursive: true });
+  const f = tplFile(name);
+  const r = await writeDoc(f, body, ids);
+  return r.missing ? { missing: r.missing } : path.basename(f, '.pbe');
+});
 ipcMain.handle('tpl-save', (_e, name, data) => {
   fs.mkdirSync(tplDir(), { recursive: true });
   const f = tplFile(name);

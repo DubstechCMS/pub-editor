@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <unordered_map>
 #include <librevenge/librevenge.h>
 #include <librevenge-stream/librevenge-stream.h>
 #include <libmspub/libmspub.h>
@@ -32,6 +33,29 @@ static std::string esc(const char *s)
 
 static std::string props(const RVNGPropertyList &pl);
 
+/* Large values (embedded pictures as base64) are written once as a
+ * {"e":"binary","p":{"id":"bN","data":"..."}} event before the event that
+ * first uses them; every use refers to it as "pubbin:bN". Publisher files
+ * often repeat the same picture on every page or ticket, which used to make
+ * the JSON hundreds of times larger than the file. */
+static const size_t BIN_MIN = 4096;
+static FILE *g_out = nullptr;
+static bool *g_first = nullptr;
+static std::unordered_map<std::string, std::string> g_bins;
+
+static std::string binRef(const char *s)
+{
+  std::string v(s);
+  auto it = g_bins.find(v);
+  if (it != g_bins.end())
+    return "\"pubbin:" + it->second + "\"";
+  std::string id = "b" + std::to_string(g_bins.size() + 1);
+  fprintf(g_out, "%s\n{\"e\":\"binary\",\"p\":{\"id\":\"%s\",\"data\":%s}}", *g_first ? "[" : ",", id.c_str(), esc(s).c_str());
+  *g_first = false;
+  g_bins.emplace(std::move(v), id);
+  return "\"pubbin:" + id + "\"";
+}
+
 static std::string vec(const RVNGPropertyListVector &v)
 {
   std::string o = "[";
@@ -57,7 +81,10 @@ static std::string props(const RVNGPropertyList &pl)
     if (i.child())
       o += vec(*i.child());
     else if (i())
-      o += esc(i()->getStr().cstr());
+    {
+      RVNGString str = i()->getStr();
+      o += g_out && str.size() >= BIN_MIN ? binRef(str.cstr()) : esc(str.cstr());
+    }
     else
       o += "null";
   }
@@ -67,7 +94,7 @@ static std::string props(const RVNGPropertyList &pl)
 class JsonPainter : public RVNGDrawingInterface
 {
 public:
-  explicit JsonPainter(FILE *f) : m_f(f), m_first(true) {}
+  explicit JsonPainter(FILE *f) : m_f(f), m_first(true) { g_out = f; g_first = &m_first; }
 private:
   FILE *m_f;
   bool m_first;

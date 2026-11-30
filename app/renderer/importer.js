@@ -341,11 +341,19 @@
     return t;
   }
 
-  function convert(events, name) {
+  // assets: pictures already taken out of the events (main process); events
+  // straight from pub2json are normalized here (see assets.js).
+  function convert(events, name, assets) {
+    let pics = Object.assign({}, assets || {});
+    if (global.PubAssets) {
+      const n = global.PubAssets.normalizeEvents(events);
+      events = n.events;
+      Object.assign(pics, n.assets);
+    }
     // Default tab stops: measured on a Publisher PDF (German Publisher),
     // tabs without a tab stop of their own jump to the next full centimetre
     // of the text area. The interval is not stored in the file.
-    const doc = { format: 'pub-editor', version: 1, name: name || 'Dokument', pages: [], masters: [], defaultTab: 72 / 2.54 };
+    const doc = { format: 'pub-editor', version: 1, name: name || 'Dokument', pages: [], masters: [], defaultTab: 72 / 2.54, assets: pics };
     let page = null;
     let style = {};
     let text = null;
@@ -407,9 +415,11 @@
           const r = ev.e === 'path' ? pathFrom(p['svg:d'], false) : pathFrom(p['svg:points'], closed);
           if (style['draw:fill'] === 'bitmap' && style['draw:fill-image']) {
             const rot = parseFloat(style['librevenge:rotate'] || '0') || 0;
+            const fi = style['draw:fill-image'];
             push({
               id: id(), type: 'image', x: r.bbox.x, y: r.bbox.y, w: r.bbox.w, h: r.bbox.h,
-              src: `data:${style['librevenge:mime-type'] || 'image/png'};base64,${style['draw:fill-image']}`,
+              ...(fi.startsWith('asset:') ? { asset: fi.slice(6) }
+                : { src: `data:${style['librevenge:mime-type'] || 'image/png'};base64,${fi}` }),
               rot: ((360 - rot) % 360),
               ...effectsOf(style, false),
             });

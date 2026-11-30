@@ -4,6 +4,14 @@ contextBridge.exposeInMainWorld('api', {
   openFile: () => ipcRenderer.invoke('open-file'),
   openPath: (p) => ipcRenderer.invoke('open-path', p),
   saveFile: (data, path) => ipcRenderer.invoke('save-file', data, path),
+  // 1.8: documents are saved without their pictures; the main process keeps
+  // them (assetPut) and writes the file.
+  saveDoc: (body, ids, path) => ipcRenderer.invoke('save-doc', body, ids, path),
+  assetPut: (assets) => ipcRenderer.invoke('asset-put', assets),
+  assetRetain: (ids) => ipcRenderer.invoke('asset-retain', ids),
+  recoveryWriteDoc: (id, meta, body, ids) => ipcRenderer.invoke('recovery-write-doc', id, meta, body, ids),
+  recoveryLoadDoc: (id) => ipcRenderer.invoke('recovery-load-doc', id),
+  tplSaveDoc: (name, body, ids) => ipcRenderer.invoke('tpl-save-doc', name, body, ids),
   pickImage: () => ipcRenderer.invoke('pick-image'),
   exportPdf: (opts) => ipcRenderer.invoke('export-pdf', opts),
   print: () => ipcRenderer.invoke('print'),

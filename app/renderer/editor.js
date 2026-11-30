@@ -78,26 +78,117 @@
     return state.doc.pages[state.page];
   }
 
-  // Move inline image data into a shared asset table so undo snapshots stay small.
-  function extractAssets(doc) {
-    doc.assets = doc.assets || {};
-    const bySrc = new Map(Object.entries(doc.assets).map(([k, v]) => [v, k]));
-    let n = Object.keys(doc.assets).length + 1;
-    for (const p of doc.pages.concat(doc.masters || [], doc.master ? [doc.master] : [])) {
-      for (const o of p.objects) {
-        if (o.type === 'image' && o.src) {
-          let key = bySrc.get(o.src);
-          if (!key) { key = 'img' + (n++); doc.assets[key] = o.src; bySrc.set(o.src, key); }
-          o.asset = key;
-          delete o.src;
-        }
-      }
-    }
+  // ---------- pictures (1.8) ----------
+  // doc.assets holds every picture once ({ content id: data URL }, see
+  // assets.js); objects refer to it with o.asset. The DOM gets blob: URLs
+  // (a smaller screen copy of very large pictures, full size for print), the
+  // main process gets each picture once and writes it when saving.
+  const PA = window.PubAssets;
+  const assetsSent = new Set(); // ids the main process has
+
+  // Bring a document's pictures into the shared table (content ids; inline
+  // pictures of older files moved there) and register them for display.
+  function extractAssets(doc, fromMain) {
+    PA.normalizeDoc(doc);
+    for (const [id, data] of Object.entries(doc.assets)) { PA.register(id, data); if (fromMain) assetsSent.add(id); }
     return doc;
   }
 
+  // Store a picture (data URL) in the current document, returns its id.
+  function storeAsset(src) {
+    const id = PA.put(src);
+    const assets = state.doc.assets = state.doc.assets || {};
+    if (!assets[id]) assets[id] = PA.data(id) || src;
+    return id;
+  }
+
+  // Data URL of a picture (for building blocks, checks, the picture size).
+  function assetData(id) { return (state.doc && state.doc.assets && state.doc.assets[id]) || PA.data(id) || ''; }
+
+  // URL to show (or print, full = true) the picture of image object o.
+  function imgUrl(o, assets, full) {
+    if (o.asset) {
+      if (!PA.has(o.asset)) { const d = (assets && assets[o.asset]) || assetData(o.asset); if (d) PA.register(o.asset, d); }
+      return PA.url(o.asset, full) || '';
+    }
+    if (o.src && /^data:/i.test(o.src)) return PA.url(PA.put(o.src), full);
+    return o.src || '';
+  }
+
+  // A smaller screen copy of a large picture is ready: use it on screen.
+  PA.onScreenCopy((id, url) => {
+    for (const im of document.querySelectorAll(`img[data-asset="${id}"]`)) if (!im.closest('#print-root')) im.src = url;
+    for (const d of document.querySelectorAll(`.page-bg[data-asset="${id}"]`)) if (!d.closest('#print-root')) d.style.backgroundImage = `url("${url}")`;
+  });
+
+  // Objects copied from another document bring their pictures along.
+  function adoptAssets(objs) {
+    for (const o of objs) if (o && o.asset && !(state.doc.assets || {})[o.asset] && PA.data(o.asset)) storeAsset(PA.data(o.asset));
+  }
+
+  // Forget pictures of documents no longer open (unless still on the clipboard).
+  function pruneAssets() {
+    const keep = new Set(Object.keys(state.doc.assets || {}));
+    if (state.clipboard) for (const id of PA.usedIds(state.clipboard)) if (PA.has(id)) keep.add(id);
+    PA.prune(keep);
+    for (const id of [...assetsSent]) if (!keep.has(id)) assetsSent.delete(id);
+    if (api && api.assetRetain) api.assetRetain([...keep]).then(() => {}, () => {});
+  }
+
+  // Send pictures the main process does not have yet.
+  async function syncAssets(ids) {
+    if (!api || !api.assetPut) return;
+    const add = {};
+    let n = 0;
+    for (const id of ids) if (!assetsSent.has(id)) { const d = assetData(id); if (d) { add[id] = d; n++; } }
+    if (!n) return;
+    await api.assetPut(add);
+    for (const id of Object.keys(add)) assetsSent.add(id);
+  }
+
+  // The document as JSON without pictures, and the pictures it uses.
+  function docBody(doc) {
+    const body = JSON.stringify(doc, (k, v) => (k === 'assets' && v === doc.assets ? undefined : v));
+    return { body, ids: PA.usedIds(body).filter((id) => assetData(id)) };
+  }
+
+  // The whole file in one string (browser version, templates in localStorage).
+  function docFile(doc) {
+    const { body, ids } = docBody(doc);
+    const a = {};
+    for (const id of ids) a[id] = assetData(id);
+    return body.replace(/\}\s*$/, '') + (body.trim() === '{}' ? '' : ',') + '"assets":' + JSON.stringify(a) + '}';
+  }
+
+  // Save body + pictures through the main process (send missing pictures once).
+  async function writeWithAssets(send, ids) {
+    await syncAssets(ids);
+    let r = await send();
+    if (r && r.missing) {
+      for (const id of r.missing) assetsSent.delete(id);
+      await syncAssets(r.missing);
+      r = await send(r.path);
+    }
+    return r;
+  }
+
+  // ---------- undo ----------
+  // A snapshot keeps every page as its own JSON string. Pages that did not
+  // change between two snapshots share one string, so 100 undo steps of a
+  // large document cost little more than one copy; undo parses and redraws
+  // only the pages that differ. Pictures are not part of snapshots.
+  const SNAP_KEYS = ['guides', 'layout', 'styles', 'meta', 'scheme', 'pageNum'];
+
   function snapshot() {
-    return JSON.stringify({ pages: state.doc.pages, masters: state.doc.masters, master: state.doc.master || null, guides: state.doc.guides || null, layout: state.doc.layout || null, styles: state.doc.styles || null, meta: state.doc.meta || null, scheme: state.doc.scheme || null, pageNum: state.doc.pageNum || null });
+    const prev = state.undo.length ? state.undo[state.undo.length - 1] : null;
+    const share = (str, old) => (old !== undefined && old === str ? old : str);
+    const pages = state.doc.pages.map((p, i) => { const j = JSON.stringify(p); return prev ? share(j, prev.pages[i]) : j; });
+    const masters = (state.doc.masters || []).map((p, i) => { const j = JSON.stringify(p); return prev && prev.masters ? share(j, prev.masters[i]) : j; });
+    const master = state.doc.master ? JSON.stringify(state.doc.master) : null;
+    const rest = {};
+    for (const k of SNAP_KEYS) rest[k] = state.doc[k] || null;
+    const r = JSON.stringify(rest);
+    return { pages, masters: state.doc.masters ? masters : null, master: prev && prev.master === master ? prev.master : master, rest: prev && prev.rest === r ? prev.rest : r };
   }
 
   function checkpoint() {
@@ -109,20 +200,26 @@
   }
 
   function restore(snap) {
-    const s = JSON.parse(snap);
-    state.doc.pages = s.pages;
-    state.doc.masters = s.masters;
-    state.doc.master = s.master || undefined;
-    state.doc.guides = s.guides || undefined;
-    state.doc.layout = s.layout || undefined;
-    state.doc.styles = s.styles || undefined;
-    state.doc.meta = s.meta || undefined;
-    state.doc.scheme = s.scheme || undefined;
-    state.doc.pageNum = s.pageNum || undefined;
+    const cur = snapshot();
+    const changed = new Set();
+    state.doc.pages = snap.pages.map((j, i) => {
+      if (cur.pages[i] === j && state.doc.pages[i]) return state.doc.pages[i];
+      changed.add(i);
+      return JSON.parse(j);
+    });
+    const mastersSame = snap.masters && cur.masters && snap.masters.length === cur.masters.length && snap.masters.every((j, i) => j === cur.masters[i]);
+    if (!mastersSame) state.doc.masters = snap.masters ? snap.masters.map((j) => JSON.parse(j)) : undefined;
+    const masterSame = snap.master === cur.master;
+    if (!masterSame) state.doc.master = snap.master ? JSON.parse(snap.master) : undefined;
+    if (snap.rest !== cur.rest) {
+      const s = JSON.parse(snap.rest);
+      for (const k of SNAP_KEYS) state.doc[k] = s[k] || undefined;
+    }
     state.page = Math.min(state.page, state.doc.pages.length - 1);
     if (state.selected && !findObj(state.selected)) state.selected = null;
     state.editing = null;
     renderAll();
+    return { changed, all: !mastersSame || !masterSame || snap.rest !== cur.rest || snap.pages.length !== cur.pages.length };
   }
 
   function undo() {
@@ -170,7 +267,8 @@
       d.appendChild(svg);
     } else if (o.type === 'image') {
       const img = el('img', null, d);
-      img.src = (assets && assets[o.asset]) || o.src || '';
+      if (o.asset) img.dataset.asset = o.asset;
+      img.src = imgUrl(o, assets);
       img.draggable = false;
       placeImage(img, o);
       applyImageAdjust(img, o);
@@ -463,28 +561,83 @@
     $('#status-page').textContent = `Seite ${state.page + 1} von ${state.doc.pages.length}`;
   }
 
+  // Page thumbnails (1.8): a thumbnail is redrawn only when its page (or
+  // something every page shows: master pages, styles, the preview record …)
+  // changed, and only when it is scrolled into view.
   let thumbTimer = null;
-  function renderThumbs(now) {
+  let thumbCache = []; // per page index: { sig, t }
+  let thumbObserver = null;
+
+  function thumbGlobalSig() {
+    const d = state.doc;
+    let company = '';
+    try { company = localStorage.getItem(COMPANY_KEY) || ''; } catch (_) { /* no storage */ }
+    return JSON.stringify([d.master || null, d.masters || null, d.styles || null, d.scheme || null, d.pageNum || null, d.layout || null,
+      d.defaultTab || null, previewRecord() || null, d.pages.length, company]);
+  }
+
+  function drawThumb(t) {
+    const job = t._thumb;
+    if (!job || job.done) return;
+    job.done = true;
+    const { page, i } = job;
+    const mini = $('.mini', t);
+    mini.innerHTML = '';
+    const scale = 110 / (page.w * PX);
+    const rp = renderPage(page, scale, false);
+    fillFields(rp, previewRecord());
+    fillPageNumbers(rp, i + 1, state.doc.pages.length);
+    mini.appendChild(rp);
+    layoutFlow(rp, previewRecord());
+    layoutTabs(mini);
+  }
+
+  function renderThumbs(now, force) {
     clearTimeout(thumbTimer);
     const run = () => {
+      if (!state.doc) return;
       const box = $('#thumbs');
-      box.innerHTML = '';
+      if (force) thumbCache = [];
+      if (!thumbObserver && typeof IntersectionObserver === 'function') {
+        thumbObserver = new IntersectionObserver((ents) => {
+          for (const e of ents) if (e.isIntersecting) { thumbObserver.unobserve(e.target); drawThumb(e.target); }
+        }, { root: $('#pages-pane'), rootMargin: '400px 0px' });
+      }
+      const g = thumbGlobalSig();
+      const list = [];
+      const fresh = [];
       state.doc.pages.forEach((page, i) => {
-        const t = el('div', 'thumb' + (i === state.page ? ' active' : ''), box);
+        const sig = g + '|' + i + '|' + JSON.stringify(page);
+        const c = thumbCache[i];
+        if (c && c.sig === sig && c.page === page) { c.t.classList.toggle('active', i === state.page); list.push(c.t); return; }
+        const t = el('div', 'thumb' + (i === state.page ? ' active' : ''));
         const frame = el('div', 'frame', t);
         const scale = 110 / (page.w * PX);
         const mini = el('div', 'mini', frame);
         mini.style.width = page.w * PX * scale + 'px';
         mini.style.height = page.h * PX * scale + 'px';
-        const rp = renderPage(page, scale, false);
-        fillFields(rp, previewRecord());
-        fillPageNumbers(rp, i + 1, state.doc.pages.length);
-        mini.appendChild(rp);
         el('div', null, t).textContent = i + 1;
         t.addEventListener('click', () => gotoPage(i));
-        layoutFlow(rp, previewRecord());
-        layoutTabs(mini);
+        t._thumb = { page, i, done: false };
+        thumbCache[i] = { sig, t, page };
+        list.push(t);
+        fresh.push(t);
       });
+      thumbCache.length = state.doc.pages.length;
+      const kids = box.children;
+      const same = kids.length === list.length && list.every((t, i) => kids[i] === t);
+      if (!same) box.replaceChildren(...list);
+      if (!fresh.length) return;
+      // draw what is visible now, the rest when it is scrolled into view
+      const pane = $('#pages-pane');
+      const r = pane ? pane.getBoundingClientRect() : null;
+      for (const t of fresh) {
+        const b = t.getBoundingClientRect();
+        const visible = !thumbObserver || !r || !r.height || (b.bottom >= r.top - 400 && b.top <= r.bottom + 400);
+        if (visible && r && r.height) drawThumb(t);
+        else if (thumbObserver) thumbObserver.observe(t);
+        else drawThumb(t);
+      }
     };
     if (now) run(); else thumbTimer = setTimeout(run, 250);
   }
@@ -570,7 +723,12 @@
         const o = findObj(state.editing), d = objEl(state.editing);
         if (o && d && !flowSetHtml(o, placeholderHtml($('.content', d)))) o.html = placeholderHtml($('.content', d));
       }
-      await api.recoveryWrite(state.docId, { name: state.name, path: state.path }, JSON.stringify(state.doc));
+      // 1.8: only the pages are serialized here; the main process adds the
+      // pictures and writes the file.
+      const { body, ids } = docBody(state.doc);
+      const meta = { name: state.name, path: state.path };
+      if (api.recoveryWriteDoc) await writeWithAssets(() => api.recoveryWriteDoc(state.docId, meta, body, ids), ids);
+      else await api.recoveryWrite(state.docId, meta, docFile(state.doc));
     } catch (_) { /* best effort */ }
     state.autoSaving = false;
   }
@@ -585,8 +743,8 @@
         ['Wiederherstellen', 'Verwerfen', 'Später']);
       if (r === 2) return;
       if (r === 1) { await api.recoveryClear(m.id); continue; }
-      const text = await api.recoveryLoad(m.id);
-      loadDoc(JSON.parse(text), m.name, m.path || null);
+      if (api.recoveryLoadDoc) loadDoc(await api.recoveryLoadDoc(m.id), m.name, m.path || null, true);
+      else loadDoc(JSON.parse(await api.recoveryLoad(m.id)), m.name, m.path || null);
       state.docId = m.id; // keep the copy until the user saves
       state.dirty = true;
       updateTitle();
@@ -595,10 +753,13 @@
     }
   }
 
-  function loadDoc(doc, name, path) {
+  // fromMain: the main process already has the document's pictures.
+  function loadDoc(doc, name, path, fromMain) {
     clearRecovery();
     state.docId = newDocId();
-    state.doc = extractAssets(doc);
+    state.doc = extractAssets(doc, fromMain);
+    pruneAssets();
+    thumbCache = [];
     state.page = 0;
     state.selected = null;
     state.editing = null;
@@ -616,11 +777,11 @@
   function loadResult(r) {
     if (!r) return;
     if (r.kind === 'pub') {
-      const doc = PubImporter.convert(r.events, r.name);
-      loadDoc(doc, r.name.replace(/\.pub$/i, '.pbe'), null);
+      const doc = PubImporter.convert(r.events, r.name, r.assets);
+      loadDoc(doc, r.name.replace(/\.pub$/i, '.pbe'), null, true);
       status(`${r.name} wurde importiert.`);
     } else {
-      loadDoc(r.doc, r.name, r.path);
+      loadDoc(r.doc, r.name, r.path, true);
     }
   }
 
@@ -636,17 +797,25 @@
 
   function serialize() {
     if (state.editing) finishEditing();
-    return JSON.stringify(state.doc);
+    return docFile(state.doc);
   }
 
   async function save(asNew) {
     hideBackstage();
-    const data = serialize();
-    if (api) {
-      const r = await api.saveFile(data, asNew ? null : state.path);
+    if (state.editing) finishEditing();
+    if (api && api.saveDoc) {
+      // 1.8: the pages go to the main process, which adds the pictures it
+      // already has and writes the file without blocking the editor.
+      const { body, ids } = docBody(state.doc);
+      const r = await writeWithAssets((p) => api.saveDoc(body, ids, p || (asNew ? null : state.path)), ids);
+      if (!r || r.missing) { if (r) status('Speichern fehlgeschlagen.'); return false; }
+      state.path = r.path; state.name = r.name;
+    } else if (api) {
+      const r = await api.saveFile(serialize(), asNew ? null : state.path);
       if (!r) return false;
       state.path = r.path; state.name = r.name;
     } else {
+      const data = serialize();
       const a = el('a');
       a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
       a.download = state.name;
@@ -805,10 +974,34 @@
   // #print-root is hidden on screen, so fonts used only there are not loaded
   // yet. Load them before printing, or the PDF would miss them (font-display:
   // block even hides the text while a font loads).
+  // Print and PDF use the pictures in full size (the screen may show smaller
+  // copies of very large pictures); wait until they are decoded.
+  function printFullRes(root) {
+    for (const im of root.querySelectorAll('img[data-asset]')) {
+      const full = PA.url(im.dataset.asset, true);
+      if (full && im.getAttribute('src') !== full && !/^data:/.test(im.getAttribute('src') || '')) im.src = full;
+    }
+    for (const d of root.querySelectorAll('.page-bg[data-asset]')) {
+      const full = PA.url(d.dataset.asset, true);
+      if (full) d.style.backgroundImage = `url("${full}")`;
+    }
+  }
+
+  async function printImagesReady(root) {
+    const imgs = [...root.querySelectorAll('img')];
+    if (!imgs.length) return;
+    await Promise.race([
+      Promise.all(imgs.map((im) => (im.decode ? im.decode().catch(() => null) : null))),
+      new Promise((r) => setTimeout(r, 15000)),
+    ]);
+  }
+
   async function loadPrintFonts() {
-    if (!document.fonts) return;
     const root = $('#print-root');
     if (!root) return;
+    printFullRes(root);
+    await printImagesReady(root);
+    if (!document.fonts) return;
     const want = new Set();
     for (const e of root.querySelectorAll('*')) {
       if (!e.firstChild || e.firstChild.nodeType !== 3) continue;
@@ -1455,6 +1648,7 @@
     if (!state.clipboard || state.editing) return false;
     checkpoint();
     const list = JSON.parse(state.clipboard);
+    adoptAssets(list);
     state.pasteCount = (state.pasteCount || 0) + 1;
     const ids = [];
     for (const o of list) {
@@ -1649,8 +1843,7 @@
       const max = Math.min(pg.w, pg.h) * 0.6;
       if (w > max || h > max) { const s = max / Math.max(w, h); w *= s; h *= s; }
       checkpoint();
-      const key = 'img' + (Object.keys(state.doc.assets).length + 1) + '_' + Date.now();
-      state.doc.assets[key] = src;
+      const key = storeAsset(src);
       const o = { id: freshId(), type: 'image', x: (pg.w - w) / 2, y: (pg.h - h) / 2, w, h, asset: key, rot: 0 };
       pg.objects.push(o);
       state.selected = o.id;
@@ -1769,9 +1962,10 @@
       if (cancelled) break;
       $('#dialog .body').innerHTML = `<p>${done + 1} von ${files.length}</p><p class="hint">${escHtml(f)}</p><progress max="${files.length}" value="${done}" style="width:100%"></progress>`;
       try {
-        const events = await api.convertPub(f);
-        const d = extractAssets(PubImporter.convert(events, f.split(/[\\/]/).pop()));
-        if (opts.pbe) await api.writeText(await api.batchTarget(f, src, out, '.pbe'), JSON.stringify(d));
+        const conv = await api.convertPub(f);
+        const d = extractAssets(Array.isArray(conv) ? PubImporter.convert(conv, f.split(/[\\/]/).pop())
+          : PubImporter.convert(conv.events, f.split(/[\\/]/).pop(), conv.assets));
+        if (opts.pbe) await api.writeText(await api.batchTarget(f, src, out, '.pbe'), docFile(d));
         if (opts.pdf) {
           state.doc = d; state.preview = false;
           const first = preparePrint(false);
@@ -1784,6 +1978,7 @@
       done++;
     }
     state.doc = saved.doc; state.preview = saved.preview;
+    pruneAssets();
     $('#print-root').innerHTML = '';
     bd.hidden = true;
     const ok = done - failed.length;
@@ -2090,9 +2285,7 @@
     const img = new Image();
     img.onload = () => {
       checkpoint();
-      const key = 'img' + Date.now();
-      state.doc.assets[key] = src;
-      o.asset = key; o.rot = 0; delete o.crop; delete o.src;
+      o.asset = storeAsset(src); o.rot = 0; delete o.crop; delete o.src;
       o.h = o.w * img.naturalHeight / img.naturalWidth;
       renderCanvas(); renderThumbs();
     };
@@ -3169,13 +3362,6 @@
     });
   }
 
-  function storeAsset(src) {
-    const assets = state.doc.assets = state.doc.assets || {};
-    for (const [k, v] of Object.entries(assets)) if (v === src) return k;
-    const key = 'bg' + (Object.keys(assets).length + 1) + '_' + Date.now();
-    assets[key] = src;
-    return key;
-  }
 
   // ---- (1) page background: page.bg = { type: 'color'|'gradient'|'image', color, color2, dir, asset, mode } ----
 
@@ -3190,7 +3376,7 @@
       return { backgroundImage: img };
     }
     if (bg.type === 'image') {
-      const src = (assets && assets[bg.asset]) || bg.src;
+      const src = bg.asset ? imgUrl({ asset: bg.asset }, assets) : bg.src && /^data:/i.test(bg.src) ? imgUrl({ src: bg.src }) : bg.src;
       if (!src) return null;
       const tile = bg.mode === 'tile';
       return { backgroundImage: `url("${src.replace(/"/g, '%22')}")`, backgroundRepeat: tile ? 'repeat' : 'no-repeat',
@@ -3203,6 +3389,7 @@
     const st = bgStyle(page.bg, state.doc && state.doc.assets);
     if (!st) return;
     const d = el('div', 'page-bg', inner);
+    if (page.bg.asset) d.dataset.asset = page.bg.asset;
     Object.assign(d.style, { width: page.w * PX + 'px', height: page.h * PX + 'px', printColorAdjust: 'exact', webkitPrintColorAdjust: 'exact' }, st);
   }
 
@@ -3210,7 +3397,7 @@
     if (state.editing) finishEditing();
     const pg = curPage();
     const bg = pg.bg || { type: '' };
-    let src = bg.type === 'image' ? ((state.doc.assets || {})[bg.asset] || bg.src) : null;
+    let src = bg.type === 'image' ? (assetData(bg.asset) || bg.src) : null;
     const dirOpts = BG_DIRS.map(([v, n]) => `<option value="${v}">${n}</option>`).join('');
     const body = `<div class="fmt bg-dlg">
       <div class="fmt-row"><label>Art <select id="bg-type"><option value="">Kein Hintergrund</option><option value="color">Farbe</option><option value="gradient">Farbverlauf (2 Farben)</option><option value="image">Bild</option></select></label></div>
@@ -7157,7 +7344,7 @@
     return p;
   }
 
-  function pubImgSrc(o) { return (state.doc.assets && state.doc.assets[o.asset]) || o.src || ''; }
+  function pubImgSrc(o) { return (o.asset && assetData(o.asset)) || o.src || ''; }
 
   // ===== 1. Designprüfung =====
 
@@ -7507,13 +7694,14 @@
   async function downscalePrintImages(maxDpi) {
     const root = $('#print-root');
     if (!maxDpi || !root) return 0;
+    printFullRes(root);
     root.style.display = 'block';
-    const jobs = $$('img', root).map((img) => ({ img, wIn: img.offsetWidth / 96, src: img.getAttribute('src') || '' }));
+    const jobs = $$('img', root).map((img) => ({ img, wIn: img.offsetWidth / 96, src: img.getAttribute('src') || '', mime: img.dataset.asset ? PA.mime(img.dataset.asset) : ((/^data:([^;,]+)/i.exec(img.getAttribute('src') || '') || [])[1] || '') }));
     root.style.display = '';
     const cache = new Map();
     let n = 0;
     for (const j of jobs) {
-      if (!j.src || /^data:image\/svg/i.test(j.src) || !(j.wIn > 0)) continue;
+      if (!j.src || /svg/i.test(j.mime) || !(j.wIn > 0)) continue;
       const sz = await pubImageSize(j.src);
       if (!sz) continue;
       const tw = Math.max(16, Math.ceil(j.wIn * maxDpi));
@@ -7776,8 +7964,6 @@
       nb = builtinBlockObjects(bl, pg, opts);
     }
     checkpoint();
-    const assets = state.doc.assets = state.doc.assets || {};
-    const bySrc = new Map(Object.entries(assets).map(([k, v]) => [v, k]));
     const ids = [];
     const idMap = {};
     for (const o of nb.objects) idMap[o.id || ''] = null;
@@ -7787,11 +7973,7 @@
       o.id = freshId();
       if (old) idMap[old] = o.id;
       o.x += nb.x0; o.y += nb.y0;
-      if (o.type === 'image' && o.src) {
-        let key = bySrc.get(o.src);
-        if (!key) { key = 'img' + (Object.keys(assets).length + 1) + '_' + Date.now().toString(36); assets[key] = o.src; bySrc.set(o.src, key); }
-        o.asset = key; delete o.src;
-      }
+      if (o.type === 'image' && o.src) { o.asset = storeAsset(o.src); delete o.src; }
       return o;
     });
     for (const o of objs) {
@@ -7817,7 +7999,7 @@
     const name = $('#bs-name').value.trim() || 'Baustein';
     const objs = sel.map((o) => {
       const c = flowCopy(o);
-      if (c.type === 'image') { c.src = pubImgSrc(o); delete c.asset; }
+      if (c.type === 'image') { c.src = pubImgSrc(o); delete c.asset; } // blocks keep their pictures inline
       return c;
     });
     const nb = normBlock(objs);
@@ -9048,7 +9230,7 @@
   //   while state.obAlignPage is on (view setting).
 
   let obSeq = 0;
-  const obImgSrc = (o) => (state.doc && state.doc.assets && state.doc.assets[o.asset]) || o.src || '';
+  const obImgSrc = (o) => (state.doc && o.asset && assetData(o.asset)) || o.src || '';
   const obIsShapeText = (o) => !!o && o.type === 'shape' && !lvIsOpen(o);
   const obShapeText = (o) => obIsShapeText(o) && typeof o.html === 'string';
 
@@ -9471,9 +9653,7 @@
       const img = new Image();
       img.onload = () => {
         checkpoint();
-        const key = 'img' + (Object.keys(state.doc.assets).length + 1) + '_' + Date.now();
-        state.doc.assets[key] = src;
-        o.asset = key; o.rot = 0; delete o.src; delete o.placeholder;
+        o.asset = storeAsset(src); o.rot = 0; delete o.src; delete o.placeholder;
         const ia = img.naturalWidth / img.naturalHeight, fa = o.w / o.h;
         delete o.crop;
         if (ia > fa * 1.001) { const c = (1 - fa / ia) / 2; o.crop = { l: c, t: 0, r: c, b: 0 }; } else if (fa > ia * 1.001) { const c = (1 - ia / fa) / 2; o.crop = { l: 0, t: c, r: 0, b: c }; }
@@ -10330,17 +10510,20 @@
     if (r !== 0) return;
     const name = $('#pg-tname').value.trim().replace(/[\\/:*?"<>|]/g, '_').slice(0, 80);
     if (!name) return;
-    const d = JSON.parse(JSON.stringify(state.doc));
+    const d = { ...state.doc };
     delete d.merge;
-    const data = JSON.stringify(d);
     try {
       const existing = await pgUserTemplates();
       if (existing.some((t) => t.id === name)) {
         const o = await dialog('Vorlage ersetzen?', `<p>Eine Vorlage „${escHtml(name)}“ gibt es schon. Ersetzen?</p>`, ['Ersetzen', 'Abbrechen']);
         if (o !== 0) return;
       }
-      if (api && api.tplSave) await api.tplSave(name, data);
-      else { const all = JSON.parse(localStorage.getItem(PG_LOCAL_TPL) || '{}'); all[name] = data; localStorage.setItem(PG_LOCAL_TPL, JSON.stringify(all)); }
+      if (api && api.tplSaveDoc) {
+        const { body, ids } = docBody(d);
+        const res = await writeWithAssets(() => api.tplSaveDoc(name, body, ids), ids);
+        if (res && res.missing) throw new Error('Bilder fehlen');
+      } else if (api && api.tplSave) await api.tplSave(name, docFile(d));
+      else { const all = JSON.parse(localStorage.getItem(PG_LOCAL_TPL) || '{}'); all[name] = docFile(d); localStorage.setItem(PG_LOCAL_TPL, JSON.stringify(all)); }
       status(`Vorlage „${name}“ gespeichert.`);
       pgRenderMine();
     } catch (e) { status('Vorlage konnte nicht gespeichert werden: ' + e.message); }
@@ -10577,7 +10760,7 @@
     window.addEventListener('unhandledrejection', (e) => status('Interner Fehler: ' + ((e.reason && e.reason.message) || e.reason)));
 
     // Text widths change when a font finishes loading: redo the tab layout.
-    const relayout = () => { flowFontsChanged(); if ($('#current-page')) layoutTabs($('#current-page')); renderThumbs(); };
+    const relayout = () => { flowFontsChanged(); if ($('#current-page')) layoutTabs($('#current-page')); renderThumbs(false, true); };
     if (document.fonts) { document.fonts.addEventListener('loadingdone', relayout); document.fonts.ready.then(relayout); }
 
     // Browser preview / tests: index.html#load=<pub2json output or .pbe>
@@ -11025,6 +11208,6 @@
   document.addEventListener('selectionchange', () => { if (state.editing) requestAnimationFrame(drawRulers); });
   // ---------- end paragraph dialogs ----------
 
-  window.pubEditor = { state, commands, confirmUnsaved, startEditing: (id) => startEditing(findObj(id)), select, finishEditing, gotoPage, setZoom, newFromTemplate, preparePrint, extractAssets, autoSave, loadGoogleFonts, collectFonts, loadPrintFonts };
+  window.pubEditor = { checkpoint, assets: PA, state, commands, confirmUnsaved, startEditing: (id) => startEditing(findObj(id)), select, finishEditing, gotoPage, setZoom, newFromTemplate, preparePrint, extractAssets, autoSave, loadGoogleFonts, collectFonts, loadPrintFonts };
   init();
 })();
