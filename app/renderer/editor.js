@@ -1568,6 +1568,7 @@
         const z = PX * state.zoom;
         if (horiz) ctx.fillRect(origin + b.x * z, 0, b.w * z, rect.height); else ctx.fillRect(0, origin + b.y * z, rect.width, b.h * z);
       }
+      if (horiz) drawRulerTabs(ctx, origin, rect.height);
     }
   }
 
@@ -2613,6 +2614,9 @@
       { label: 'Suchen und Ersetzen …', key: 'Strg+H', run: () => openFind(true) },
       { label: 'Zeichenabstand …', run: charSpacingDialog },
       { label: 'Initial …', run: dropCapDialog },
+      { label: 'Absatz …', run: paragraphDialog },
+      { label: 'Tabstopps …', run: tabsDialog },
+      { label: 'Aufzählungszeichen und Nummerierung …', run: bulletsDialog },
       { label: 'Symbol einfügen …', run: symbolDialog },
       '-',
       { label: 'Textfeld formatieren …', run: formatObjectDialog },
@@ -3482,6 +3486,439 @@
       });
     }
   }
+
+  // ---------- paragraph dialogs: Absatz, Tabstopps, Aufzählung (1.4) ----------
+  // Paragraph formatting stays inline CSS on <p> exactly as the importer
+  // writes it: indents as margin-left/-right and text-indent, space before as
+  // padding-top, space after as margin-bottom, tab stops as data-tabs tokens
+  // and list markers as <span class="list-marker"> + tab with a hanging indent.
+  // New lists also carry data-list (bullet | num) so they can be renumbered.
+
+  const pdCm = (pt) => +(pt / 72 * 2.54).toFixed(2);
+  const pdPt = (cm) => (parseFloat(cm) || 0) * 72 / 2.54;
+  const pdFmt = (v, d = 2) => (+v.toFixed(d)).toString().replace('.', ',');
+  const pxPt = (v) => (parseFloat(v) || 0) / PX;
+
+  // Selected text box, the remembered selection and the paragraphs it touches.
+  function paraContext() {
+    const o = selectedText();
+    if (!o) { status('Bitte ein Textfeld auswählen.'); return null; }
+    const saved = state.lastRange;
+    const c = $('.content', objEl(o.id));
+    let paras = $$('p, li', c);
+    if (state.editing === o.id && saved && c.contains(saved.startContainer)) {
+      const hit = paras.filter((p) => saved.intersectsNode(p));
+      if (hit.length) paras = hit;
+    }
+    return { o, saved, paras, first: paras[0] || null };
+  }
+
+  function applyParas(ctx, fn) {
+    state.lastRange = ctx.saved;
+    restoreEditRange();
+    withText((c) => {
+      fn(selectedParas(c), c);
+      renumberLists(c);
+    });
+    requestAnimationFrame(drawRulers);
+  }
+
+  async function paragraphDialog() {
+    const ctx = paraContext();
+    if (!ctx || !ctx.first) return;
+    const p = ctx.first;
+    const cs = getComputedStyle(p);
+    const align = cs.textAlign === 'start' ? 'left' : cs.textAlign === 'end' ? 'right' : cs.textAlign;
+    const lhRaw = p.style.lineHeight || '';
+    let lhVal = 1, lhUnit = 'lines';
+    if (/pt$/.test(lhRaw)) { lhVal = parseFloat(lhRaw); lhUnit = 'pt'; } else if (/px$/.test(lhRaw)) { lhVal = pxPt(lhRaw); lhUnit = 'pt'; } else if (parseFloat(lhRaw)) lhVal = parseFloat(lhRaw);
+    const before = p.style.paddingTop ? pxPt(cs.paddingTop) : pxPt(cs.marginTop);
+    const num = (id, label, val, step = '0.01', extra = '') => `<label>${label} <input id="${id}" type="number" step="${step}" value="${val}"${extra}></label>`;
+    const sel = (id, label, opts, cur) => `<label>${label} <select id="${id}">${opts.map(([v, n]) => `<option value="${v}"${v === cur ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
+    const r = await dialog('Absatz', `<div class="fmt para-dlg">
+      <h3>Allgemein</h3><div class="fmt-row">${sel('pd-align', 'Ausrichtung', [['left', 'Links'], ['center', 'Zentriert'], ['right', 'Rechts'], ['justify', 'Blocksatz']], align)}</div>
+      <h3>Einzüge (cm)</h3>
+      <div class="fmt-row">${num('pd-left', 'Links', pdCm(pxPt(cs.marginLeft)))}${num('pd-right', 'Rechts', pdCm(pxPt(cs.marginRight)))}</div>
+      <div class="fmt-row">${num('pd-first', 'Erste Zeile', pdCm(pxPt(cs.textIndent)))}<span></span></div>
+      <h3>Abstand</h3>
+      <div class="fmt-row">${num('pd-before', 'Vor (pt)', +before.toFixed(1), '0.5', ' min="0"')}${num('pd-after', 'Nach (pt)', +pxPt(cs.marginBottom).toFixed(1), '0.5', ' min="0"')}</div>
+      <div class="fmt-row">${num('pd-lh', 'Zeilenabstand', +lhVal.toFixed(2), '0.05', ' min="0"')}${sel('pd-lhu', 'in', [['lines', 'Zeilen (Vielfaches)'], ['pt', 'pt (genau)']], lhUnit)}</div>
+      <div class="hint">Gilt für die markierten Absätze, sonst für alle Absätze im Textfeld. Ein negativer Wert bei „Erste Zeile“ ergibt einen hängenden Einzug.</div></div>`,
+    ['OK', 'Tabstopps …', 'Abbrechen']);
+    if (r === 2) return;
+    const v = (id) => parseFloat($('#' + id).value);
+    const vals = {
+      align: $('#pd-align').value, left: pdPt(v('pd-left')), right: pdPt(v('pd-right')), first: pdPt(v('pd-first')),
+      before: Math.max(0, v('pd-before') || 0), after: Math.max(0, v('pd-after') || 0), lh: v('pd-lh'), lhu: $('#pd-lhu').value,
+    };
+    applyParas(ctx, (ps) => {
+      for (const q of ps) {
+        q.style.textAlign = vals.align;
+        q.style.marginLeft = vals.left.toFixed(2) + 'pt';
+        q.style.marginRight = vals.right.toFixed(2) + 'pt';
+        q.style.textIndent = vals.first.toFixed(2) + 'pt';
+        q.style.paddingTop = vals.before.toFixed(2) + 'pt';
+        q.style.marginTop = '';
+        q.style.marginBottom = vals.after.toFixed(2) + 'pt';
+        if (vals.lh > 0) q.style.lineHeight = vals.lhu === 'pt' ? vals.lh.toFixed(2) + 'pt' : String(+vals.lh.toFixed(3));
+      }
+    });
+    if (r === 1) tabsDialog();
+  }
+
+  // ---- tab stops ----
+
+  const TAB_ALIGN = { l: 'Links', c: 'Zentriert', r: 'Rechts', d: 'Dezimal' };
+  const TAB_LEADER = { '': 'Ohne', '.': 'Punkte', '-': 'Striche', _: 'Linie' };
+
+  function tabStopsOf(p) {
+    return (p.dataset.tabs || '').split(' ').filter(Boolean).map((tok) => {
+      const m = /^(-?[0-9.]+)([lrcd]?)(.?)$/.exec(tok);
+      return m ? { pos: parseFloat(m[1]), align: m[2] || 'l', leader: m[3] || '' } : null;
+    }).filter((s) => s && !isNaN(s.pos)).sort((a, b) => a.pos - b.pos);
+  }
+
+  // Same token format as the importer: "200.0r." (pt, alignment, leader).
+  function tabStopToken(s) {
+    return s.pos.toFixed(1) + (s.align !== 'l' ? s.align : s.leader ? 'l' : '') + s.leader;
+  }
+
+  async function tabsDialog() {
+    const ctx = paraContext();
+    if (!ctx || !ctx.first) return;
+    let stops = tabStopsOf(ctx.first);
+    const label = (s) => `${pdFmt(pdCm(s.pos))} cm – ${TAB_ALIGN[s.align] || s.align}${s.leader ? ', ' + (TAB_LEADER[s.leader] || s.leader) : ''}`;
+    const radios = (name, map, cur) => Object.entries(map).map(([k, n]) => `<label class="check"><input type="radio" name="${name}" value="${escHtml(k)}"${k === cur ? ' checked' : ''}> ${n}</label>`).join('');
+    const body = `<div class="fmt tabs-dlg">
+      <div class="fmt-row"><label>Position (cm) <input id="td-pos" type="number" step="0.01" min="0"></label></div>
+      <div class="fmt-row"><select id="td-list" size="6"></select>
+        <div class="td-btns"><button type="button" id="td-set">Festlegen</button><button type="button" id="td-del">Löschen</button><button type="button" id="td-clear">Alle löschen</button></div></div>
+      <h3>Ausrichtung</h3><div class="fmt-row radios">${radios('td-align', TAB_ALIGN, 'l')}</div>
+      <h3>Füllzeichen</h3><div class="fmt-row radios">${radios('td-leader', TAB_LEADER, '')}</div>
+      <div class="hint">Positionen zählen vom linken Rand des Textbereichs. Ohne eigene Tabstopps springt der Tabulator alle 1,27 cm weiter.</div></div>`;
+    const read = () => ({
+      pos: pdPt($('#td-pos').value),
+      align: ($('input[name="td-align"]:checked') || {}).value || 'l',
+      leader: ($('input[name="td-leader"]:checked') || {}).value || '',
+    });
+    const fill = (keep) => {
+      const list = $('#td-list');
+      list.innerHTML = stops.map((s, i) => `<option value="${i}">${escHtml(label(s))}</option>`).join('');
+      if (keep >= 0 && keep < stops.length) list.value = String(keep);
+    };
+    const set = () => {
+      const s = read();
+      if ($('#td-pos').value === '' || !(s.pos >= 0)) return -1;
+      // the shown cm value of an existing stop keeps its exact position
+      const same = stops.find((x) => pdCm(x.pos) === +$('#td-pos').value);
+      if (same) s.pos = same.pos;
+      stops = stops.filter((x) => Math.abs(x.pos - s.pos) > 0.3); // 0.01 cm
+      stops.push(s);
+      stops.sort((a, b) => a.pos - b.pos);
+      return stops.indexOf(s);
+    };
+    const show = () => {
+      const s = stops[+$('#td-list').value];
+      if (!s) return;
+      $('#td-pos').value = pdCm(s.pos);
+      for (const [n, val] of [['td-align', s.align], ['td-leader', s.leader]]) {
+        const x = $$(`input[name="${n}"]`).find((i) => i.value === val);
+        if (x) x.checked = true;
+      }
+    };
+    const r = await dialog('Tabstopps', body, ['OK', 'Abbrechen'], (b) => {
+      fill(0);
+      $('#td-list', b).addEventListener('change', show);
+      $('#td-set', b).addEventListener('click', () => { fill(set()); $('#td-pos').focus(); });
+      $('#td-del', b).addEventListener('click', () => {
+        let i = +$('#td-list').value;
+        if (!stops[i] || $('#td-list').selectedIndex < 0) i = stops.findIndex((x) => Math.abs(x.pos - read().pos) <= 0.3);
+        if (i >= 0) stops.splice(i, 1);
+        fill(Math.min(i, stops.length - 1));
+        show();
+      });
+      $('#td-clear', b).addEventListener('click', () => { stops = []; fill(-1); });
+      show();
+    });
+    if (r !== 0) return;
+    set(); // a position typed but not yet set counts too
+    const tokens = stops.map(tabStopToken).join(' ');
+    applyParas(ctx, (ps) => {
+      for (const q of ps) { if (tokens) q.dataset.tabs = tokens; else q.removeAttribute('data-tabs'); }
+    });
+  }
+
+  // ---- bullets and numbering ----
+
+  const LIST_BULLETS = ['•', '◦', '▪', '■', '–', '✓', '✔', '☐', '☑', '☒', '➔', '►', '★', '♦', '○', '●'];
+  const LIST_FORMATS = { 1: '1, 2, 3', a: 'a, b, c', A: 'A, B, C', i: 'i, ii, iii', I: 'I, II, III' };
+  const LIST_SEPS = [['', '.', '1.'], ['', ')', '1)'], ['(', ')', '(1)'], ['', ':', '1:'], ['', '', '1']];
+
+  function listNum(fmt, n) {
+    const roman = (k) => { let s = ''; for (const [v, c] of [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']]) while (k >= v) { s += c; k -= v; } return s; };
+    const letters = (k) => { let s = ''; while (k > 0) { k--; s = String.fromCharCode(65 + (k % 26)) + s; k = Math.floor(k / 26); } return s; };
+    switch (fmt) {
+      case 'I': return roman(n);
+      case 'i': return roman(n).toLowerCase();
+      case 'A': return letters(n);
+      case 'a': return letters(n).toLowerCase();
+      default: return String(n);
+    }
+  }
+
+  function listMarkerOf(p) {
+    const m = p.firstElementChild;
+    if (!m || !m.classList.contains('list-marker')) return null;
+    // nothing but whitespace may come before the marker
+    for (let n = p.firstChild; n && n !== m; n = n.nextSibling) if (n.nodeType !== 3 || /\S/.test(n.data)) return null;
+    return m;
+  }
+
+  // List settings of a paragraph, also for imported lists without data-list.
+  function listInfo(p) {
+    const m = listMarkerOf(p);
+    if (!m) return null;
+    const indent = pxPt(getComputedStyle(p).marginLeft);
+    if (p.dataset.list === 'num') {
+      return { type: 'num', fmt: p.dataset.listFmt || '1', pre: p.dataset.listPre || '', suf: p.dataset.listSuf || '', start: +(p.dataset.listStart || 1), indent };
+    }
+    if (p.dataset.list === 'bullet') return { type: 'bullet', char: m.textContent, indent };
+    const t = m.textContent.trim();
+    const nm = /^(\(?)([0-9]+|[ivxlm]+|[IVXLM]+|[a-z]|[A-Z])([.):]?)$/.exec(t);
+    if (nm) {
+      const s = nm[2];
+      const fmt = /^[0-9]+$/.test(s) ? '1' : /^[ivxlm]{2,}$|^[ivx]$/.test(s) ? 'i' : /^[IVXLM]{2,}$|^[IVX]$/.test(s) ? 'I' : /[a-z]/.test(s) ? 'a' : 'A';
+      return { type: 'num', fmt, pre: nm[1], suf: nm[3], start: fmt === '1' ? parseInt(s, 10) : 1, indent, imported: true };
+    }
+    return { type: 'bullet', char: t || '•', indent };
+  }
+
+  function removeList(p) {
+    const m = listMarkerOf(p);
+    if (m) {
+      const t = m.nextElementSibling;
+      if (t && t.classList.contains('tab') && t.previousSibling === m) t.remove();
+      m.remove();
+      p.style.marginLeft = '';
+      p.style.textIndent = '';
+      if (!p.firstChild) p.appendChild(document.createElement('br'));
+    }
+    for (const k of ['list', 'listFmt', 'listPre', 'listSuf', 'listStart']) delete p.dataset[k];
+  }
+
+  function setList(p, info, label) {
+    removeList(p);
+    const m = el('span', 'list-marker');
+    m.contentEditable = 'false';
+    m.textContent = label;
+    // the marker takes the look of the paragraph's first character
+    const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (/\S/.test(n.data) && !n.parentElement.closest('.tab, .field') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) });
+    const tn = w.nextNode();
+    if (tn && tn.parentElement !== p) {
+      const cs = getComputedStyle(tn.parentElement);
+      m.style.fontSize = (parseFloat(cs.fontSize) / PX).toFixed(1) + 'pt';
+      if (info.type === 'num') { m.style.fontFamily = cs.fontFamily; m.style.fontWeight = cs.fontWeight; }
+      m.style.color = cs.color;
+    }
+    const t = el('span', 'tab');
+    t.textContent = '\t';
+    if (p.childNodes.length === 1 && p.firstChild.nodeName === 'BR') p.firstChild.remove();
+    p.prepend(m, t);
+    if (p.lastChild === t) p.appendChild(document.createElement('br'));
+    p.style.marginLeft = info.indent.toFixed(2) + 'pt';
+    p.style.textIndent = (-info.indent).toFixed(2) + 'pt';
+    p.dataset.list = info.type;
+    if (info.type === 'num') {
+      p.dataset.listFmt = info.fmt;
+      p.dataset.listPre = info.pre;
+      p.dataset.listSuf = info.suf;
+    }
+  }
+
+  // Number consecutive numbered paragraphs (data-list="num") again.
+  function renumberLists(c) {
+    let prev = null, n = 0;
+    for (const p of $$('p', c)) {
+      const m = listMarkerOf(p);
+      if (!m || p.dataset.list !== 'num') { prev = null; continue; }
+      const key = [p.dataset.listFmt, p.dataset.listPre, p.dataset.listSuf].join('|');
+      if (p.dataset.listStart) n = +p.dataset.listStart;
+      else if (prev === key) n++;
+      else n = 1;
+      prev = key;
+      const label = (p.dataset.listPre || '') + listNum(p.dataset.listFmt || '1', n) + (p.dataset.listSuf || '');
+      if (m.textContent !== label) m.textContent = label;
+    }
+  }
+
+  function applyList(ctx, info) {
+    applyParas(ctx, (ps) => {
+      ps.filter((p) => p.tagName === 'P').forEach((p, i) => {
+        if (info.type === 'none') { removeList(p); return; }
+        setList(p, info, info.type === 'bullet' ? info.char : info.pre + listNum(info.fmt, info.start + i) + info.suf);
+        if (info.type === 'num' && i === 0) p.dataset.listStart = String(info.start);
+      });
+    });
+  }
+
+  // Ribbon buttons: switch bullets / numbering on or off for the selection.
+  function toggleList(type) {
+    const ctx = paraContext();
+    if (!ctx) return;
+    const ps = ctx.paras.filter((p) => p.tagName === 'P');
+    const on = ps.length && ps.every((p) => { const i = listInfo(p); return i && i.type === type; });
+    const cur = ps.length ? listInfo(ps[0]) : null;
+    const indent = (cur && cur.indent) || 18;
+    if (on) applyList(ctx, { type: 'none' });
+    else if (type === 'bullet') applyList(ctx, { type, char: '•', indent });
+    else applyList(ctx, { type, fmt: '1', pre: '', suf: '.', start: 1, indent });
+  }
+
+  async function bulletsDialog() {
+    const ctx = paraContext();
+    if (!ctx || !ctx.first) return;
+    const cur = listInfo(ctx.first) || { type: 'none', indent: 18 };
+    let char = cur.type === 'bullet' ? cur.char : '•';
+    const sepIdx = Math.max(0, LIST_SEPS.findIndex(([a, b]) => a === (cur.pre || '') && b === (cur.type === 'num' ? cur.suf : '.')));
+    const chars = LIST_BULLETS.includes(char) ? LIST_BULLETS : [char, ...LIST_BULLETS];
+    const r = await dialog('Aufzählungszeichen und Nummerierung', `<div class="fmt list-dlg">
+      <div class="fmt-row radios">${[['none', 'Keine'], ['bullet', 'Aufzählungszeichen'], ['num', 'Nummerierung']].map(([v, n]) => `<label class="check"><input type="radio" name="ld-type" value="${v}"${v === cur.type ? ' checked' : ''}> ${n}</label>`).join('')}</div>
+      <div class="ld-bullet"><h3>Aufzählungszeichen</h3>
+        <div class="symbol-grid ld-chars">${chars.map((s) => `<button type="button" data-ch="${escHtml(s)}"${s === char ? ' class="on"' : ''}>${escHtml(s)}</button>`).join('')}</div>
+        <div class="fmt-row"><label>Anderes Zeichen <input id="ld-char" type="text" maxlength="2" value=""></label></div></div>
+      <div class="ld-num"><h3>Nummerierung</h3>
+        <div class="fmt-row"><label>Format <select id="ld-fmt">${Object.entries(LIST_FORMATS).map(([k, n]) => `<option value="${k}"${k === (cur.fmt || '1') ? ' selected' : ''}>${n}</option>`).join('')}</select></label></div>
+        <div class="fmt-row"><label>Trennzeichen <select id="ld-sep">${LIST_SEPS.map((s, i) => `<option value="${i}"${i === sepIdx ? ' selected' : ''}>${s[2]}</option>`).join('')}</select></label></div>
+        <div class="fmt-row"><label>Beginnen mit <input id="ld-start" type="number" min="1" step="1" value="${cur.start || 1}"></label></div></div>
+      <h3>Einzug</h3><div class="fmt-row"><label>Einzug (cm) <input id="ld-indent" type="number" step="0.01" min="0" value="${pdCm(cur.indent || 18)}"></label></div>
+      <div class="hint">Vorschau: <b id="ld-preview"></b><br>Der Einzug ist der Abstand vom Rand bis zum Text; das Zeichen steht davor (hängender Einzug).</div></div>`,
+    ['OK', 'Abbrechen'], (b) => {
+      const sync = () => {
+        const t = $('input[name="ld-type"]:checked', b).value;
+        $('.ld-bullet', b).classList.toggle('dim', t !== 'bullet');
+        $('.ld-num', b).classList.toggle('dim', t !== 'num');
+        const [pre, suf] = LIST_SEPS[+$('#ld-sep', b).value];
+        const st = Math.max(1, parseInt($('#ld-start', b).value, 10) || 1);
+        $('#ld-preview', b).textContent = t === 'none' ? 'keine' : t === 'bullet' ? `${char} Text` : [0, 1, 2].map((k) => pre + listNum($('#ld-fmt', b).value, st + k) + suf).join('   ');
+      };
+      const pickType = (t) => { const x = $(`input[name="ld-type"][value="${t}"]`, b); if (x) x.checked = true; };
+      $('.ld-chars', b).addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-ch]');
+        if (!btn) return;
+        char = btn.dataset.ch;
+        $$('.ld-chars button', b).forEach((x) => x.classList.toggle('on', x === btn));
+        pickType('bullet'); sync();
+      });
+      $('#ld-char', b).addEventListener('input', (e) => {
+        const ch = [...e.target.value.trim()][0];
+        if (ch) { char = ch; $$('.ld-chars button', b).forEach((x) => x.classList.remove('on')); pickType('bullet'); }
+        sync();
+      });
+      for (const id of ['#ld-fmt', '#ld-sep', '#ld-start']) $(id, b).addEventListener('input', () => { pickType('num'); sync(); });
+      b.addEventListener('change', sync);
+      sync();
+    });
+    if (r !== 0) return;
+    const [pre, suf] = LIST_SEPS[+$('#ld-sep').value];
+    applyList(ctx, {
+      type: $('input[name="ld-type"]:checked').value, char, fmt: $('#ld-fmt').value, pre, suf,
+      start: Math.max(1, parseInt($('#ld-start').value, 10) || 1),
+      indent: Math.max(0, pdPt($('#ld-indent').value)),
+    });
+  }
+
+  // Enter in a list paragraph continues the list in the new paragraph.
+  function continueList(ev) {
+    if (ev.inputType !== 'insertParagraph' || !state.editing) return;
+    const d = objEl(state.editing);
+    const sel = getSelection();
+    if (!d || !sel.rangeCount || !d.contains(sel.anchorNode)) return;
+    const n = sel.anchorNode.nodeType === 3 ? sel.anchorNode.parentElement : sel.anchorNode;
+    const p = n && n.closest('p');
+    const prev = p && p.previousElementSibling;
+    if (!p || !prev || prev.tagName !== 'P' || !listMarkerOf(prev)) return;
+    delete p.dataset.listStart;
+    if (!listMarkerOf(p)) {
+      const info = listInfo(prev);
+      if (info.imported) {
+        // imported numbering: from now on renumber it like a new list
+        const head = !prev.previousElementSibling || !listMarkerOf(prev.previousElementSibling);
+        Object.assign(prev.dataset, { list: 'num', listFmt: info.fmt, listPre: info.pre, listSuf: info.suf });
+        if (head || !prev.previousElementSibling.dataset.list) prev.dataset.listStart = String(info.start);
+      }
+      const keepTabs = p.dataset.tabs;
+      // an empty new paragraph types in the look of the previous one
+      if (!/\S/.test(p.textContent)) {
+        let last = null;
+        const w = document.createTreeWalker(prev, NodeFilter.SHOW_TEXT);
+        for (let t; (t = w.nextNode());) if (/\S/.test(t.data) && !t.parentElement.closest('.list-marker, .tab')) last = t;
+        if (last && last.parentElement !== prev) {
+          const cs = getComputedStyle(last.parentElement);
+          Object.assign(p.style, { fontSize: (parseFloat(cs.fontSize) / PX).toFixed(1) + 'pt', fontFamily: cs.fontFamily, color: cs.color });
+        }
+      }
+      setList(p, info, info.type === 'bullet' ? info.char : '');
+      if (keepTabs) p.dataset.tabs = keepTabs;
+      const r = document.createRange();
+      r.setStartAfter(listMarkerOf(p).nextElementSibling);
+      r.collapse(true);
+      sel.removeAllRanges(); sel.addRange(r);
+    }
+    renumberLists($('.content', d));
+    layoutTabs(d);
+  }
+
+  // Horizontal ruler: indents and tab stops of the paragraph being edited.
+  function drawRulerTabs(ctx, origin, h) {
+    if (!state.editing) return;
+    const o = findObj(state.editing);
+    const d = objEl(state.editing);
+    if (!o || !d || o.type !== 'text' || objAngle(o)) return;
+    let n = state.lastRange && state.lastRange.startContainer;
+    if (n && n.nodeType === 3) n = n.parentElement;
+    const p = (n && d.contains(n) && n.closest('p, li')) || $('.content p, .content li', d);
+    if (!p) return;
+    const pad = o.pad || [3.6, 3.6, 3.6, 3.6];
+    const z = PX * state.zoom;
+    const x0 = origin + (o.x + pad[3]) * z, x1 = origin + (o.x + o.w - pad[1]) * z;
+    const cs = getComputedStyle(p);
+    const left = pxPt(cs.marginLeft), right = pxPt(cs.marginRight), first = pxPt(cs.textIndent);
+    ctx.save();
+    ctx.fillStyle = '#4a4a4a'; ctx.strokeStyle = '#333'; ctx.lineWidth = 1.5;
+    const tri = (x, up) => {
+      ctx.beginPath();
+      if (up) { ctx.moveTo(x - 4, h); ctx.lineTo(x + 4, h); ctx.lineTo(x, h - 5); } else { ctx.moveTo(x - 4, 0); ctx.lineTo(x + 4, 0); ctx.lineTo(x, 5); }
+      ctx.closePath(); ctx.fill();
+    };
+    tri(x0 + (left + first) * z, false); // first line indent
+    tri(x0 + left * z, true); // left indent
+    tri(x1 - right * z, true); // right indent
+    for (const s of tabStopsOf(p)) {
+      const x = Math.round(x0 + s.pos * z) + 0.5, b = h - 2;
+      ctx.beginPath();
+      ctx.moveTo(x, b - 7); ctx.lineTo(x, b);
+      if (s.align === 'l') ctx.lineTo(x + 5, b);
+      else if (s.align === 'r') ctx.lineTo(x - 5, b);
+      else { ctx.moveTo(x - 4, b); ctx.lineTo(x + 4, b); }
+      ctx.stroke();
+      if (s.align === 'd') ctx.fillRect(x + 2, b - 6, 2, 2);
+    }
+    ctx.restore();
+  }
+
+  Object.assign(commands, {
+    'para-dialog': paragraphDialog,
+    'tabs-dialog': tabsDialog,
+    'bullets-dialog': bulletsDialog,
+    bullets: () => toggleList('bullet'),
+    numbering: () => toggleList('num'),
+  });
+  $('#canvas-wrap').addEventListener('input', continueList);
+  // entries of the native right-click menu while typing (main.js)
+  const PARA_MENU_CMDS = ['para-dialog', 'tabs-dialog', 'bullets-dialog'];
+  if (api && api.onRunCommand) api.onRunCommand((c) => { if (PARA_MENU_CMDS.includes(c)) commands[c](); });
+  document.addEventListener('selectionchange', () => { if (state.editing) requestAnimationFrame(drawRulers); });
+  // ---------- end paragraph dialogs ----------
 
   window.pubEditor = { state, commands, confirmUnsaved, startEditing: (id) => startEditing(findObj(id)), select, finishEditing, gotoPage, setZoom, newFromTemplate, preparePrint, extractAssets, autoSave, loadGoogleFonts, collectFonts, loadPrintFonts };
   init();

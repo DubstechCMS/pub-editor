@@ -31,4 +31,5 @@ contextBridge.exposeInMainWorld('api', {
   cancelFontDownload: () => ipcRenderer.invoke('fonts-download-cancel'),
   onFontDownloadProgress: (cb) => ipcRenderer.on('font-download-progress', (_e, p) => cb(p)),
   onOpenRequest: (cb) => ipcRenderer.on('open-request', (_e, p) => cb(p)),
+  onRunCommand: (cb) => ipcRenderer.on('run-command', (_e, c) => cb(c)),
 });

@@ -278,3 +278,17 @@ body.hide-guides .page .grid-line { display: none; }
 #dialog .body .ci-logo img { max-width: 60px; max-height: 40px; border: 1px solid #ddd; }
 #dialog .body .ci-logo button { font: inherit; padding: 3px 8px; border: 1px solid #aaa; background: #fff; cursor: pointer; }
 .panel select.company-field { width: 150px; }
+/* paragraph dialogs (Absatz, Tabstopps, Aufzählung) */
+#ribbon .para-row { align-items: flex-start; }
+#ribbon .para-dlg-btns { margin-left: 6px; align-items: stretch; }
+#ribbon .para-dlg-btns button { justify-content: flex-start; }
+#dialog .body .fmt-row.radios { flex-wrap: wrap; gap: 4px 14px; }
+#dialog .body .fmt-row.radios label.check { flex: none; gap: 5px; }
+#dialog .body .fmt-row input[type=radio] { width: auto; }
+#dialog .body .tabs-dlg #td-list { width: 220px; height: 112px; }
+#dialog .body .tabs-dlg .td-btns { display: flex; flex-direction: column; gap: 6px; }
+#dialog .body .tabs-dlg .td-btns button { padding: 4px 10px; border: 1px solid #aaa; background: #fff; cursor: pointer; }
+#dialog .body .list-dlg .ld-chars { grid-template-columns: repeat(8, 30px); margin: 4px 0; }
+#dialog .body .list-dlg .ld-chars button.on { background: var(--accent-light); border-color: var(--accent); }
+#dialog .body .list-dlg .dim { opacity: .45; }
+#dialog .body .list-dlg #ld-char { width: 60px; }
