@@ -2255,20 +2255,22 @@
   // Like Publisher, text fits while the baseline of its last line is inside
   // the frame: descenders, the spacing below the last line and its space
   // after may stick out. Returns that baseline in px from the content top
-  // (estimated from the last character's box), Infinity when unknown.
+  // (a zero-size marker behind the last character sits on the baseline; the
+  // glyph box of script fonts is much taller than the line), Infinity when
+  // unknown.
   function lastBaseline(c) {
     const w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
     let last = null, n;
     while ((n = w.nextNode())) if (n.data.trim()) last = n;
     if (!last) return 0;
-    const i = last.data.replace(/\s+$/, '').length;
-    const r = document.createRange();
-    r.setStart(last, i - 1); r.setEnd(last, i);
-    const rects = r.getClientRects();
-    const b = rects[rects.length - 1];
     const box = c.getBoundingClientRect();
-    if (!b || !box.width || !c.offsetWidth) return Infinity;
-    return (b.bottom - b.height * 0.22 - box.top) / (box.width / c.offsetWidth);
+    if (!box.width || !c.offsetWidth) return Infinity;
+    const m = document.createElement('span');
+    m.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+    last.parentNode.insertBefore(m, last.nextSibling);
+    const y = m.getBoundingClientRect().bottom;
+    m.remove();
+    return (y - box.top) / (box.width / c.offsetWidth);
   }
 
   // Publisher does not show text whose baseline is below the text area. Clip
