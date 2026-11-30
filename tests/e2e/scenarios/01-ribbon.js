@@ -21,9 +21,10 @@ module.exports = (scenario, { L }) => {
         await L.sleep(30);
         const r = await js(win, `const p = $('.panel.active'); const vw = document.documentElement.clientWidth;
           const off = $$('button, select, input', p).filter((b) => b.getClientRects().length && b.getBoundingClientRect().right > vw + 1 && getComputedStyle(b).visibility !== 'hidden').map((b) => b.dataset.cmd || b.id || b.title);
-          return { off, scroll: document.documentElement.scrollWidth > vw + 1, canvas: $('#canvas-wrap').getBoundingClientRect().height };`);
+          return { off, scroll: document.documentElement.scrollWidth > vw + 1, canvas: $('#canvas-wrap').getBoundingClientRect().height, bottom: Math.max(...$$('#canvas-wrap, #statusbar, #status-msg').filter((e) => e.getClientRects().length).map((e) => e.getBoundingClientRect().bottom)), ih: innerHeight };`);
         check(`${w}x${h} tab ${t}: no button outside the window`, !r.off.length && !r.scroll, r);
         if (t === 'home') check(`${w}x${h}: canvas has room`, r.canvas > h * 0.35, r.canvas);
+        if (t === 'home') check(`${w}x${h}: canvas and status bar inside the window`, r.bottom <= r.ih + 1, r);
       }
     }
     await js(win, `$('#ribbon-tabs .tab[data-tab="home"]').click(); return 1;`);

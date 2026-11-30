@@ -1194,6 +1194,7 @@
         d.replaceWith(renderObj(o, state.doc.assets));
       } else if (flowCommit(o, html)) { /* linked text box */ } else if (html !== state.editStart) {
         state.undo.push(state.editSnap);
+        if (state.undo.length > 100) state.undo.shift();
         state.redo = [];
         o.html = html;
         applyAutofit(o);
@@ -5796,6 +5797,7 @@
     state.flowEdit = null;
     if (head.html !== start) {
       state.undo.push(state.editSnap);
+      if (state.undo.length > 100) state.undo.shift();
       state.redo = [];
       state.dirty = true;
       updateTitle();

@@ -129,22 +129,26 @@ module.exports = (scenario, { L }) => {
     const base = await L.docState(win);
     const targets = ['tx', 'sh', 'im', 'tb', 'wa', 'g1', 'ln', null];
     const problems = [];
+    let lastMiss = null;
     let total = 0;
     for (const t of targets) {
       const sel = t ? `#current-page .obj[data-id="${t}"]` : '#current-page';
       const openMenu = async () => {
         await js(win, `E.select(null); return 1;`);
-        if (!t) await js(win, `$('#canvas-wrap').scrollTop = 0; $('#canvas-wrap').scrollLeft = 0; return 1;`); // page: its empty top left corner
-        const r = t ? await L.rectOf(win, sel) : await js(win, `const b = $('#current-page').getBoundingClientRect(); return { l: b.left, t: b.top };`);
-        const x = t ? r.x : r.l + 15, y = t ? r.y : r.t + 15;
+        // page: an empty spot (120, 650 pt) scrolled into the middle of the view
+        const r = t ? await L.rectOf(win, sel) : await js(win, `const w = $('#canvas-wrap'), b = $('#current-page').getBoundingClientRect(), wb = w.getBoundingClientRect();
+          w.scrollTop += b.top + 650 * (b.width / S.doc.pages[0].w) - (wb.top + wb.height / 2); const b2 = $('#current-page').getBoundingClientRect(); return { x: b2.left + 120 * b2.width / S.doc.pages[0].w, y: b2.top + 650 * b2.width / S.doc.pages[0].w };`);
+        const x = r.x, y = r.y;
+        await sleep(150); // a scroll of the canvas closes context menus: let it happen first
         if (t) await L.mouseAt(win, x, y); // select first (a group: whole group)
         await L.mouseAt(win, x, y, { button: 'right' });
         const m = await js(win, `const m = $('#ctx-menu'); if (!m) return null; const q = m.getBoundingClientRect(); return { fits: q.top >= 0 && q.bottom <= innerHeight, items: $$('#ctx-menu button').map((b) => ({ label: b.textContent, off: b.disabled })) };`);
         if (m && !m.fits && !problems.some((p) => p.t === t && p.err === 'menu taller than the window')) problems.push({ t, err: 'menu taller than the window' });
+        if (!m) lastMiss = await js(win, `const e = document.elementFromPoint(${x}, ${y}); return [${x}, ${y}, e && (e.tagName + '#' + e.id + '.' + e.className), S.tool, S.editing, S.page, innerWidth, innerHeight]`);
         return m && m.items;
       };
       const items = await openMenu();
-      if (!items) { problems.push({ t, err: 'no context menu' }); continue; }
+      if (!items) { problems.push({ t, err: 'no context menu', at: lastMiss }); continue; }
       await closeAll(win);
       for (let i = 0; i < items.length; i++) {
         if (items[i].off) continue;

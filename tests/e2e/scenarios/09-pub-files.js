@@ -25,7 +25,10 @@ module.exports = (scenario, { L, PUB_DIR, OUT }) => {
     console.log('  file #' + (n + 1)); // no file names in logs
     L.dialogs.open.push(file);
     await L.key(win, 'O', ['ctrl']);
-    const ok = await L.waitFor(win, `return /\\.pbe$/.test(S.name) && S.name !== 'Unbenannt.pbe'`, 60000);
+    await L.waitFor(win, `return (/\\.pbe$/.test(S.name) && S.name !== 'Unbenannt.pbe') || /fehlgeschlagen/.test($('#status-msg').textContent)`, 60000);
+    const failed = await js(win, `return /fehlgeschlagen/.test($('#status-msg').textContent) ? $('#status-msg').textContent : null`);
+    if (failed) { check('unreadable file reported in the status bar', /Datei/.test(failed), failed); return; }
+    const ok = await js(win, `return S.name !== 'Unbenannt.pbe'`);
     check('opened', ok, await js(win, `return $('#status-msg').textContent`));
     if (!ok) return;
     await sleep(800);

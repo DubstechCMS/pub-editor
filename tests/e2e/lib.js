@@ -122,7 +122,7 @@ async function ribbon(win, cmd, opts) {
 }
 // Point of the current page in window coordinates (x, y in pt).
 async function pagePt(win, x, y) {
-  return js(win, `const b = $('#current-page').getBoundingClientRect(); return { x: b.left + ${x} * S.zoom, y: b.top + ${y} * S.zoom };`);
+  return js(win, `const b = $("#current-page").getBoundingClientRect(), k = b.width / S.doc.pages[S.page].w; return { x: b.left + ${x} * k, y: b.top + ${y} * k };`);
 }
 // Dialog helpers
 const dialogOpen = (win) => js(win, `return !$('#dialog-backdrop').hidden`);
