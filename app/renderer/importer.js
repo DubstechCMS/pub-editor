@@ -61,6 +61,24 @@
     return len(s).toFixed(2) + 'pt';
   }
 
+  // Position of the first line of a frame. Measured on a Publisher PDF: the
+  // first baseline lies one ascent below the top of the text area when the
+  // line spacing is 1 sp or more (the extra spacing goes below the line),
+  // and sp x ascent when it is less. CSS centres the line in its line height
+  // instead, so the first paragraph moves up by the difference. Later lines
+  // and paragraphs are spaced alike in both. maxLine: single line height of
+  // the paragraph's largest run in pt. Always writes padding-top, so that
+  // the paragraph dialog reads "space before" from it, not the margin.
+  function firstLineShift(p, maxLine) {
+    if (!maxLine) return '';
+    const v = p['fo:line-height'] ? String(p['fo:line-height']) : '100%';
+    const sp = v.endsWith('%') ? parseFloat(v) / 100 : len(v) / maxLine;
+    if (!(sp > 0)) return '';
+    const h = sp >= 1 ? (sp - 1) * maxLine / 2 : (1 - sp) * 0.28 * maxLine;
+    if (h < 0.05) return '';
+    return (p['fo:margin-top'] ? '' : ';padding-top:0.00pt') + `;margin-top:-${h.toFixed(2)}pt`;
+  }
+
   // Bullets and numbering (libmspub: librevenge:list-type, text:bullet-char,
   // style:num-format/-prefix/-suffix, text:start-value).
   function roman(n) {
@@ -157,6 +175,9 @@
     let size = p['fo:font-size'] ? len(p['fo:font-size']) : null;
     if (p['style:font-name']) css.push(`font-family:'${p['style:font-name'].replace(/'/g, '')}'`);
     if (p['fo:font-size']) css.push(`font-size:${len(p['fo:font-size']).toFixed(1)}pt`);
+    // Publisher kerns letter pairs only from 14 pt up (its default); PDF
+    // word widths below that match the font without kerning.
+    if (size && size < 14) css.push('font-kerning:none');
     if (p['fo:font-weight'] === 'bold') css.push('font-weight:bold');
     if (p['fo:font-style'] === 'italic') css.push('font-style:italic');
     if (p['fo:color']) css.push(`color:${p['fo:color']}`);
@@ -176,11 +197,16 @@
     if (pos) {
       const parts = pos.split(/\s+/);
       // Shift with position:relative so raised text does not grow the line.
-      const small = size ? `font-size:${(size * 0.67).toFixed(1)}pt` : 'font-size:0.67em';
-      if (parts[0] === 'super' || parseFloat(parts[0]) > 0) css.push(`position:relative;top:-0.5em;${small}`);
+      // Measured on a Publisher PDF: raised and lowered text is 65 % of the
+      // run's size (10 pt -> 6.5 pt, 14 pt -> 9.1 pt), raised by 0.47 x size.
+      const small = size ? `font-size:${(size * 0.65).toFixed(2)}pt` : 'font-size:0.65em';
+      const up = size ? `${(size * 0.47).toFixed(2)}pt` : '0.72em';
+      if (parts[0] === 'super' || parseFloat(parts[0]) > 0) css.push(`position:relative;top:-${up};${small}`);
       else if (parts[0] === 'sub' || parseFloat(parts[0]) < 0) css.push(`position:relative;top:0.25em;${small}`);
     }
-    return { css: css.join(';'), size: pos && size ? size * 0.67 : size };
+    // size: the run's nominal size. Publisher sets the line height of raised
+    // text from it, not from the reduced size.
+    return { css: css.join(';'), size };
   }
 
   function paraStyle(p, maxLine, size) {
@@ -292,8 +318,23 @@
     return `<span class="field" contenteditable="false" data-field="${f}">${f === '#Seite' ? '#' : '##'}</span>`;
   }
 
+  // Joins a frame's paragraphs into o.html. Empty paragraphs at the end of a
+  // frame get no line: Publisher does not count them as overflowing text,
+  // and the templates often have more of them than fit.
+  function finishText(t) {
+    const ps = t.paras || [];
+    let n = ps.length;
+    while (n > 0 && ps[n - 1].empty) n--;
+    t.html = ps.map((x, i) => (i >= n ? x.tail : x.html)).join('');
+    delete t.paras;
+    return t;
+  }
+
   function convert(events, name) {
-    const doc = { format: 'pub-editor', version: 1, name: name || 'Dokument', pages: [], masters: [] };
+    // Default tab stops: measured on a Publisher PDF (German Publisher),
+    // tabs without a tab stop of their own jump to the next full centimetre
+    // of the text area. The interval is not stored in the file.
+    const doc = { format: 'pub-editor', version: 1, name: name || 'Dokument', pages: [], masters: [], defaultTab: 72 / 2.54 };
     let page = null;
     let style = {};
     let text = null;
@@ -415,7 +456,7 @@
           }
           break;
         case 'endText':
-          if (text) push(text);
+          if (text) push(finishText(text));
           text = null;
           break;
         // Tables become one table object; the cell text is collected like a
@@ -449,6 +490,7 @@
         }
         case 'closeCell':
           if (table && text && text.cellOf) {
+            finishText(text);
             const { r, c, rs, cs } = text.cellOf;
             const cell = { html: text.html || '<p><br></p>' };
             if (rs > 1) cell.rs = rs;
@@ -517,11 +559,25 @@
         case 'closePara':
           if (text && para) {
             const tabsAttr = para.tabs.length ? ` data-tabs="${para.tabs.join(' ')}"` : '';
-            // The paragraph's own font size sets the minimum line height.
+            // Publisher sizes each line by the runs on it. The paragraph's own
+            // font size sets a minimum line height in CSS (the strut), so it
+            // is the smallest run size; the line height factor comes from the
+            // largest run.
             const fsz = para.maxSize || para.cur;
+            const minSz = para.minSize || fsz;
             const maxLine = para.maxLine || (para.curLine && para.cur ? para.curLine * para.cur : 0);
-            const pst = paraStyle(para.p, maxLine, fsz) + (fsz ? `;font-size:${fsz.toFixed(1)}pt` : '');
-            text.html += `<p style="${pst}"${tabsAttr}>${para.marker}${para.body || '<br>'}</p>`;
+            let pst = paraStyle(para.p, maxLine, fsz) + (minSz ? `;font-size:${minSz.toFixed(1)}pt` : '');
+            if (!(text.paras && text.paras.length)) pst += firstLineShift(para.p, maxLine);
+            // A line break at the end of a paragraph makes an empty last line
+            // in Publisher; in HTML a trailing <br> makes none, so add one.
+            let body = para.body;
+            // The empty line has the size of the paragraph mark (last run).
+            if (/<br>(<\/span>)*$/.test(body)) body += para.cur ? `<span style="font-size:${para.cur.toFixed(1)}pt"><br></span>` : '<br>';
+            // Empty paragraphs keep their line (<br>), except at the end of
+            // the frame (see finishText).
+            const empty = !para.marker && !/[^\s]/.test(body.replace(/<[^>]*>/g, ''));
+            (text.paras || (text.paras = [])).push({ empty, html: `<p style="${pst}"${tabsAttr}>${para.marker}${empty ? '<br>' : body}</p>`,
+              tail: `<p style="${pst}"${tabsAttr}></p>` });
           }
           para = null;
           break;
@@ -529,13 +585,21 @@
           if (para) {
             const st = spanStyle(p);
             const wa = text && text.wordart ? wordArtCss(text.wordart) : '';
+            para.spanAt = para.body.length;
             para.body += `<span style="${st.css}${wa ? ';' + wa : ''}">`;
+            para.spanEnd = para.body.length;
             para.cur = st.size;
             para.curLine = fontLine(p['style:font-name'] || 'calibri');
           }
           break;
         case 'closeSpan':
-          if (para) para.body += '</span>';
+          if (!para) break;
+          // A run without content (often the paragraph mark's own size)
+          // must not set the height of the line in the browser: Publisher
+          // ignores it unless the paragraph is empty, and an empty paragraph
+          // takes the size from para.cur.
+          if (para.spanEnd === para.body.length) para.body = para.body.slice(0, para.spanAt);
+          else para.body += '</span>';
           break;
         case 'text':
           if (para) {
@@ -544,6 +608,7 @@
               (_m, f) => `<span class="field" contenteditable="false" data-field="${f.replace(/"/g, '&quot;')}">«${f}»</span>`);
             if (para.cur && ev.t) {
               para.maxSize = Math.max(para.maxSize || 0, para.cur);
+              para.minSize = Math.min(para.minSize || Infinity, para.cur);
               para.maxLine = Math.max(para.maxLine || 0, para.cur * (para.curLine || 1.22));
             }
           }
