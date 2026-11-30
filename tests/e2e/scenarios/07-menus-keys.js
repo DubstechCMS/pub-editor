@@ -83,8 +83,9 @@ module.exports = (scenario, { L }) => {
     await L.key(win, 'Escape');
     check('Escape closes the thesaurus', !await L.dialogOpen(win));
     await L.key(win, 'F1');
-    check('F1 shows the shortcuts', await L.dialogOpen(win));
-    const sc = await js(win, `return $('#dialog .body').textContent`);
+    await new Promise((r) => setTimeout(r, 800)); // F1 opens the help panel (1.9)
+    check('F1 opens the help', await js(win, `const h = document.getElementById('help-panel'); return !!h && !h.hidden`));
+    const sc = await js(win, `const f = document.querySelector('#help-panel iframe'); return f && f.contentDocument ? f.contentDocument.body.textContent : ''`);
     check('shortcut list names Strg+G and Strg+Umschalt+G', /Strg\+G/.test(sc) && /Strg\+Umschalt\+G/.test(sc), sc.slice(0, 400));
     await L.key(win, 'Escape');
     // Alt+F10 selection pane
