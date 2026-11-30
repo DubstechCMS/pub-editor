@@ -95,6 +95,10 @@ function createWindow() {
       items.push({ type: 'separator' }, { label: 'Zum Wörterbuch hinzufügen', click: () => win.webContents.session.addWordToSpellCheckerDictionary(params.misspelledWord) }, { type: 'separator' });
     }
     items.push({ label: 'Ausschneiden', role: 'cut' }, { label: 'Kopieren', role: 'copy' }, { label: 'Einfügen', role: 'paste' });
+    // paragraph dialogs of the text being edited (run in the renderer)
+    const run = (cmd) => () => win.webContents.send('run-command', cmd);
+    items.push({ type: 'separator' }, { label: 'Absatz …', click: run('para-dialog') }, { label: 'Tabstopps …', click: run('tabs-dialog') },
+      { label: 'Aufzählungszeichen und Nummerierung …', click: run('bullets-dialog') });
     Menu.buildFromTemplate(items).popup({ window: win });
   });
   Menu.setApplicationMenu(null);
