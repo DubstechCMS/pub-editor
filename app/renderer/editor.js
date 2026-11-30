@@ -400,6 +400,7 @@
   function placeholderHtml(c) {
     const clone = c.cloneNode(true);
     fillFields(clone, null);
+    flowCleanClone(clone, c);
     return clone.innerHTML;
   }
 
@@ -438,6 +439,7 @@
     if (!state.editMaster) fillPageNumbers(p, state.page + 1, state.doc.pages.length);
     document.body.classList.toggle('editing-master', !!state.editMaster);
     $('#master-btn').classList.toggle('on', !!state.editMaster);
+    layoutFlow(p, previewRecord());
     layoutTabs(p);
     markOverflow(p);
     updateSelection();
@@ -465,6 +467,7 @@
         mini.appendChild(rp);
         el('div', null, t).textContent = i + 1;
         t.addEventListener('click', () => gotoPage(i));
+        layoutFlow(rp, previewRecord());
         layoutTabs(mini);
       });
     };
@@ -480,6 +483,7 @@
   function objEl(id) { return $(`#current-page .obj[data-id="${id}"]`); }
 
   function updateSelection() {
+    flowSchedule();
     const sel = $('#selection');
     if (!sel) return;
     const objs = selObjs();
@@ -549,7 +553,7 @@
       if (state.editing) {
         // keep the box in edit mode; save its current text into the copy
         const o = findObj(state.editing), d = objEl(state.editing);
-        if (o && d) o.html = placeholderHtml($('.content', d));
+        if (o && d && !flowSetHtml(o, placeholderHtml($('.content', d)))) o.html = placeholderHtml($('.content', d));
       }
       await api.recoveryWrite(state.docId, { name: state.name, path: state.path }, JSON.stringify(state.doc));
     } catch (_) { /* best effort */ }
@@ -671,6 +675,7 @@
         const pg = renderPage(page, 1, false);
         fillFields(pg, rec);
         fillPageNumbers(pg, i + 1, total);
+        layoutFlow(pg, rec);
         rendered.push({ el: pg, w: page.w, h: page.h });
       }
     }
@@ -684,6 +689,7 @@
     if (!st) { st = el('style', null, document.head); st.id = 'page-size-style'; }
     st.textContent = `@page { size: ${first.w}pt ${first.h}pt; margin: 0; }`;
     root.style.display = 'block';
+    flowFix(root);
     layoutTabs(root);
     root.style.display = '';
     return first;
@@ -909,6 +915,7 @@
     state.editing = o.id;
     state.editStart = o.html;
     state.editSnap = snapshot();
+    flowStartEdit(o);
     d.classList.add('editing');
     const c = $('.content', d);
     c.contentEditable = 'true';
@@ -935,7 +942,7 @@
       c.contentEditable = 'false';
       d.classList.remove('editing');
       const html = placeholderHtml(c);
-      if (html !== state.editStart) {
+      if (flowCommit(o, html)) { /* linked text box */ } else if (html !== state.editStart) {
         state.undo.push(state.editSnap);
         state.redo = [];
         o.html = html;
@@ -1199,7 +1206,8 @@
     fn(c);
     c.contentEditable = 'false';
     s.removeAllRanges();
-    o.html = placeholderHtml(c);
+    const html = placeholderHtml(c);
+    if (!flowSetHtml(o, html)) o.html = html;
     fillFields(c, previewRecord());
     layoutTabs(d);
     applyAutofit(o);
@@ -1400,7 +1408,7 @@
     if (!sel.length || state.editing) return;
     checkpoint();
     const objs = curPage().objects;
-    for (const o of sel) objs.splice(objs.indexOf(o), 1);
+    for (const o of sel) { flowDetach(o); objs.splice(objs.indexOf(o), 1); }
     state.selected = null; state.extra = [];
     renderCanvas(); renderThumbs();
   }
@@ -1408,7 +1416,7 @@
   function copySelected(cut) {
     const sel = selObjs();
     if (!sel.length || state.editing) return false;
-    state.clipboard = JSON.stringify(sel);
+    state.clipboard = JSON.stringify(sel.map(flowCopy));
     state.pasteCount = 0;
     shareClipboard(sel);
     if (cut) deleteSelected();
@@ -1438,7 +1446,7 @@
     checkpoint();
     const ids = [];
     for (const src of sel) {
-      const o = JSON.parse(JSON.stringify(src));
+      const o = flowCopy(src);
       o.id = freshId(); o.x += 10; o.y += 10;
       curPage().objects.push(o);
       ids.push(o.id);
@@ -2118,6 +2126,7 @@
   function deletePage() {
     if (state.doc.pages.length < 2) return;
     checkpoint();
+    state.doc.pages[state.page].objects.forEach(flowDetach);
     state.doc.pages.splice(state.page, 1);
     state.page = Math.max(0, state.page - 1);
     renderAll();
@@ -2185,7 +2194,7 @@
 
   // Keep a text box's size or text in line with its "automatisch anpassen" setting.
   function applyAutofit(o) {
-    if (!o || o.type !== 'text' || !o.autofit || o.autofit === 'none') return false;
+    if (!o || o.type !== 'text' || !o.autofit || o.autofit === 'none' || isChained(o)) return false;
     const d = objEl(o.id);
     if (!d) return false;
     if (o.autofit === 'grow') return growBox(o, d);
@@ -2544,6 +2553,7 @@
         <div class="fmt-row"><label>Automatisch anpassen <select id="f-autofit">${AUTOFIT.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select></label></div>`;
     }
     body += effectsDialogHtml(sel);
+    body += flowFormatHtml(sel);
     body += '</div>' + (one ? '' : `<div class="hint">${sel.length} Objekte markiert: nur geänderte Felder werden übernommen.</div>`);
     const touched = new Set();
     const r = await dialog(one ? objKindName(o) + ' formatieren' : 'Objekte formatieren', body, ['OK', 'Abbrechen'], (b) => {
@@ -2595,6 +2605,7 @@
       if (touched.has('f-valign')) text.valign = $('#f-valign').value;
       if (touched.has('f-autofit')) { const v = $('#f-autofit').value; if (v === 'none') delete text.autofit; else text.autofit = v; }
     }
+    flowFormatApply(sel, touched);
     renderCanvas();
     if (text && applyAutofit(text)) renderCanvas();
     renderThumbs();
@@ -2683,6 +2694,7 @@
       ...groupMenuItems(),
       ...tableMenuItems(),
       ...effectsMenuItems(),
+      ...flowMenuItems(),
       '-',
       { label: one ? objKindName(one) + ' formatieren …' : 'Objekte formatieren …', run: formatObjectDialog },
     ];
@@ -5192,6 +5204,704 @@
     if (document.fonts) document.fonts.addEventListener('loadingdone', () => { if (refreshWordArt()) renderThumbs(); });
   }
   // ---------- end of effects ----------
+  // ---------- text flow (1.5) ----------
+  // Text wrap around objects (o.wrap, o.wrapDist), linked text boxes (o.next)
+  // and hyphenation (o.hyphen). Wrap spacers and the split of a chain's text
+  // exist only in the rendered DOM: the first box of a chain keeps the whole
+  // text in o.html, the following boxes keep none.
+
+  const WRAP_MODES = [['none', 'Keiner'], ['square', 'Quadrat'], ['tight', 'Eng'], ['topbottom', 'Oben und unten'], ['behind', 'Hinter Text'], ['front', 'Vor Text']];
+  const WRAPS = { square: 1, tight: 1, topbottom: 1 };
+  const WRAP_DIST = 9; // pt between object and text
+  const WRAP_MIN_SIDE = 18; // pt: narrower gaps beside an object get no text
+  const EMPTY_PART = '<p data-flow-empty="1"><br></p>';
+  const BLOCK_TAGS = /^(P|DIV|UL|OL|LI|H[1-6]|TABLE|BLOCKQUOTE|PRE|HR)$/;
+  const flowCache = new Map();
+  const outlineCache = new Map();
+  let flowHost = null;
+  let flowRaf = 0, flowForce = false;
+
+  function padOf(o) { return o.pad || [3.6, 3.6, 3.6, 3.6]; }
+
+  function pageOfObj(o) {
+    for (const p of allPages()) if (p.objects.includes(o)) return p;
+    return null;
+  }
+
+  // ---- chains ----
+
+  function flowPrevMap() {
+    const m = new Map();
+    if (!state.doc) return m;
+    for (const p of allPages()) for (const o of p.objects) if (o.type === 'text' && o.next) m.set(o.next, o);
+    return m;
+  }
+
+  // All boxes of o's chain, first box first ([o] when it is not linked).
+  function flowChain(o, prev) {
+    if (!o || o.type !== 'text' || !state.doc) return o ? [o] : [];
+    prev = prev || flowPrevMap();
+    if (!o.next && !prev.has(o.id)) return [o];
+    let head = o;
+    const seen = new Set([o]);
+    while (prev.has(head.id) && !seen.has(prev.get(head.id))) { head = prev.get(head.id); seen.add(head); }
+    const list = [head];
+    for (let cur = head; cur.next;) {
+      const n = findObj(cur.next);
+      if (!n || n.type !== 'text' || list.includes(n)) break;
+      list.push(n); cur = n;
+    }
+    return list.includes(o) ? list : [o];
+  }
+
+  function isChained(o) { return !!o && o.type === 'text' && flowChain(o).length > 1; }
+
+  function hasText(html) {
+    const c = parseHtml(html).content;
+    return c.textContent.replace(/[​\s]/g, '') !== '' || !!c.querySelector('img, .field');
+  }
+
+  function partToPlaceholder(html, hy) {
+    const t = parseHtml(html);
+    fillFields(t.content, null);
+    for (const s of t.content.querySelectorAll('.flow-sp')) s.remove();
+    return hy ? t.innerHTML.replace(SHY_RE, '') : t.innerHTML;
+  }
+
+  // Clean copy of a box's content before it is stored (see placeholderHtml).
+  function flowCleanClone(clone, c) {
+    for (const s of clone.querySelectorAll('.flow-sp')) s.remove();
+    const d = c.closest && c.closest('.obj.text');
+    const o = d && findObj(d.dataset.id);
+    if (o && o.hyphen) hyphenate(clone, false);
+  }
+
+  // Move b's content to the end of a; elements cut in two at the seam
+  // (same tag and attributes) become one element again.
+  function mergeSplit(a, b) {
+    const same = (x, y) => x && y && x.nodeType === 1 && y.nodeType === 1 && x.tagName === y.tagName &&
+      x.attributes.length === y.attributes.length && [...x.attributes].every((at) => y.getAttribute(at.name) === at.value);
+    const seamA = a.lastChild, seamB = b.firstChild;
+    if (same(seamA, seamB)) { mergeSplit(seamA, seamB); seamB.remove(); }
+    a.append(...b.childNodes);
+    a.normalize();
+  }
+
+  // Put the pieces of a chain back together; a paragraph split between two
+  // boxes (data-split / data-cont) becomes one paragraph again.
+  function joinParts(parts) {
+    const t = document.createElement('template');
+    const root = t.content;
+    for (const part of parts) {
+      const f = parseHtml(part).content;
+      const kids = [...f.children];
+      if (kids.length === 1 && kids[0].hasAttribute('data-flow-empty') && !hasText(part)) continue;
+      const first = f.firstElementChild;
+      const last = root.lastElementChild;
+      if (first && first.hasAttribute('data-cont') && last && last.tagName === first.tagName) {
+        mergeSplit(last, first);
+        first.remove();
+      }
+      root.append(f);
+    }
+    for (const e of root.querySelectorAll('[data-cont], [data-split], [data-flow-empty]')) {
+      e.removeAttribute('data-cont'); e.removeAttribute('data-split'); e.removeAttribute('data-flow-empty');
+    }
+    return t.innerHTML || '<p><br></p>';
+  }
+
+  function boxFits(c, o) {
+    if (o.cols > 1) return c.scrollWidth <= c.clientWidth + 1;
+    const pad = padOf(o);
+    return c.scrollHeight <= (o.h - pad[0] - pad[2]) * PX + 1;
+  }
+
+  // Loose inline content at the top level goes into paragraphs, so the text
+  // can be split between blocks.
+  function normalizeBlocks(c) {
+    let run = null;
+    for (const n of [...c.childNodes]) {
+      const block = n.nodeType === 1 && (BLOCK_TAGS.test(n.tagName) || n.classList.contains('flow-sp'));
+      if (block || (n.nodeType === 3 && !run && !n.data.trim())) { run = null; continue; }
+      if (!run) { run = document.createElement('p'); c.insertBefore(run, n); }
+      run.appendChild(n);
+    }
+  }
+
+  // Split block k so that its first part still fits; returns [head, tail] or [null, null].
+  function splitBlock(c, o, blocks, k, show) {
+    const blk = blocks[k];
+    const texts = [];
+    let total = 0;
+    const tw = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT);
+    for (let n; (n = tw.nextNode());) { texts.push([n, total]); total += n.data.length; }
+    if (!total) return [null, null];
+    const full = texts.map(([t]) => t.data).join('');
+    const at = (pos) => {
+      for (let i = texts.length - 1; i >= 0; i--) if (pos >= texts[i][1]) return [texts[i][0], Math.min(pos - texts[i][1], texts[i][0].data.length)];
+      return [texts[0][0], 0];
+    };
+    const piece = (from, to) => {
+      const r = document.createRange();
+      if (from === null) r.setStart(blk, 0); else r.setStart(...at(from));
+      if (to === null) r.setEnd(blk, blk.childNodes.length); else r.setEnd(...at(to));
+      const e = blk.cloneNode(false);
+      e.append(r.cloneContents());
+      return e;
+    };
+    let lo = 0, hi = total;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      show(k, piece(null, mid));
+      if (boxFits(c, o)) lo = mid; else hi = mid;
+    }
+    if (lo <= 0) return [null, null];
+    let cut = lo;
+    if (/\S/.test(full[cut] || '')) { // do not break inside a word
+      let j = cut;
+      while (j > 0 && !/[\s\u00ad-]/.test(full[j - 1])) j--;
+      if (j > 0) cut = j;
+    }
+    while (cut < total && /\s/.test(full[cut])) cut++;
+    if (cut >= total) return [null, null];
+    const a = piece(null, cut), b = piece(cut, null);
+    a.setAttribute('data-split', '1');
+    b.setAttribute('data-cont', '1');
+    return [a, b];
+  }
+
+  // Fill box o (rendered as d) with as much of its content as fits.
+  // Returns [html that fits, html that is left over].
+  function splitToFit(d, c, o) {
+    normalizeBlocks(c);
+    const blocks = [...c.children].filter((e) => !e.classList.contains('flow-sp'));
+    const htmlOf = (list) => list.map((e) => e.outerHTML).join('');
+    if (boxFits(c, o)) return [htmlOf(blocks), ''];
+    const show = (k, extra) => {
+      for (const b of [...c.children]) if (!b.classList.contains('flow-sp')) b.remove();
+      c.append(...blocks.slice(0, k));
+      if (extra) c.append(extra);
+      layoutTabs(d);
+    };
+    let lo = 0, hi = blocks.length;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      show(mid);
+      if (boxFits(c, o)) lo = mid; else hi = mid;
+    }
+    const k = lo;
+    const [a, b] = splitBlock(c, o, blocks, k, show);
+    return [htmlOf(blocks.slice(0, k)) + (a ? a.outerHTML : ''), (b ? b.outerHTML : blocks[k].outerHTML) + htmlOf(blocks.slice(k + 1))];
+  }
+
+  function measureHost() {
+    if (!flowHost || !flowHost.isConnected) flowHost = el('div', 'flow-measure', document.body);
+    return flowHost;
+  }
+
+  // The chain's text split into one piece per box (fields already filled).
+  function chainParts(chain, record) {
+    const head = chain[0];
+    const key = JSON.stringify([record || null, head.html || '', chain.map((b) => [b.id, b.x, b.y, b.w, b.h, b.pad, b.cols, b.colGap, b.valign, b.hyphen, b.angle, b.fill, flowExclusions(b)])]);
+    const hit = flowCache.get(head.id);
+    if (hit && hit.key === key) return hit.parts;
+    const t = parseHtml(head.html || '<p><br></p>');
+    fillFields(t.content, record);
+    let rest = t.innerHTML;
+    const parts = [];
+    const host = measureHost();
+    chain.forEach((b, i) => {
+      if (i === chain.length - 1) { parts.push(rest || EMPTY_PART); return; }
+      if (!rest) { parts.push(EMPTY_PART); return; }
+      const d = renderObj({ ...b, html: '', x: 0, y: 0, angle: 0, rot: 0 }, state.doc.assets);
+      host.appendChild(d);
+      const c = $('.content', d);
+      c.innerHTML = rest;
+      flowBoxStyle(d, b);
+      applyWrap(d, b);
+      layoutTabs(d);
+      const [fit, left] = splitToFit(d, c, b);
+      parts.push(fit || EMPTY_PART);
+      rest = left;
+      d.remove();
+    });
+    flowCache.set(head.id, { key, parts });
+    return parts;
+  }
+
+  // Store edited html of a box; for a linked box the chain text is rebuilt.
+  function flowSetHtml(o, html) {
+    const chain = flowChain(o);
+    if (chain.length < 2) return false;
+    const head = chain[0];
+    const fe = state.flowEdit && state.flowEdit.head === head.id && state.flowEdit.id === o.id ? state.flowEdit : null;
+    const parts = (fe ? fe.parts : chainParts(chain, previewRecord()).map((h) => partToPlaceholder(h, chain.some((b) => b.hyphen)))).slice();
+    parts[chain.indexOf(o)] = html;
+    head.html = joinParts(parts);
+    for (const b of chain.slice(1)) delete b.html;
+    flowSchedule(true);
+    return true;
+  }
+
+  function flowStartEdit(o) {
+    state.flowEdit = null;
+    const d = objEl(o.id);
+    if (d && d._hyph) hyphenate($('.content', d), false);
+    const chain = flowChain(o);
+    if (chain.length < 2) return;
+    state.flowEdit = { id: o.id, head: chain[0].id, start: chain[0].html, parts: chainParts(chain, previewRecord()).map((h) => partToPlaceholder(h, chain.some((b) => b.hyphen))) };
+  }
+
+  // Called by finishEditing: true when o is linked and was handled here.
+  function flowCommit(o, html) {
+    const chain = flowChain(o);
+    if (chain.length < 2) { state.flowEdit = null; return false; }
+    const head = chain[0];
+    const start = state.flowEdit && state.flowEdit.head === head.id ? state.flowEdit.start : head.html;
+    flowSetHtml(o, html);
+    state.flowEdit = null;
+    if (head.html !== start) {
+      state.undo.push(state.editSnap);
+      state.redo = [];
+      state.dirty = true;
+      updateTitle();
+      renderThumbs();
+    }
+    flowRefresh(true);
+    return true;
+  }
+
+  // Before a box is deleted: the chain closes the gap, the text stays.
+  function flowDetach(o) {
+    const chain = flowChain(o);
+    if (chain.length < 2) return;
+    const i = chain.indexOf(o);
+    if (i === 0) chain[1].html = o.html;
+    else if (o.next) chain[i - 1].next = o.next;
+    else delete chain[i - 1].next;
+    delete o.next;
+  }
+
+  // Copy of an object without its link; a linked box takes its own text along.
+  function flowCopy(o) {
+    const c = JSON.parse(JSON.stringify(o));
+    delete c.next;
+    const chain = flowChain(o);
+    if (chain.length > 1) c.html = partToPlaceholder(chainParts(chain, null)[chain.indexOf(o)], chain.some((b) => b.hyphen)).replace(/ data-(split|cont|flow-empty)="1"/g, '');
+    return c;
+  }
+
+  // ---- wrap ----
+
+  // Outline of an object in page coordinates (rotated); tight: the shape's own path.
+  function objOutline(w, tight) {
+    const a = objAngle(w) * Math.PI / 180;
+    let pts = null;
+    if (tight && w.type === 'shape' && w.d) {
+      const key = w.d + '|' + w.vw + '|' + w.vh;
+      pts = outlineCache.get(key);
+      if (pts === undefined) {
+        pts = null;
+        try {
+          const p = document.createElementNS(SVGNS, 'path');
+          p.setAttribute('d', w.d);
+          const len = p.getTotalLength();
+          if (len > 0) {
+            pts = [];
+            for (let i = 0; i < 64; i++) { const q = p.getPointAtLength(len * i / 64); pts.push([q.x / (w.vw || 1), q.y / (w.vh || 1)]); }
+          }
+        } catch (_) { pts = null; }
+        if (outlineCache.size > 500) outlineCache.clear();
+        outlineCache.set(key, pts);
+      }
+    }
+    const unit = pts || [[0, 0], [1, 0], [1, 1], [0, 1]];
+    const cx = w.x + w.w / 2, cy = w.y + w.h / 2, cos = Math.cos(a), sin = Math.sin(a);
+    return unit.map(([u, v]) => {
+      const dx = u * w.w - w.w / 2, dy = v * w.h - w.h / 2;
+      return [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos];
+    });
+  }
+
+  // Areas of text box o that objects above it keep free, in pt relative to the text area.
+  function flowExclusions(o, page) {
+    page = page || pageOfObj(o);
+    if (!page || o.cols > 1 || objAngle(o)) return [];
+    const objs = page.objects;
+    const i = objs.indexOf(o);
+    if (i < 0) return [];
+    const pad = padOf(o);
+    const cx = o.x + pad[3], cy = o.y + pad[0], cw = o.w - pad[1] - pad[3], ch = o.h - pad[0] - pad[2];
+    if (cw <= 1 || ch <= 1) return [];
+    const r1 = (v) => Math.round(v * 10) / 10;
+    const out = [];
+    for (let j = i + 1; j < objs.length; j++) {
+      const w = objs[j];
+      if (!WRAPS[w.wrap]) continue;
+      const dist = Math.max(0, w.wrapDist ?? WRAP_DIST);
+      const pts = objOutline(w, w.wrap === 'tight');
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+      const x0 = Math.min(...xs) - dist - cx, x1 = Math.max(...xs) + dist - cx;
+      const y0 = Math.min(...ys) - dist - cy, y1 = Math.max(...ys) + dist - cy;
+      if (x1 <= 0 || x0 >= cw || y1 <= 0 || y0 >= ch) continue;
+      const e = { mode: w.wrap, x0: r1(Math.max(0, x0)), x1: r1(Math.min(cw, x1)), y0: r1(Math.max(0, y0)), y1: r1(Math.min(ch, y1)), dist };
+      if (w.wrap === 'tight' && w.type === 'shape') e.poly = pts.map(([x, y]) => [r1(x - cx), r1(y - cy)]);
+      out.push(e);
+    }
+    return out;
+  }
+
+  // Float spacers at the start of the text keep the excluded areas free.
+  function insertSpacers(c, ex, o, shift) {
+    const pad = padOf(o);
+    const cw = o.w - pad[1] - pad[3], ch = o.h - pad[0] - pad[2];
+    const items = [];
+    for (const e of ex) {
+      const y0 = Math.max(0, e.y0 - shift), y1 = Math.min(ch, e.y1 - shift);
+      if (y1 - y0 < 0.5) continue;
+      const poly = e.poly && e.poly.map(([x, y]) => [x, y - shift]);
+      const spaceL = e.x0, spaceR = cw - e.x1;
+      if (e.mode === 'topbottom' || Math.max(spaceL, spaceR) < WRAP_MIN_SIDE) {
+        items.push({ side: 'left', y0, y1, w: cw / 2 }, { side: 'right', y0, y1, w: cw / 2 });
+      } else if (spaceR >= spaceL) items.push({ side: 'left', y0, y1, w: e.x1, poly, dist: e.dist });
+      else items.push({ side: 'right', y0, y1, w: cw - e.x0, poly, dist: e.dist });
+    }
+    const els = [];
+    for (const side of ['left', 'right']) {
+      const merged = [];
+      for (const it of items.filter((x) => x.side === side).sort((a, b) => a.y0 - b.y0)) {
+        const last = merged[merged.length - 1];
+        if (last && it.y0 < last.y1) { last.y1 = Math.max(last.y1, it.y1); last.w = Math.max(last.w, it.w); last.poly = null; } else merged.push({ ...it });
+      }
+      let cur = 0;
+      for (const m of merged) {
+        if (m.y0 > cur + 0.05) els.push({ side, top: cur, h: m.y0 - cur, w: 0 });
+        els.push({ side, top: m.y0, h: m.y1 - m.y0, w: m.w, poly: m.poly, dist: m.dist });
+        cur = m.y1;
+      }
+    }
+    els.sort((a, b) => a.top - b.top);
+    const frag = document.createDocumentFragment();
+    for (const e of els) {
+      const s = document.createElement('div');
+      s.className = 'flow-sp';
+      s.contentEditable = 'false';
+      s.style.cssText = `float:${e.side};clear:${e.side};width:${e.w.toFixed(2)}pt;height:${e.h.toFixed(2)}pt`;
+      if (e.poly) {
+        const left = e.side === 'left' ? 0 : cw - e.w;
+        s.style.shapeOutside = `polygon(${e.poly.map(([x, y]) => `${(x - left).toFixed(1)}pt ${(y - e.top).toFixed(1)}pt`).join(',')})`;
+        s.style.shapeMargin = e.dist + 'pt';
+      }
+      frag.appendChild(s);
+    }
+    c.insertBefore(frag, c.firstChild);
+  }
+
+  function applyWrap(d, o) {
+    const c = $('.content', d);
+    if (!c) return;
+    const ex = flowExclusions(o);
+    const sig = JSON.stringify(ex);
+    const have = $$(':scope > .flow-sp', c);
+    if (sig === d._flowSig && (have.length > 0) === (ex.length > 0)) return false;
+    have.forEach((s) => s.remove());
+    d._flowSig = sig;
+    if (!ex.length) return true;
+    insertSpacers(c, ex, o, 0);
+    // vertically centred or bottom text starts lower: move the free areas up by as much
+    if (o.valign && o.valign !== 'top' && d.offsetParent) {
+      const shift = c.offsetTop / PX - padOf(o)[0];
+      if (shift > 0.5) { $$(':scope > .flow-sp', c).forEach((s) => s.remove()); insertSpacers(c, ex, o, shift); }
+    }
+    return true;
+  }
+
+  function flowBoxStyle(d, o) {
+    const c = $('.content', d);
+    if (!c) return;
+    if (o.hyphen) { c.lang = 'de'; c.classList.add('hyphen'); } else if (c.classList.contains('hyphen')) { c.removeAttribute('lang'); c.classList.remove('hyphen'); }
+    hyphenate(c, !!o.hyphen);
+  }
+
+  // Lay out wrap and linked text for all text boxes under root (after the
+  // fields are filled). Returns the boxes that changed.
+  function layoutFlow(root, record, force) {
+    if (!root || !state.doc) return [];
+    const prev = flowPrevMap();
+    const changed = [];
+    for (const d of $$('.obj.text', root)) {
+      const o = findObj(d.dataset.id);
+      if (!o || state.editing === o.id) continue;
+      const c = $('.content', d);
+      if (!c) continue;
+      let ch = false;
+      const chain = flowChain(o, prev);
+      d.classList.toggle('chained', chain.length > 1);
+      d.classList.toggle('chain-next', chain.length > 1 && chain[chain.length - 1] !== o);
+      if (chain.length > 1) {
+        const h = chainParts(chain, record)[chain.indexOf(o)] || EMPTY_PART;
+        if (force || d._flowHtml !== h) { c.innerHTML = h; d._flowHtml = h; d._flowSig = null; d._hyph = null; ch = true; }
+      }
+      if (force || ch || o.hyphen || d._hyph) flowBoxStyle(d, o);
+      if (applyWrap(d, o)) ch = true;
+      if (ch) changed.push(d);
+    }
+    return changed;
+  }
+
+  // Wrap and text positions on the current page are redone for changed boxes.
+  function flowRefresh(force) {
+    const p = $('#current-page');
+    if (!p || !state.doc) return;
+    for (const d of layoutFlow(p, previewRecord(), force)) { layoutTabs(d); markOverflow(d); }
+  }
+
+  function flowSchedule(force) {
+    if (force) flowForce = true;
+    if (flowRaf) return;
+    flowRaf = requestAnimationFrame(() => { flowRaf = 0; const f = flowForce; flowForce = false; flowRefresh(f); flowRibbonSync(); });
+  }
+
+  function flowFontsChanged() { flowCache.clear(); flowSchedule(true); }
+
+  // Boxes in the print copy: vertical alignment is known only once laid out.
+  function flowFix(root) {
+    for (const d of $$('.obj.text', root)) {
+      const o = findObj(d.dataset.id);
+      if (o && o.valign && o.valign !== 'top' && $(':scope > .content > .flow-sp', d)) { d._flowSig = null; applyWrap(d, o); }
+    }
+  }
+
+  // ---- hyphenation ----
+  // The browser engine brings no German hyphenation dictionary on every
+  // system, so soft hyphens are put into the words while rendering (Liang's
+  // algorithm with the patterns in hyph-de.js) and taken out again before the
+  // text is stored.
+
+  const SHY = String.fromCharCode(0xad);
+  const SHY_RE = new RegExp(SHY, 'g');
+  let hyTrie = null, hyMax = 0;
+  const hyWords = new Map();
+
+  function hyphenWord(w) {
+    if (w.length < 5) return w;
+    if (!hyTrie) {
+      if (!window.PubHyphDe) return w;
+      hyTrie = new Map();
+      for (const p of window.PubHyphDe.split(' ')) {
+        let letters = '';
+        const vals = [0];
+        for (const ch of p) { if (ch >= '0' && ch <= '9') vals[vals.length - 1] = +ch; else { letters += ch; vals.push(0); } }
+        hyTrie.set(letters, vals);
+        hyMax = Math.max(hyMax, letters.length);
+      }
+    }
+    const lw = w.toLowerCase();
+    if (lw.length !== w.length) return w;
+    let res = hyWords.get(lw);
+    if (res === undefined) {
+      const s = '.' + lw + '.';
+      const pts = new Array(s.length + 1).fill(0);
+      for (let i = 0; i < s.length; i++) {
+        for (let j = i + 1; j <= Math.min(s.length, i + hyMax); j++) {
+          const v = hyTrie.get(s.slice(i, j));
+          if (v) for (let k = 0; k < v.length; k++) if (v[k] > pts[i + k]) pts[i + k] = v[k];
+        }
+      }
+      res = [];
+      for (let p = 2; p <= lw.length - 2; p++) if (pts[p + 1] % 2) res.push(p);
+      if (hyWords.size > 20000) hyWords.clear();
+      hyWords.set(lw, res);
+    }
+    if (!res.length) return w;
+    let out = '', last = 0;
+    for (const p of res) { out += w.slice(last, p) + SHY; last = p; }
+    return out + w.slice(last);
+  }
+
+  function hyphenate(c, on) {
+    const tw = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    for (let n; (n = tw.nextNode());) nodes.push(n);
+    for (const n of nodes) {
+      if (n.parentElement && n.parentElement.closest('.field, .tab, .list-marker, .dropcap')) continue;
+      if (!on && !n.data.includes(SHY)) continue;
+      const plain = n.data.replace(SHY_RE, '');
+      const next = on ? plain.replace(/[A-Za-zÄÖÜäöüßéèàáâçôûî]{5,}/g, hyphenWord) : plain;
+      if (next !== n.data) n.data = next;
+    }
+    const d = c.closest('.obj');
+    if (d) d._hyph = on;
+  }
+
+  // ---- commands ----
+
+  function wrapMenuItems() {
+    const sel = selObjs();
+    const cur = sel.length ? (sel[0].wrap || 'none') : null;
+    return [
+      ...WRAP_MODES.map(([v, n]) => ({ label: n, key: cur === v ? '✓' : '', disabled: !sel.length, run: () => setWrap(v) })),
+      '-',
+      { label: 'Abstand und weitere Optionen …', disabled: !sel.length, run: formatObjectDialog },
+    ];
+  }
+
+  function wrapMenu(btn) {
+    const r = btn.parentElement.classList.contains('split') ? btn.parentElement.getBoundingClientRect() : btn.getBoundingClientRect();
+    showContextMenu(r.left, r.bottom + 1, wrapMenuItems());
+  }
+
+  function setWrap(mode) {
+    const sel = selObjs();
+    if (!sel.length) { status('Bitte zuerst ein Objekt auswählen.'); return; }
+    if (state.editing) finishEditing();
+    checkpoint();
+    const objs = curPage().objects;
+    for (const x of sel) { if (mode === 'none') delete x.wrap; else x.wrap = mode; }
+    if (mode === 'behind' || mode === 'front') {
+      const ordered = objs.filter((x) => sel.includes(x));
+      for (const x of ordered) objs.splice(objs.indexOf(x), 1);
+      if (mode === 'front') objs.push(...ordered); else objs.unshift(...ordered);
+    }
+    renderCanvas(); renderThumbs();
+    status('Textumbruch: ' + WRAP_MODES.find((m) => m[0] === mode)[1] + '.');
+  }
+
+  function startLinkMode() {
+    const o = selectedText();
+    if (!o) { status('Bitte das Textfeld auswählen, dessen Text weiterlaufen soll.'); return; }
+    if (state.editing) finishEditing();
+    if (o.next && findObj(o.next)) { status('Dieses Textfeld ist schon mit einem weiteren verknüpft.'); return; }
+    state.flowLink = o.id;
+    document.body.classList.add('flow-linking');
+    flowRibbonSync();
+    status('Klicken Sie auf das Textfeld, in dem der Text weiterlaufen soll (auch auf einer anderen Seite). Esc bricht ab.');
+  }
+
+  function endLinkMode() {
+    state.flowLink = null;
+    document.body.classList.remove('flow-linking');
+    flowRibbonSync();
+  }
+
+  function linkBoxes(src, dst) {
+    if (!src || !dst || dst.type !== 'text') { status('Verknüpfen abgebrochen: Bitte auf ein Textfeld klicken.'); return; }
+    const chain = flowChain(src);
+    if (chain.includes(dst)) { status('Dieses Textfeld gehört schon zur selben Verknüpfung.'); return; }
+    const dchain = flowChain(dst);
+    if (dchain[0] !== dst) { status('Dieses Textfeld ist schon mit einem anderen verknüpft.'); return; }
+    checkpoint();
+    const head = chain[0];
+    if (hasText(dst.html)) head.html = joinParts([head.html || '<p><br></p>', dst.html]);
+    delete dst.html;
+    src.next = dst.id;
+    for (const b of flowChain(head)) delete b.autofit;
+    renderCanvas(); renderThumbs();
+    status('Textfelder verknüpft: Der Text läuft im nächsten Feld weiter.');
+  }
+
+  function unlinkText() {
+    const o = selectedText();
+    if (!o) { status('Bitte ein verknüpftes Textfeld auswählen.'); return; }
+    if (state.editing) finishEditing();
+    const chain = flowChain(o);
+    if (chain.length < 2) { status('Dieses Textfeld ist nicht verknüpft.'); return; }
+    checkpoint();
+    const i = chain.indexOf(o);
+    if (i < chain.length - 1) delete o.next; else delete chain[i - 1].next;
+    renderCanvas(); renderThumbs();
+    status('Verknüpfung aufgehoben: Der Text bleibt im vorherigen Feld.');
+  }
+
+  function toggleHyphen() {
+    const o = selectedText();
+    if (!o) { status('Bitte ein Textfeld auswählen.'); return; }
+    if (state.editing) finishEditing();
+    checkpoint();
+    const chain = flowChain(o);
+    const on = !o.hyphen;
+    for (const b of chain) { if (on) b.hyphen = true; else delete b.hyphen; }
+    renderCanvas(); renderThumbs();
+    status(on ? 'Silbentrennung eingeschaltet.' : 'Silbentrennung ausgeschaltet.');
+  }
+
+  function flowRibbonSync() {
+    const o = state.doc && selectedText();
+    for (const b of $$('[data-cmd="hyphen-toggle"]')) b.classList.toggle('on', !!(o && o.hyphen));
+    for (const b of $$('[data-cmd="link-text"]')) b.classList.toggle('on', !!state.flowLink);
+    const sel = state.doc ? selObjs() : [];
+    for (const b of $$('[data-cmd="wrap-menu"]')) b.classList.toggle('on', sel.length > 0 && WRAPS[sel[0].wrap] === 1);
+  }
+
+  function flowMenuItems() {
+    const sel = selObjs();
+    const one = sel.length === 1 ? sel[0] : null;
+    const chained = one && isChained(one);
+    return [
+      '-',
+      sel.length && { label: 'Textumbruch ▸', run: () => { const p = state.flowCtxPos || [200, 200]; showContextMenu(p[0], p[1], wrapMenuItems()); } },
+      one && one.type === 'text' && !(one.next && findObj(one.next)) && { label: 'Textfeld verknüpfen …', run: startLinkMode },
+      chained && { label: 'Verknüpfung aufheben', run: unlinkText },
+    ];
+  }
+
+  // Part of the dialog "Objekt formatieren".
+  function flowFormatHtml(sel) {
+    const o = sel[0];
+    const cur = o.wrap || 'none';
+    const dist = ((o.wrapDist ?? WRAP_DIST) / 72 * 2.54).toFixed(2);
+    let h = `<h3>Textumbruch</h3><div class="fmt-row"><label>Umbruch <select id="f-wrap">${WRAP_MODES.map(([v, n]) => `<option value="${v}"${v === cur ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+      <label>Abstand (cm) <input id="f-wrapdist" type="number" step="0.05" min="0" value="${dist}"></label></div>`;
+    if (sel.length === 1 && o.type === 'text') h += `<div class="fmt-row"><label class="check"><input id="f-hyphen" type="checkbox"${o.hyphen ? ' checked' : ''}> Automatische Silbentrennung</label></div>`;
+    return h;
+  }
+
+  function flowFormatApply(sel, touched) {
+    const objs = curPage().objects;
+    if (touched.has('f-wrap')) {
+      const mode = $('#f-wrap').value;
+      for (const x of sel) { if (mode === 'none') delete x.wrap; else x.wrap = mode; }
+      if (mode === 'behind' || mode === 'front') {
+        const ordered = objs.filter((x) => sel.includes(x));
+        for (const x of ordered) objs.splice(objs.indexOf(x), 1);
+        if (mode === 'front') objs.push(...ordered); else objs.unshift(...ordered);
+      }
+    }
+    if (touched.has('f-wrapdist')) {
+      const v = Math.max(0, +$('#f-wrapdist').value || 0) / 2.54 * 72;
+      for (const x of sel) x.wrapDist = Math.round(v * 100) / 100;
+    }
+    if (touched.has('f-hyphen')) {
+      const on = $('#f-hyphen').checked;
+      for (const b of flowChain(sel[0])) { if (on) b.hyphen = true; else delete b.hyphen; }
+    }
+  }
+
+  function initTextFlow() {
+    Object.assign(commands, {
+      'wrap-menu': () => wrapMenu($('.panel.active [data-cmd="wrap-menu"]') || $('[data-cmd="wrap-menu"]')),
+      'link-text': () => { if (state.flowLink) { endLinkMode(); status('Verknüpfen abgebrochen.'); } else startLinkMode(); },
+      'unlink-text': unlinkText,
+      'hyphen-toggle': toggleHyphen,
+    });
+    const wrap = $('#canvas-wrap');
+    // link mode: the next click picks the box the text continues in
+    wrap.addEventListener('mousedown', (ev) => {
+      if (!state.flowLink || ev.button !== 0) return;
+      if (!ev.target.closest('#current-page')) return;
+      ev.preventDefault(); ev.stopPropagation();
+      const d = ev.target.closest('#current-page .obj.text');
+      const src = findObj(state.flowLink);
+      endLinkMode();
+      if (!d || d.classList.contains('from-master')) { status('Verknüpfen abgebrochen: Bitte auf ein Textfeld klicken.'); return; }
+      linkBoxes(src, findObj(d.dataset.id));
+    }, true);
+    wrap.addEventListener('contextmenu', (ev) => { state.flowCtxPos = [ev.clientX, ev.clientY]; }, true);
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && state.flowLink) { e.preventDefault(); e.stopPropagation(); endLinkMode(); status('Verknüpfen abgebrochen.'); }
+    }, true);
+  }
+  // ---------- end of text flow ----------
 
   // ---------- wiring ----------
 
@@ -5260,6 +5970,7 @@
     initSeitenentwurf();
     initGroupsTables();
     initEffects();
+    initTextFlow();
 
     window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();
@@ -5342,7 +6053,7 @@
     window.addEventListener('unhandledrejection', (e) => status('Interner Fehler: ' + ((e.reason && e.reason.message) || e.reason)));
 
     // Text widths change when a font finishes loading: redo the tab layout.
-    const relayout = () => { if ($('#current-page')) layoutTabs($('#current-page')); renderThumbs(); };
+    const relayout = () => { flowFontsChanged(); if ($('#current-page')) layoutTabs($('#current-page')); renderThumbs(); };
     if (document.fonts) { document.fonts.addEventListener('loadingdone', relayout); document.fonts.ready.then(relayout); }
 
     // Browser preview / tests: index.html#load=<pub2json output or .pbe>

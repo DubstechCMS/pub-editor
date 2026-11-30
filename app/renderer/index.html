@@ -226,6 +226,11 @@
             <select id="char-spacing" title="Zeichenabstand der markierten Zeichen"><option value="">Zeichenabstand</option><option value="-1.5">sehr eng (−1,5 pt)</option><option value="-0.75">eng (−0,75 pt)</option><option value="0">normal</option><option value="1.5">weit (+1,5 pt)</option><option value="3">sehr weit (+3 pt)</option><option value="more">Weitere …</option></select>
             <button data-cmd="dropcap" title="Großen Anfangsbuchstaben über mehrere Zeilen setzen"><b style="font-size:15px;line-height:12px;font-family:serif">A</b>Initial …</button>
           </div>
+          <div class="col">
+            <button data-cmd="link-text" title="Textfeld verknüpfen: Text, der nicht passt, läuft in einem weiteren Textfeld weiter (danach auf das Ziel-Textfeld klicken)"><i class="ic ic-link"></i><span class="cl">Verknüpfen</span></button>
+            <button data-cmd="unlink-text" title="Verknüpfung zum nächsten Textfeld aufheben"><i class="ic ic-unlink"></i><span class="cl">Verknüpfung aufheben</span></button>
+            <button data-cmd="hyphen-toggle" title="Automatische Silbentrennung im markierten Textfeld ein- oder ausschalten"><i class="ic ic-hyphen"></i><span class="cl">Silbentrennung</span></button>
+          </div>
         </div>
         <label>Text</label>
       </div>
@@ -238,6 +243,7 @@
           <div class="col">
             <button data-cmd="group" title="Markierte Objekte gruppieren (Strg+Umschalt+G)"><i class="ic ic-group"></i><span class="cl">Gruppieren</span></button>
             <button data-cmd="ungroup" title="Gruppierung aufheben (Strg+Umschalt+G)"><i class="ic ic-ungroup"></i><span class="cl">Gruppierung aufheben</span></button>
+            <button data-cmd="wrap-menu" title="Textumbruch: wie Text um das markierte Objekt fließt"><i class="ic ic-wrap"></i><span class="cl">Textumbruch</span> ▾</button>
           </div>
           <button class="big" data-cmd="format-object" title="Größe, Position, Füllung, Linie und Ränder genau einstellen"><i class="ic ic-fill"></i><span>Objekt<br>formatieren</span></button>
         </div>
@@ -559,6 +565,7 @@
 <script src="font-substitutes.js"></script>
 <script src="importer.js"></script>
 <script src="templates.js"></script>
+<script src="hyph-de.js"></script>
 <script src="editor.js"></script>
 </body>
 </html>
