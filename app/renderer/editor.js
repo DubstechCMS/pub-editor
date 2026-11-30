@@ -9712,7 +9712,7 @@
     window.addEventListener('mousemove', (ev) => { if (ev.altKey && obSnap) obSnapShown(null, null); }, true);
     window.addEventListener('keydown', (e) => {
       if (e.key === 'F10' && e.altKey) { e.preventDefault(); obTogglePane(); return; }
-      if (state.editing || !state.doc || e.target.closest('input, select, textarea')) return;
+      if (state.editing || !state.doc || (e.target.closest && e.target.closest('input, select, textarea'))) return;
       const sel = selObjs();
       if (!sel.length) return;
       if (sel.some((o) => o.locked) && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Delete', 'Backspace'].includes(e.key)) {
