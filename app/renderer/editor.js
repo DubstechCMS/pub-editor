@@ -2117,6 +2117,10 @@
     return new Promise((resolve) => {
       const bd = $('#dialog-backdrop');
       $('#dialog h2').textContent = title;
+      // a fresh body element: listeners an earlier dialog added to its body
+      // (input/change handlers) must not run for this one
+      const oldBody = $('#dialog .body');
+      oldBody.replaceWith(oldBody.cloneNode(false));
       $('#dialog .body').innerHTML = bodyHtml;
       const bar = $('#dialog .buttons');
       bar.innerHTML = '';
@@ -9232,7 +9236,7 @@
       polFacingDown(fp, ev); // 1.8: switch and go on with the same press
     }, true);
     window.addEventListener('keydown', (e) => {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'g') { e.preventDefault(); lvGotoDialog(); }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'g' && $('#dialog-backdrop').hidden) { e.preventDefault(); lvGotoDialog(); }
     });
   }
   // ---------- end of lines and view ----------
@@ -11226,7 +11230,7 @@
     const ls = $('#pol-spell-lang');
     if (ls) ls.addEventListener('change', () => { polSetProof('lang', ls.value); status(`Sprache für die Rechtschreibprüfung: ${ls.options[ls.selectedIndex].text}.`); });
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'F7' && e.shiftKey) { e.preventDefault(); polThesaurusDialog(); }
+      if (e.key === 'F7' && e.shiftKey && $('#dialog-backdrop').hidden) { e.preventDefault(); polThesaurusDialog(); }
       if (e.key === 'F6' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); polNextWindow(e.shiftKey ? -1 : 1); }
     }, true);
     document.addEventListener('selectionchange', () => { if (!state.editing) polSyncUi(); });
@@ -11327,17 +11331,21 @@
       if (ctrl && k === 'p') { e.preventDefault(); print(); return; }
       if (ctrl && k === 'n') { e.preventDefault(); commands.new(); return; }
       if (e.key === 'F1') { e.preventDefault(); showShortcuts(); return; }
+      // A dialog is open: its fields get the keys (Backspace, Strg+Z, Strg+A …),
+      // never the document behind it.
+      if (!$('#dialog-backdrop').hidden) return;
       if (ctrl && (e.key === '+' || e.key === '=')) { e.preventDefault(); setZoom(state.zoom * 1.2); return; }
       if (ctrl && (e.key === '-' || e.key === '_')) { e.preventDefault(); setZoom(state.zoom / 1.2); return; }
       if (ctrl && e.key === '0') { e.preventDefault(); zoomToPage(); return; }
-      if (ctrl && k === 'z' && !state.editing) { e.preventDefault(); undo(); return; }
-      if (ctrl && k === 'y' && !state.editing) { e.preventDefault(); redo(); return; }
+      const inField = !!(e.target.closest && e.target.closest('input, select, textarea'));
+      if (ctrl && k === 'z' && !state.editing && !inField) { e.preventDefault(); undo(); return; }
+      if (ctrl && k === 'y' && !state.editing && !inField) { e.preventDefault(); redo(); return; }
       if (e.key === 'Escape') { if (state.tool) setTool(null); else if (state.editing) finishEditing(); else select(null); hideBackstage(); return; }
       if (state.editing) {
         if (e.key === 'Tab') { e.preventDefault(); document.execCommand('insertHTML', false, '<span class="tab">\t</span>'); layoutTabs(objEl(state.editing)); }
         return;
       }
-      if (e.target.closest('input, select')) return;
+      if (inField) return;
       if (ctrl && k === 'c') { if (copySelected(false)) e.preventDefault(); return; }
       if (ctrl && k === 'x') { if (copySelected(true)) e.preventDefault(); return; }
       if (ctrl && k === 'v') return; // handled by the paste event (own objects, pictures or text)
