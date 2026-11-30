@@ -187,7 +187,9 @@
   // change between two snapshots share one string, so 100 undo steps of a
   // large document cost little more than one copy; undo parses and redraws
   // only the pages that differ. Pictures are not part of snapshots.
-  const SNAP_KEYS = ['guides', 'layout', 'styles', 'meta', 'scheme', 'pageNum'];
+  // merge (data source) and catalog: "Seriendruck aufheben", a new data
+  // source and the catalog settings are undone like any other change.
+  const SNAP_KEYS = ['guides', 'layout', 'styles', 'meta', 'scheme', 'pageNum', 'merge', 'catalog'];
 
   function snapshot() {
     const prev = state.undo.length ? state.undo[state.undo.length - 1] : null;
@@ -223,7 +225,9 @@
     if (!masterSame) state.doc.master = snap.master ? JSON.parse(snap.master) : undefined;
     if (snap.rest !== cur.rest) {
       const s = JSON.parse(snap.rest);
+      const hadMerge = !!state.doc.merge;
       for (const k of SNAP_KEYS) state.doc[k] = s[k] || undefined;
+      if (state.doc.merge && !hadMerge) state.preview = true;
     }
     state.page = Math.min(state.page, state.doc.pages.length - 1);
     if (state.selected && !findObj(state.selected)) state.selected = null;
@@ -546,6 +550,9 @@
   }
 
   function renderCanvas() {
+    // The page is rebuilt from the model: keep what is being typed (e.g. a
+    // data source loaded or a dialog applied while a text box is in edit mode).
+    if (state.editing && objEl(state.editing)) finishEditing();
     const canvas = $('#canvas');
     canvas.innerHTML = '';
     if (!state.doc) return;
@@ -1173,13 +1180,21 @@
     if (o && o.type === 'table') { finishCellEdit(o); return; }
     const d = objEl(id);
     state.editing = null;
+    const fresh = state.obFresh;
+    state.obFresh = null;
     if (o && d) {
       const c = $('.content', d);
       c.contentEditable = 'false';
       d.classList.remove('editing');
       const html = placeholderHtml(c);
-      if (flowCommit(o, html)) { /* linked text box */ } else if (html !== state.editStart) {
+      if (fresh && fresh.id === id && !hasText(html)) {
+        // F2 / double click on a shape and nothing typed: the shape stays without text
+        delete o.html;
+        if (fresh.valign === undefined) delete o.valign;
+        d.replaceWith(renderObj(o, state.doc.assets));
+      } else if (flowCommit(o, html)) { /* linked text box */ } else if (html !== state.editStart) {
         state.undo.push(state.editSnap);
+        if (state.undo.length > 100) state.undo.shift();
         state.redo = [];
         o.html = html;
         applyAutofit(o);
@@ -2118,6 +2133,10 @@
     return new Promise((resolve) => {
       const bd = $('#dialog-backdrop');
       $('#dialog h2').textContent = title;
+      // a fresh body element: listeners an earlier dialog added to its body
+      // (input/change handlers) must not run for this one
+      const oldBody = $('#dialog .body');
+      oldBody.replaceWith(oldBody.cloneNode(false));
       $('#dialog .body').innerHTML = bodyHtml;
       const bar = $('#dialog .buttons');
       bar.innerHTML = '';
@@ -4869,6 +4888,7 @@
     if (!m) {
       m = el('div', null, document.body); m.id = 'fx-shape-menu';
       document.addEventListener('mousedown', (e) => { if (!e.target.closest('#fx-shape-menu') && !e.target.closest('[data-cmd="shapes-menu"], [data-cmd="fx-change-shape"]')) m.hidden = true; });
+      window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !m.hidden) { m.hidden = true; e.stopPropagation(); } }, true);
     }
     m.innerHTML = '';
     el('div', 'fx-menu-title', m).textContent = change ? 'AutoForm ändern' : 'Formen einfügen';
@@ -4895,7 +4915,7 @@
     m.hidden = false;
     const r = btn.getBoundingClientRect();
     m.style.left = Math.max(4, Math.min(r.left, innerWidth - m.offsetWidth - 4)) + 'px';
-    m.style.top = r.bottom + 2 + 'px';
+    m.style.top = Math.max(4, Math.min(r.bottom + 2, innerHeight - m.offsetHeight - 4)) + 'px';
   }
 
   // "AutoForm ändern": new outline, same box, colours, line and effects.
@@ -5778,6 +5798,7 @@
     state.flowEdit = null;
     if (head.html !== start) {
       state.undo.push(state.editSnap);
+      if (state.undo.length > 100) state.undo.shift();
       state.redo = [];
       state.dirty = true;
       updateTitle();
@@ -8577,6 +8598,10 @@
     const r = btn.getBoundingClientRect();
     m.style.left = Math.min(r.left, window.innerWidth - 260) + 'px';
     m.style.top = r.bottom + 2 + 'px';
+    window.addEventListener('keydown', function esc(e) {
+      if (e.key === 'Escape' && m.isConnected) { e.stopPropagation(); m.remove(); }
+      if (!m.isConnected) window.removeEventListener('keydown', esc, true);
+    }, true);
     setTimeout(() => document.addEventListener('mousedown', function off(e) {
       if (e.target.closest('#scheme-menu')) return;
       m.remove(); document.removeEventListener('mousedown', off, true);
@@ -9233,7 +9258,7 @@
       polFacingDown(fp, ev); // 1.8: switch and go on with the same press
     }, true);
     window.addEventListener('keydown', (e) => {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'g') { e.preventDefault(); lvGotoDialog(); }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'g' && $('#dialog-backdrop').hidden) { e.preventDefault(); lvGotoDialog(); }
     });
   }
   // ---------- end of lines and view ----------
@@ -9552,7 +9577,8 @@
     if (!obIsShapeText(o) || state.editing === o.id) return;
     if (state.editing) finishEditing();
     const snap = snapshot();
-    if (typeof o.html !== 'string') {
+    const fresh = typeof o.html !== 'string' ? { id: o.id, valign: o.valign } : null;
+    if (fresh) {
       o.html = OB_DEFAULT_TEXT;
       if (!o.valign) o.valign = 'middle';
       const old = objEl(o.id);
@@ -9560,6 +9586,7 @@
     }
     startEditing(o, ev);
     state.editSnap = snap;
+    state.obFresh = fresh;
     if (ev && !$('.content', objEl(o.id)).contains(getSelection().anchorNode)) {
       const c = $('.content', objEl(o.id)), r = document.createRange();
       r.selectNodeContents(c); r.collapse(false);
@@ -11227,7 +11254,7 @@
     const ls = $('#pol-spell-lang');
     if (ls) ls.addEventListener('change', () => { polSetProof('lang', ls.value); status(`Sprache für die Rechtschreibprüfung: ${ls.options[ls.selectedIndex].text}.`); });
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'F7' && e.shiftKey) { e.preventDefault(); polThesaurusDialog(); }
+      if (e.key === 'F7' && e.shiftKey && $('#dialog-backdrop').hidden) { e.preventDefault(); polThesaurusDialog(); }
       if (e.key === 'F6' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); polNextWindow(e.shiftKey ? -1 : 1); }
     }, true);
     document.addEventListener('selectionchange', () => { if (!state.editing) polSyncUi(); });
@@ -11399,17 +11426,21 @@
       if (ctrl && k === 'p') { e.preventDefault(); print(); return; }
       if (ctrl && k === 'n') { e.preventDefault(); commands.new(); return; }
       if (e.key === 'F1') { e.preventDefault(); showShortcuts(); return; }
+      // A dialog is open: its fields get the keys (Backspace, Strg+Z, Strg+A …),
+      // never the document behind it.
+      if (!$('#dialog-backdrop').hidden) return;
       if (ctrl && (e.key === '+' || e.key === '=')) { e.preventDefault(); setZoom(state.zoom * 1.2); return; }
       if (ctrl && (e.key === '-' || e.key === '_')) { e.preventDefault(); setZoom(state.zoom / 1.2); return; }
       if (ctrl && e.key === '0') { e.preventDefault(); zoomToPage(); return; }
-      if (ctrl && k === 'z' && !state.editing) { e.preventDefault(); undo(); return; }
-      if (ctrl && k === 'y' && !state.editing) { e.preventDefault(); redo(); return; }
+      const inField = !!(e.target.closest && e.target.closest('input, select, textarea'));
+      if (ctrl && k === 'z' && !state.editing && !inField) { e.preventDefault(); undo(); return; }
+      if (ctrl && k === 'y' && !state.editing && !inField) { e.preventDefault(); redo(); return; }
       if (e.key === 'Escape') { if (state.tool) setTool(null); else if (state.editing) finishEditing(); else select(null); hideBackstage(); return; }
       if (state.editing) {
         if (e.key === 'Tab') { e.preventDefault(); document.execCommand('insertHTML', false, '<span class="tab">\t</span>'); layoutTabs(objEl(state.editing)); }
         return;
       }
-      if (e.target.closest('input, select')) return;
+      if (inField) return;
       if (ctrl && k === 'c') { if (copySelected(false)) e.preventDefault(); return; }
       if (ctrl && k === 'x') { if (copySelected(true)) e.preventDefault(); return; }
       if (ctrl && k === 'v') return; // handled by the paste event (own objects, pictures or text)

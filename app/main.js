@@ -205,6 +205,12 @@ function createWindow(opts = {}) {
     broadcastWindows();
   });
   win.on('page-title-updated', () => setTimeout(broadcastWindows, 0));
+  // The editor crashed: start it again; it offers the last automatic copy.
+  win.webContents.on('render-process-gone', (_e, d) => {
+    liveDocs.delete(wcId);
+    if (d.reason === 'clean-exit' || win.isDestroyed()) return;
+    setTimeout(() => { if (!win.isDestroyed()) win.loadFile(path.join(__dirname, 'renderer', 'index.html')); }, 500);
+  });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'), first ? {} : { query: { w: '2' } });
   if (first) win.webContents.once('did-finish-load', () => setTimeout(() => updater.check(win, false), 3000));
   const fileArg = opts.file || (first ? process.argv.slice(1).find((a) => /\.(pub|pbe)$/i.test(a)) : null);
@@ -435,6 +441,7 @@ ipcMain.handle('recovery-write', (_e, id, meta, data) => {
   return true;
 });
 ipcMain.handle('recovery-write-doc', async (_e, id, meta, body, ids) => {
+  liveDocs.set(_e.sender.id, safeId(id));
   fs.mkdirSync(recoveryDir(), { recursive: true });
   const base = path.join(recoveryDir(), safeId(id));
   const r = await writeDoc(base + '.pbe', body, ids);
