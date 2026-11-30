@@ -180,6 +180,8 @@
         // Text flows into the next column at the bottom of the frame.
         Object.assign(c.style, { columnCount: o.cols, columnGap: (o.colGap || 0) * PX + 'px', columnFill: 'auto', height: '100%' });
       }
+    } else if (o.type === 'table') {
+      renderTable(d, o);
     }
     if (o.type !== 'shape' && o.stroke && o.stroke !== 'none' && o.strokeWidth) {
       const svg = document.createElementNS(SVGNS, 'svg');
@@ -371,8 +373,8 @@
   function docFields() {
     const names = [];
     for (const p of allPages()) for (const o of p.objects) {
-      if (o.type !== 'text') continue;
-      for (const m of (o.html || '').matchAll(/data-field="([^"]*)"/g)) {
+      if (o.type !== 'text' && o.type !== 'table') continue;
+      for (const m of objHtml(o).matchAll(/data-field="([^"]*)"/g)) {
         const n = m[1].replace(/&quot;/g, '"');
         if (!names.includes(n) && !n.startsWith('#') && !n.startsWith('@')) names.push(n);
       }
@@ -480,7 +482,7 @@
     const sel = $('#selection');
     if (!sel) return;
     const objs = selObjs();
-    if (!objs.length) { sel.hidden = true; $('#status-pos').textContent = ''; updateRibbonState(); return; }
+    if (!objs.length) { sel.hidden = true; $('#status-pos').textContent = ''; groupTableSync(); updateRibbonState(); return; }
     const o = objs.length === 1 ? objs[0] : bboxOf(objs);
     const z = state.zoom * PX;
     sel.hidden = false;
@@ -492,6 +494,7 @@
     const pos = { nw: [0, 0], n: [50, 0], ne: [100, 0], e: [100, 50], se: [100, 100], s: [50, 100], sw: [0, 100], w: [0, 50] };
     for (const h of $$('.h', sel)) { const [x, y] = pos[h.dataset.h]; h.style.left = x + '%'; h.style.top = y + '%'; }
     $('#status-pos').textContent = `${(o.x / 72 * 2.54).toFixed(2)} × ${(o.y / 72 * 2.54).toFixed(2)} cm   ${(o.w / 72 * 2.54).toFixed(2)} × ${(o.h / 72 * 2.54).toFixed(2)} cm` + (objs.length > 1 ? `   (${objs.length} Objekte)` : '');
+    groupTableSync();
     updateRibbonState();
     drawRulers();
   }
@@ -827,7 +830,7 @@
   function select(id) {
     if (state.editing && state.editing !== id) finishEditing();
     state.selected = id;
-    state.extra = [];
+    state.extra = groupExtra(id);
     updateSelection();
   }
 
@@ -839,6 +842,7 @@
 
   function setSelection(ids) {
     if (state.editing) finishEditing();
+    ids = expandGroups(ids);
     state.selected = ids[0] || null;
     state.extra = ids.slice(1);
     updateSelection();
@@ -899,6 +903,7 @@
     const d = objEl(o.id);
     if (!d) return;
     state.selected = o.id;
+    state.extra = [];
     state.editing = o.id;
     state.editStart = o.html;
     state.editSnap = snapshot();
@@ -920,6 +925,7 @@
     const id = state.editing;
     if (!id) return;
     const o = findObj(id);
+    if (o && o.type === 'table') { finishCellEdit(o); return; }
     const d = objEl(id);
     state.editing = null;
     if (o && d) {
@@ -967,6 +973,7 @@
       drag = { mode: 'guide', axis: guide.dataset.axis, index: +guide.dataset.index, moved: false };
       return;
     }
+    if ((rotHandle || handle) && groupHandleDown(ev, pt, handle, rotHandle)) return;
     if (rotHandle) {
       ev.preventDefault();
       const o = findObj(state.selected);
@@ -980,13 +987,16 @@
       return;
     }
     if (objDiv) {
+      if (tableMouseDown(ev, objDiv, pt)) return;
       const o = findObj(objDiv.dataset.id);
       if (state.editing === o.id) return; // let the caret move
       ev.preventDefault();
       if (ev.shiftKey || ev.ctrlKey || ev.metaKey) { toggleSelect(o.id); return; }
+      // a click on a member of the selected group picks just that member (on mouse up)
+      const child = o.group && selGroup() === o.group ? o.id : null;
       if (!selObjs().includes(o)) select(o.id);
       const objs = selObjs();
-      drag = { mode: 'move', start: pt, objs, origs: objs.map((x) => ({ x: x.x, y: x.y })), moved: false };
+      drag = { mode: 'move', start: pt, objs, origs: objs.map((x) => ({ x: x.x, y: x.y })), moved: false, child };
       return;
     }
     finishEditing();
@@ -999,6 +1009,8 @@
   function onMouseMove(ev) {
     if (!drag) return;
     const pt = toPagePt(ev);
+    if (TABLE_DRAGS[drag.mode]) { tableDragMove(ev, pt); return; }
+    if (drag.mode === 'gresize' || drag.mode === 'grotate') { groupDragMove(ev, pt); return; }
     const st = drag.start || pt;
     let dx = pt.x - st.x, dy = pt.y - st.y;
     if (drag.mode === 'guide') {
@@ -1096,6 +1108,9 @@
     const dd = drag;
     drag = null;
     showSnap(null, null);
+    if (TABLE_DRAGS[dd.mode]) { tableDragUp(dd, ev); return; }
+    if (dd.mode === 'gresize' || dd.mode === 'grotate') { if (dd.moved) { renderCanvas(); renderThumbs(); } return; }
+    if (dd.mode === 'move' && dd.child && !dd.moved) { state.selected = dd.child; state.extra = []; updateSelection(); return; }
     if (dd.mode === 'guide') {
       const pg = curPage();
       const v = state.doc.guides[dd.axis][dd.index];
@@ -1145,6 +1160,7 @@
   }
 
   function onDblClick(ev) {
+    if (tableDblClick(ev)) return;
     const objDiv = ev.target.closest('#current-page .obj.text');
     if (!objDiv || state.tool) return;
     const o = findObj(objDiv.dataset.id);
@@ -1163,6 +1179,7 @@
   // same editing commands work for "box selected" and "text selected".
   function withText(fn) {
     const o = state.selected && findObj(state.selected);
+    if (o && o.type === 'table') return tableWithText(o, fn);
     if (!o || o.type !== 'text') return false;
     if (state.editing === o.id) {
       fn($('.content', objEl(o.id)));
@@ -1200,7 +1217,7 @@
 
   function currentFontSize() {
     const o = state.selected && findObj(state.selected);
-    if (!o || o.type !== 'text') return null;
+    if (!o || (o.type !== 'text' && o.type !== 'table')) return null;
     let node = state.editing === o.id && getSelection().anchorNode;
     if (!node || !objEl(o.id).contains(node)) node = $('.content span', objEl(o.id)) || $('.content', objEl(o.id));
     if (node.nodeType === 3) node = node.parentElement;
@@ -1226,7 +1243,7 @@
   function docFonts() {
     const set = new Set();
     if (state.doc) for (const p of state.doc.pages.concat(state.doc.masters || [])) for (const o of (p.objects || [])) {
-      if (o.type === 'text') for (const m of (o.html || '').matchAll(/font-family:\s*(?:&quot;|["'])?([^;'"&,]+)/g)) set.add(m[1].trim());
+      if (o.type === 'text' || o.type === 'table') for (const m of objHtml(o).matchAll(/font-family:\s*(?:&quot;|["'])?([^;'"&,]+)/g)) set.add(m[1].trim());
     }
     return set;
   }
@@ -1406,6 +1423,7 @@
       curPage().objects.push(o);
       ids.push(o.id);
     }
+    remapGroups(ids.map(findObj));
     renderCanvas(); renderThumbs();
     setSelection(ids);
     return true;
@@ -1422,6 +1440,7 @@
       curPage().objects.push(o);
       ids.push(o.id);
     }
+    remapGroups(ids.map(findObj));
     renderCanvas(); renderThumbs();
     setSelection(ids);
     return true;
@@ -1437,6 +1456,7 @@
     ['Umschalt+Klick', 'Mehrere Objekte markieren'], ['Alt beim Ziehen', 'Ohne Einrasten verschieben'],
     ['Strg + / Strg − / Strg+0', 'Vergrößern / Verkleinern / Ganze Seite'], ['Strg+Mausrad', 'Zoomen'],
     ['Bild auf / Bild ab', 'Vorherige / nächste Seite'], ['Strg+F / Strg+H', 'Suchen / Ersetzen'],
+    ['Strg+Umschalt+G', 'Gruppieren / Gruppierung aufheben'], ['Tab / Umschalt+Tab (in Tabelle)', 'Nächste / vorherige Zelle'],
     ['Rechtsklick', 'Kontextmenü für Objekt, Text oder Seite'], ['F1', 'Diese Übersicht'],
   ];
 
@@ -1470,7 +1490,7 @@
   // Align selected objects to each other, or a single object to the page margins.
   function align(how) {
     const sel = selObjs();
-    if (!sel.length) return;
+    if (!sel.length || alignUnits(how)) return;
     checkpoint();
     const pg = curPage();
     const ref = sel.length > 1 ? bboxOf(sel) : layoutLines(pg).box;
@@ -1497,7 +1517,7 @@
 
   function rotateBy(deg) {
     const sel = selObjs();
-    if (!sel.length) return;
+    if (!sel.length || rotateGroupBy(deg)) return;
     checkpoint();
     for (const o of sel) o.angle = (((o.angle || 0) + deg) % 360 + 360) % 360;
     renderCanvas(); renderThumbs();
@@ -2084,6 +2104,7 @@
 
   function setValign(v) {
     const o = state.selected && findObj(state.selected);
+    if (o && o.type === 'table') { tableValign(v); return; }
     if (!o || o.type !== 'text') return;
     if (state.editing) finishEditing();
     checkpoint();
@@ -2484,7 +2505,7 @@
   }
 
   function objKindName(o) {
-    return o.type === 'text' ? 'Textfeld' : o.type === 'image' ? 'Bild' : 'Form';
+    return o.type === 'text' ? 'Textfeld' : o.type === 'image' ? 'Bild' : o.type === 'table' ? 'Tabelle' : 'Form';
   }
 
   async function formatObjectDialog() {
@@ -2653,6 +2674,8 @@
       { label: 'Eine Ebene nach vorne', run: () => reorderStep(1) },
       { label: 'Eine Ebene nach hinten', run: () => reorderStep(-1) },
       { label: 'In den Hintergrund', run: () => reorder(false) },
+      ...groupMenuItems(),
+      ...tableMenuItems(),
       '-',
       { label: one ? objKindName(one) + ' formatieren …' : 'Objekte formatieren …', run: formatObjectDialog },
     ];
@@ -3339,6 +3362,1035 @@
   });
 
   window.pubSeitenentwurf = { imageFilter, layoutLines, bgStyle, companyInfo, saveCompanyInfo };
+  // ---------- groups and tables ----------
+  // Groups are flat: every member carries the same `group` id. Selecting one
+  // member selects the whole group (on the current page); a second click on
+  // a member of a selected group selects just that member.
+  // Tables: { type: 'table', x, y, w, h, angle?, cols: [pt], rows: [pt],
+  //   cells: [[ {html, rs?, cs?, fill?, valign?} | {m: 1} (covered by a merge) ]],
+  //   borders?: { h: [R+1 lines × C segments], v: [C+1 lines × R segments] },
+  //   pad?: [t, r, b, l], fill?, stroke? }   segment: null | { c: color, w: pt }
+  // ======================================================================
+
+  const sumOf = (a) => a.reduce((t, v) => t + v, 0);
+  const EMPTY_CELL = `<p><span style="font-family:'Calibri';font-size:11pt;color:#000000"><br></span></p>`;
+  const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+
+  // --- groups ---
+
+  function newGroupId() { return 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+
+  function groupMembers(gid) { return gid ? curPage().objects.filter((x) => x.group === gid) : []; }
+
+  // The other members of id's group (for select()).
+  function groupExtra(id) {
+    if (!id || !state.doc) return [];
+    const o = findObj(id);
+    if (!o || !o.group) return [];
+    const m = groupMembers(o.group);
+    return m.length > 1 && m.includes(o) ? m.filter((x) => x !== o).map((x) => x.id) : [];
+  }
+
+  function expandGroups(ids) {
+    if (!state.doc) return ids;
+    const out = [];
+    for (const id of ids) {
+      if (!id || out.includes(id)) continue;
+      out.push(id);
+      const o = findObj(id);
+      if (o && o.group) for (const m of groupMembers(o.group)) if (!out.includes(m.id)) out.push(m.id);
+    }
+    return out;
+  }
+
+  // The group id when the selection is exactly one whole group.
+  function selGroup() {
+    const sel = selObjs();
+    if (sel.length < 2 || !sel[0].group) return null;
+    const g = sel[0].group;
+    return sel.every((x) => x.group === g) && groupMembers(g).length === sel.length ? g : null;
+  }
+
+  function groupSelected() {
+    if (state.editing) finishEditing();
+    const sel = selObjs();
+    if (sel.length < 2) { status('Zum Gruppieren mindestens zwei Objekte markieren.'); return; }
+    if (selGroup()) { status('Die Objekte sind bereits gruppiert.'); return; }
+    checkpoint();
+    const g = newGroupId();
+    for (const o of sel) o.group = g;
+    updateSelection(); renderThumbs();
+    status(`${sel.length} Objekte gruppiert.`);
+  }
+
+  function ungroupSelected() {
+    if (state.editing) finishEditing();
+    const sel = selObjs();
+    const gids = [...new Set(sel.map((o) => o.group).filter(Boolean))];
+    if (!gids.length) { status('Die Auswahl enthält keine Gruppe.'); return; }
+    checkpoint();
+    const ids = sel.map((o) => o.id);
+    for (const g of gids) for (const o of groupMembers(g)) { delete o.group; if (!ids.includes(o.id)) ids.push(o.id); }
+    state.selected = ids[0] || null;
+    state.extra = ids.slice(1);
+    updateSelection(); renderThumbs();
+    status('Gruppierung aufgehoben.');
+  }
+
+  function toggleGroup() { if (selGroup()) ungroupSelected(); else groupSelected(); }
+
+  // Copies get their own group ids; a lone copied member is no group.
+  function remapGroups(objs) {
+    const count = {};
+    for (const o of objs) if (o && o.group) count[o.group] = (count[o.group] || 0) + 1;
+    const map = {};
+    for (const o of objs) {
+      if (!o || !o.group) continue;
+      if (count[o.group] < 2) { delete o.group; continue; }
+      o.group = map[o.group] || (map[o.group] = newGroupId());
+    }
+  }
+
+  // Handles of a selected group: scale or rotate all members together.
+  function groupHandleDown(ev, pt, handle, rotHandle) {
+    if (!selGroup()) return false;
+    ev.preventDefault();
+    if (state.editing) finishEditing();
+    const items = selObjs();
+    const b = bboxOf(items);
+    const origs = items.map((x) => ({
+      x: x.x, y: x.y, w: x.w, h: x.h, angle: x.angle || 0,
+      cols: x.type === 'table' ? x.cols.slice() : null, rows: x.type === 'table' ? x.rows.slice() : null,
+    }));
+    const c = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+    if (rotHandle) drag = { mode: 'grotate', items, origs, b, c, a0: Math.atan2(pt.y - c.y, pt.x - c.x), moved: false };
+    else drag = { mode: 'gresize', h: handle.dataset.h, start: pt, items, origs, b, moved: false };
+    return true;
+  }
+
+  function groupDragMove(ev, pt) {
+    if (!drag.moved) { checkpoint(); drag.moved = true; }
+    const { items, origs, b } = drag;
+    if (drag.mode === 'grotate') {
+      let a = (Math.atan2(pt.y - drag.c.y, pt.x - drag.c.x) - drag.a0) * 180 / Math.PI;
+      if (ev.shiftKey) a = Math.round(a / 15) * 15;
+      rotateItems(items, origs, drag.c, a);
+      updateSelection();
+      const z = state.zoom * PX;
+      Object.assign($('#selection').style, { left: b.x * z + 'px', top: b.y * z + 'px', width: b.w * z + 'px', height: b.h * z + 'px', transform: `rotate(${a}deg)` });
+      $('#status-pos').textContent = `Drehung ${Math.round(((a % 360) + 360) % 360)}°`;
+      return;
+    }
+    const h = drag.h;
+    const dx = pt.x - drag.start.x, dy = pt.y - drag.start.y;
+    let x0 = b.x, y0 = b.y, x1 = b.x + b.w, y1 = b.y + b.h;
+    if (h.includes('w')) x0 += dx;
+    if (h.includes('e')) x1 += dx;
+    if (h.includes('n')) y0 += dy;
+    if (h.includes('s')) y1 += dy;
+    if (ev.shiftKey && h.length === 2 && b.w && b.h) {
+      const ratio = b.w / b.h;
+      const w = Math.abs(x1 - x0), hh = Math.abs(y1 - y0);
+      if (w / ratio > hh) { const nh = w / ratio; if (h.includes('n')) y0 = y1 - nh; else y1 = y0 + nh; }
+      else { const nw = hh * ratio; if (h.includes('w')) x0 = x1 - nw; else x1 = x0 + nw; }
+    }
+    const nx = Math.min(x0, x1), ny = Math.min(y0, y1);
+    const sx = b.w ? Math.max(Math.abs(x1 - x0), 1) / b.w : 1, sy = b.h ? Math.max(Math.abs(y1 - y0), 1) / b.h : 1;
+    items.forEach((o, i) => {
+      const g = origs[i];
+      o.x = nx + (g.x - b.x) * sx; o.y = ny + (g.y - b.y) * sy;
+      o.w = g.w * sx; o.h = g.h * sy;
+      if (o.type === 'table') { o.cols = g.cols.map((v) => v * sx); o.rows = g.rows.map((v) => v * sy); }
+      const d = objEl(o.id);
+      if (!d) return;
+      placeObj(d, o);
+      if (o.type === 'image') placeImage($('img', d), o);
+      if (o.type === 'table') tLayout(d, o);
+    });
+    updateSelection();
+  }
+
+  function rotateItems(items, origs, c, a) {
+    const rad = a * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+    items.forEach((o, i) => {
+      const g = origs[i];
+      const px = g.x + g.w / 2 - c.x, py = g.y + g.h / 2 - c.y;
+      o.x = c.x + px * cos - py * sin - g.w / 2;
+      o.y = c.y + px * sin + py * cos - g.h / 2;
+      o.angle = +((((g.angle + a) % 360) + 360) % 360).toFixed(3);
+      const d = objEl(o.id);
+      if (d) placeObj(d, o);
+    });
+  }
+
+  // rotateBy() for a group: turn the members around the group centre.
+  function rotateGroupBy(deg) {
+    if (!selGroup()) return false;
+    checkpoint();
+    const items = selObjs();
+    const b = bboxOf(items);
+    rotateItems(items, items.map((x) => ({ x: x.x, y: x.y, w: x.w, h: x.h, angle: x.angle || 0 })), { x: b.x + b.w / 2, y: b.y + b.h / 2 }, deg);
+    renderCanvas(); renderThumbs();
+    return true;
+  }
+
+  // align() with groups: each group moves as one unit.
+  function alignUnits(how) {
+    const sel = selObjs();
+    if (!sel.some((o) => o.group && groupMembers(o.group).length > 1)) return false;
+    const units = [];
+    const byGroup = {};
+    for (const o of sel) {
+      if (o.group && groupMembers(o.group).length > 1) {
+        if (!byGroup[o.group]) { byGroup[o.group] = { objs: [] }; units.push(byGroup[o.group]); }
+        byGroup[o.group].objs.push(o);
+      } else units.push({ objs: [o] });
+    }
+    for (const u of units) Object.assign(u, bboxOf(u.objs));
+    const hz = how === 'dist-h';
+    if ((how === 'dist-h' || how === 'dist-v') && units.length < 3) { status('Zum Verteilen mindestens drei Objekte auswählen.'); return true; }
+    checkpoint();
+    const pg = curPage();
+    const ref = units.length > 1 ? bboxOf(units) : { x: 36, y: 36, w: pg.w - 72, h: pg.h - 72 };
+    const moveTo = (u, x, y) => { const dx = x - u.x, dy = y - u.y; for (const o of u.objs) { o.x += dx; o.y += dy; } };
+    if (how === 'dist-h' || how === 'dist-v') {
+      units.sort((a, b) => hz ? a.x - b.x : a.y - b.y);
+      const gap = ((hz ? ref.w : ref.h) - units.reduce((s2, u) => s2 + (hz ? u.w : u.h), 0)) / (units.length - 1);
+      let pos = hz ? ref.x : ref.y;
+      for (const u of units) { if (hz) { moveTo(u, pos, u.y); pos += u.w + gap; } else { moveTo(u, u.x, pos); pos += u.h + gap; } }
+    } else {
+      for (const u of units) {
+        let x = u.x, y = u.y;
+        if (how === 'left') x = ref.x;
+        if (how === 'center') x = ref.x + (ref.w - u.w) / 2;
+        if (how === 'right') x = ref.x + ref.w - u.w;
+        if (how === 'top') y = ref.y;
+        if (how === 'middle') y = ref.y + (ref.h - u.h) / 2;
+        if (how === 'bottom') y = ref.y + ref.h - u.h;
+        moveTo(u, x, y);
+      }
+    }
+    renderCanvas(); renderThumbs();
+    return true;
+  }
+
+  // --- tables: model helpers ---
+
+  // Text of any object that holds text (for fonts and merge fields).
+  function objHtml(o) {
+    if (o.type === 'text') return o.html || '';
+    if (o.type === 'table' && Array.isArray(o.cells)) return o.cells.map((row) => (row || []).map((c) => (c && c.html) || '').join('')).join('');
+    return '';
+  }
+
+  // Make the arrays consistent (old files, imports, hand-edited JSON).
+  function tfix(o) {
+    if (!Array.isArray(o.cols) || !o.cols.length) o.cols = [o.w || 100];
+    if (!Array.isArray(o.rows) || !o.rows.length) o.rows = [o.h || 20];
+    o.cols = o.cols.map((v) => Math.max(+v || 0, 1));
+    o.rows = o.rows.map((v) => Math.max(+v || 0, 1));
+    const R = o.rows.length, C = o.cols.length;
+    if (!Array.isArray(o.cells)) o.cells = [];
+    o.cells.length = Math.min(o.cells.length, R);
+    for (let r = 0; r < R; r++) {
+      const row = o.cells[r] = Array.isArray(o.cells[r]) ? o.cells[r] : [];
+      row.length = Math.min(row.length, C);
+      for (let c = 0; c < C; c++) if (!row[c] || typeof row[c] !== 'object') row[c] = { html: EMPTY_CELL };
+    }
+    if (o.borders) {
+      const fixLines = (lines, n, segs) => {
+        lines = Array.isArray(lines) ? lines.slice(0, n) : [];
+        while (lines.length < n) lines.push([]);
+        return lines.map((l) => { l = Array.isArray(l) ? l.slice(0, segs) : []; while (l.length < segs) l.push(null); return l; });
+      };
+      o.borders.h = fixLines(o.borders.h, R + 1, C);
+      o.borders.v = fixLines(o.borders.v, C + 1, R);
+    }
+    // the box size wins (resize handles and the format dialog only change w/h)
+    const sw = sumOf(o.cols), sh = sumOf(o.rows);
+    if (o.w > 0 && Math.abs(sw - o.w) > 0.01) o.cols = o.cols.map((v) => v * o.w / sw);
+    if (o.h > 0 && Math.abs(sh - o.h) > 0.01) o.rows = o.rows.map((v) => v * o.h / sh);
+    o.w = sumOf(o.cols); o.h = sumOf(o.rows);
+  }
+
+  function ensureBorders(o) {
+    if (!o.borders) o.borders = { h: [], v: [] };
+    tfix(o);
+    return o.borders;
+  }
+
+  // Top-left cells with their (clamped) spans, in reading order.
+  function tAnchors(o) {
+    const R = o.rows.length, C = o.cols.length, out = [];
+    const taken = o.rows.map(() => o.cols.map(() => false));
+    for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
+      const cell = o.cells[r][c];
+      if (taken[r][c] || cell.m) continue;
+      const rs = Math.max(1, Math.min(parseInt(cell.rs, 10) || 1, R - r));
+      let cs = Math.max(1, Math.min(parseInt(cell.cs, 10) || 1, C - c));
+      for (let dc = 1; dc < cs; dc++) if (taken[r][c + dc]) { cs = dc; break; }
+      for (let dr = 0; dr < rs; dr++) for (let dc = 0; dc < cs; dc++) taken[r + dr][c + dc] = true;
+      out.push({ r, c, rs, cs, cell });
+    }
+    // covered cells that nothing covers become empty cells
+    for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) if (!taken[r][c]) {
+      o.cells[r][c] = { html: EMPTY_CELL };
+      out.push({ r, c, rs: 1, cs: 1, cell: o.cells[r][c] });
+    }
+    out.sort((a, b) => a.r - b.r || a.c - b.c);
+    return out;
+  }
+
+  function tOwner(o, A) {
+    const own = o.rows.map(() => o.cols.map(() => null));
+    for (const a of A) for (let dr = 0; dr < a.rs; dr++) for (let dc = 0; dc < a.cs; dc++) if (own[a.r + dr]) own[a.r + dr][a.c + dc] = a;
+    return own;
+  }
+
+  // Put anchors back into a fresh R × C grid; gaps get fill(r, c).
+  function tRebuild(o, A, R, C, fill) {
+    const cells = Array.from({ length: R }, () => Array.from({ length: C }, () => null));
+    for (const a of A) {
+      if (a.rs < 1 || a.cs < 1 || a.r >= R || a.c >= C) continue;
+      const cell = a.cell;
+      a.rs = Math.min(a.rs, R - a.r); a.cs = Math.min(a.cs, C - a.c);
+      if (a.rs > 1) cell.rs = a.rs; else delete cell.rs;
+      if (a.cs > 1) cell.cs = a.cs; else delete cell.cs;
+      delete cell.m;
+      cells[a.r][a.c] = cell;
+      for (let dr = 0; dr < a.rs; dr++) for (let dc = 0; dc < a.cs; dc++) if (dr || dc) cells[a.r + dr][a.c + dc] = { m: 1 };
+    }
+    for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) if (!cells[r][c]) cells[r][c] = fill ? fill(r, c) : { html: EMPTY_CELL };
+    o.cells = cells;
+  }
+
+  // An empty cell that keeps the look (font, fill, alignment) of another cell.
+  function cellLike(cell) {
+    const out = { html: EMPTY_CELL };
+    if (cell) {
+      const m = /<span style="([^"]*)"/.exec(cell.html || '');
+      const pm = /<p style="([^"]*)"/.exec(cell.html || '');
+      if (m) out.html = `<p${pm ? ` style="${pm[1]}"` : ''}><span style="${m[1]}"><br></span></p>`;
+      if (cell.fill) out.fill = cell.fill;
+      if (cell.valign) out.valign = cell.valign;
+    }
+    return out;
+  }
+
+  const plainText = (html) => parseHtml(html || '').content.textContent.replace(/[​\s]/g, '');
+
+  // --- tables: rendering ---
+
+  function renderTable(d, o) {
+    tfix(o);
+    if (o.fill && o.fill !== 'none') d.style.background = o.fill;
+    const pad = o.pad || [3.6, 3.6, 3.6, 3.6];
+    for (const a of tAnchors(o)) {
+      const ce = el('div', 'cell', d);
+      ce.dataset.r = a.r; ce.dataset.c = a.c;
+      ce.style.padding = pad.map((v) => v * PX + 'px').join(' ');
+      if (a.cell.fill && a.cell.fill !== 'none') ce.style.background = a.cell.fill;
+      const va = a.cell.valign;
+      ce.style.justifyContent = va === 'middle' ? 'center' : va === 'bottom' ? 'flex-end' : 'flex-start';
+      el('div', 'content', ce).innerHTML = a.cell.html || EMPTY_CELL;
+    }
+    tLayout(d, o);
+  }
+
+  // Position the cells (in % of the box, so resizing scales them) and draw the lines.
+  function tLayout(d, o) {
+    const W = sumOf(o.cols) || 1, H = sumOf(o.rows) || 1;
+    const cx = [0], ry = [0];
+    for (const v of o.cols) cx.push(cx[cx.length - 1] + v);
+    for (const v of o.rows) ry.push(ry[ry.length - 1] + v);
+    for (const ce of $$(':scope > .cell', d)) {
+      const r = +ce.dataset.r, c = +ce.dataset.c;
+      const cell = o.cells[r] && o.cells[r][c];
+      if (!cell) continue;
+      const rs = Math.min(parseInt(cell.rs, 10) || 1, o.rows.length - r), cs = Math.min(parseInt(cell.cs, 10) || 1, o.cols.length - c);
+      Object.assign(ce.style, {
+        left: cx[c] / W * 100 + '%', top: ry[r] / H * 100 + '%',
+        width: (cx[c + cs] - cx[c]) / W * 100 + '%', height: (ry[r + rs] - ry[r]) / H * 100 + '%',
+      });
+    }
+    const old = $(':scope > svg.tlines', d);
+    if (old) old.remove();
+    const svg = document.createElementNS(SVGNS, 'svg');
+    svg.setAttribute('class', 'tlines');
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.setAttribute('preserveAspectRatio', 'none');
+    const own = tOwner(o, tAnchors(o));
+    const R = o.rows.length, C = o.cols.length;
+    const b = o.borders || { h: [], v: [] };
+    const line = (x1, y1, x2, y2, seg) => {
+      const ln = document.createElementNS(SVGNS, 'line');
+      ln.setAttribute('x1', x1); ln.setAttribute('y1', y1); ln.setAttribute('x2', x2); ln.setAttribute('y2', y2);
+      ln.setAttribute('vector-effect', 'non-scaling-stroke');
+      if (seg) {
+        ln.setAttribute('stroke', seg.c || '#000000');
+        ln.setAttribute('stroke-width', Math.max(seg.w || 0.75, 0.1) * PX);
+        ln.setAttribute('stroke-linecap', 'square');
+      } else ln.setAttribute('class', 'tgrid');
+      svg.appendChild(ln);
+    };
+    const grid = [], drawn = [];
+    const add = (x1, y1, x2, y2, seg) => (seg && seg.w > 0 ? drawn : grid).push([x1, y1, x2, y2, seg && seg.w > 0 ? seg : null]);
+    for (let i = 0; i <= R; i++) for (let c = 0; c < C; c++) {
+      if (i > 0 && i < R && own[i - 1][c] === own[i][c]) continue;
+      add(cx[c], ry[i], cx[c + 1], ry[i], b.h[i] && b.h[i][c]);
+    }
+    for (let k = 0; k <= C; k++) for (let r = 0; r < R; r++) {
+      if (k > 0 && k < C && own[r][k - 1] === own[r][k]) continue;
+      add(cx[k], ry[r], cx[k], ry[r + 1], b.v[k] && b.v[k][r]);
+    }
+    for (const g of grid) line(...g);
+    for (const g of drawn) line(...g);
+    d.appendChild(svg);
+    markTsel(d, o);
+  }
+
+  // Grow rows so the text fits (rows never shrink below their set height).
+  function tGrow(o, d) {
+    if (!d) return false;
+    const pad = o.pad || [3.6, 3.6, 3.6, 3.6];
+    let changed = false;
+    const A = tAnchors(o).sort((a, b) => a.rs - b.rs);
+    for (const a of A) {
+      const ce = cellEl(d, a.r, a.c);
+      const c = ce && $('.content', ce);
+      if (!c) continue;
+      const need = c.offsetHeight / PX + pad[0] + pad[2];
+      const have = sumOf(o.rows.slice(a.r, a.r + a.rs));
+      if (need > have + 0.5) { o.rows[a.r + a.rs - 1] += need - have; changed = true; }
+    }
+    if (changed) {
+      o.h = sumOf(o.rows);
+      placeObj(d, o);
+      tLayout(d, o);
+      updateSelection();
+    }
+    return changed;
+  }
+
+  function cellEl(d, r, c) { return d ? $(`:scope > .cell[data-r="${r}"][data-c="${c}"]`, d) : null; }
+
+  // --- tables: cell selection ---
+
+  function selTable() {
+    if (!state.doc) return null;
+    const sel = selObjs();
+    return sel.length === 1 && sel[0].type === 'table' ? sel[0] : null;
+  }
+
+  function tRange(o) {
+    const s = state.tsel;
+    if (!s || s.id !== o.id) return null;
+    const R = o.rows.length, C = o.cols.length;
+    const cl = (v, n) => Math.max(0, Math.min(n - 1, v));
+    let r0 = cl(Math.min(s.r0, s.r1), R), r1 = cl(Math.max(s.r0, s.r1), R);
+    let c0 = cl(Math.min(s.c0, s.c1), C), c1 = cl(Math.max(s.c0, s.c1), C);
+    const A = tAnchors(o);
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const a of A) {
+        const ar1 = a.r + a.rs - 1, ac1 = a.c + a.cs - 1;
+        if (a.r > r1 || ar1 < r0 || a.c > c1 || ac1 < c0) continue;
+        if (a.r < r0 || ar1 > r1 || a.c < c0 || ac1 > c1) {
+          r0 = Math.min(r0, a.r); r1 = Math.max(r1, ar1); c0 = Math.min(c0, a.c); c1 = Math.max(c1, ac1);
+          changed = true;
+        }
+      }
+    }
+    return { r0, r1, c0, c1 };
+  }
+
+  function tRangeOrAll(o) { return tRange(o) || { r0: 0, c0: 0, r1: o.rows.length - 1, c1: o.cols.length - 1 }; }
+
+  function tRangeAnchors(o, rg) {
+    return tAnchors(o).filter((a) => a.r >= rg.r0 && a.r <= rg.r1 && a.c >= rg.c0 && a.c <= rg.c1);
+  }
+
+  function markTsel(d, o) {
+    d = d || (state.tsel && objEl(state.tsel.id));
+    if (!d) return;
+    o = o || findObj(d.dataset.id);
+    if (!o || o.type !== 'table') return;
+    const rg = state.editing === o.id ? null : tRange(o);
+    for (const ce of $$(':scope > .cell', d)) {
+      const r = +ce.dataset.r, c = +ce.dataset.c;
+      ce.classList.toggle('tsel', !!rg && r >= rg.r0 && r <= rg.r1 && c >= rg.c0 && c <= rg.c1);
+    }
+  }
+
+  // --- tables: editing a cell ---
+
+  function startCellEdit(o, r, c, ev) {
+    if (state.editing) finishEditing();
+    const d = objEl(o.id);
+    const ce = cellEl(d, r, c);
+    if (!ce) return;
+    state.selected = o.id; state.extra = [];
+    state.editing = o.id;
+    state.editCell = [r, c];
+    state.tsel = { id: o.id, r0: r, c0: c, r1: r, c1: c };
+    const cont = $('.content', ce);
+    state.editStart = placeholderHtml(cont);
+    state.editSnap = snapshot();
+    d.classList.add('editing');
+    cont.contentEditable = 'true';
+    cont.focus();
+    document.execCommand('styleWithCSS', false, true);
+    let rng = null;
+    if (ev && document.caretRangeFromPoint) {
+      rng = document.caretRangeFromPoint(ev.clientX, ev.clientY);
+      if (rng && !cont.contains(rng.startContainer)) rng = null;
+    }
+    if (!rng) { rng = document.createRange(); rng.selectNodeContents(cont); rng.collapse(false); }
+    const s = getSelection(); s.removeAllRanges(); s.addRange(rng);
+    markTsel(d, o);
+    updateSelection();
+  }
+
+  function finishCellEdit(o) {
+    const d = objEl(o.id);
+    const [r, c] = state.editCell || [0, 0];
+    state.editing = null;
+    state.editCell = null;
+    const ce = cellEl(d, r, c);
+    if (d) d.classList.remove('editing');
+    if (ce) {
+      const cont = $('.content', ce);
+      cont.contentEditable = 'false';
+      const html = placeholderHtml(cont);
+      const cell = o.cells[r] && o.cells[r][c];
+      if (cell && html !== state.editStart) {
+        state.undo.push(state.editSnap);
+        if (state.undo.length > 100) state.undo.shift();
+        state.redo = [];
+        cell.html = html;
+        tGrow(o, d);
+        state.dirty = true;
+        updateTitle();
+        renderThumbs();
+      }
+    }
+    getSelection().removeAllRanges();
+    markTsel(d, o);
+    updateSelection();
+  }
+
+  // withText() for a table: the edited cell, or every selected cell.
+  function tableWithText(o, fn) {
+    const d = objEl(o.id);
+    if (!d) return false;
+    if (state.editing === o.id) {
+      const ce = state.editCell && cellEl(d, state.editCell[0], state.editCell[1]);
+      if (!ce) return false;
+      fn($('.content', ce));
+      layoutTabs(d);
+      tGrow(o, d);
+      return true;
+    }
+    checkpoint();
+    const s = getSelection();
+    for (const a of tRangeAnchors(o, tRangeOrAll(o))) {
+      const ce = cellEl(d, a.r, a.c);
+      if (!ce) continue;
+      const c = $('.content', ce);
+      c.contentEditable = 'true';
+      c.focus();
+      document.execCommand('styleWithCSS', false, true);
+      const r = document.createRange(); r.selectNodeContents(c);
+      s.removeAllRanges(); s.addRange(r);
+      fn(c);
+      c.contentEditable = 'false';
+      a.cell.html = placeholderHtml(c);
+    }
+    s.removeAllRanges();
+    layoutTabs(d);
+    tGrow(o, d);
+    renderThumbs();
+    return true;
+  }
+
+  // Tab / Umschalt+Tab: next / previous cell; Tab in the last cell adds a row.
+  function tabToCell(o, back) {
+    const A = tAnchors(o);
+    const [r, c] = state.editCell || [0, 0];
+    const i = A.findIndex((a) => a.r === r && a.c === c);
+    finishEditing();
+    if (back) { const p = A[Math.max(i - 1, 0)]; startCellEdit(o, p.r, p.c); return; }
+    if (i >= 0 && i < A.length - 1) { startCellEdit(o, A[i + 1].r, A[i + 1].c); return; }
+    checkpoint();
+    tInsert(o, 0, o.rows.length, o.rows.length - 1);
+    renderCanvas(); renderThumbs();
+    startCellEdit(o, o.rows.length - 1, 0);
+  }
+
+  // --- tables: structure ---
+
+  // Insert one row (axis 0) or column (axis 1) at index `at`; `src` is the
+  // existing row/column whose size, borders and look the new one copies.
+  function tInsert(o, axis, at, src) {
+    tfix(o);
+    const A = tAnchors(o);
+    const own = tOwner(o, A);
+    const R = o.rows.length, C = o.cols.length;
+    for (const a of A) {
+      const p = axis ? a.c : a.r, n = axis ? a.cs : a.rs;
+      if (p >= at) { if (axis) a.c++; else a.r++; } else if (p + n > at) { if (axis) a.cs++; else a.rs++; }
+    }
+    const sizes = axis ? o.cols : o.rows;
+    sizes.splice(at, 0, sizes[src] || 20);
+    if (o.borders) {
+      const lines = axis ? o.borders.v : o.borders.h, cross = axis ? o.borders.h : o.borders.v;
+      lines.splice(at, 0, clone(lines[at] || lines[at - 1] || []));
+      for (const l of cross) l.splice(at, 0, clone(l[src] || null));
+    }
+    if (axis) o.w = sumOf(o.cols); else o.h = sumOf(o.rows);
+    tRebuild(o, A, axis ? R : R + 1, axis ? C + 1 : C, (r, c) => {
+      const a = axis ? own[r] && own[r][src] : own[src] && own[src][c];
+      return cellLike(a && a.cell);
+    });
+  }
+
+  function tDelete(o, axis, i0, i1) {
+    tfix(o);
+    const n = i1 - i0 + 1;
+    const total = axis ? o.cols.length : o.rows.length;
+    const A = tAnchors(o).filter((a) => {
+      const p = axis ? a.c : a.r, s = axis ? a.cs : a.rs;
+      const overlap = Math.max(0, Math.min(p + s - 1, i1) - Math.max(p, i0) + 1);
+      const ns = s - overlap;
+      if (ns <= 0) return false;
+      const np = p < i0 ? p : (p > i1 ? p - n : i0);
+      if (axis) { a.c = np; a.cs = ns; } else { a.r = np; a.rs = ns; }
+      return true;
+    });
+    const sizes = axis ? o.cols : o.rows;
+    sizes.splice(i0, n);
+    if (o.borders) {
+      const lines = axis ? o.borders.v : o.borders.h, cross = axis ? o.borders.h : o.borders.v;
+      if (i1 === total - 1) lines.splice(i0, n); else lines.splice(i0 + 1, n);
+      for (const l of cross) l.splice(i0, n);
+    }
+    if (axis) o.w = sumOf(o.cols); else o.h = sumOf(o.rows);
+    tRebuild(o, A, o.rows.length, o.cols.length);
+  }
+
+  function tMerge(o, rg) {
+    const A = tAnchors(o);
+    const inside = A.filter((a) => a.r >= rg.r0 && a.r <= rg.r1 && a.c >= rg.c0 && a.c <= rg.c1);
+    const first = inside.find((a) => a.r === rg.r0 && a.c === rg.c0);
+    if (!first || inside.length < 2) return false;
+    const texts = inside.filter((a) => plainText(a.cell.html)).map((a) => a.cell.html);
+    if (texts.length) first.cell.html = texts.join('');
+    first.rs = rg.r1 - rg.r0 + 1; first.cs = rg.c1 - rg.c0 + 1;
+    tRebuild(o, A.filter((a) => a === first || !inside.includes(a)), o.rows.length, o.cols.length);
+    return true;
+  }
+
+  function tSplit(o, rg) {
+    const A = tAnchors(o);
+    const own = tOwner(o, A);
+    let any = false;
+    for (const a of A) {
+      if (a.r < rg.r0 || a.r > rg.r1 || a.c < rg.c0 || a.c > rg.c1) continue;
+      if (a.rs > 1 || a.cs > 1) { a.rs = 1; a.cs = 1; any = true; }
+    }
+    if (!any) return false;
+    tRebuild(o, A, o.rows.length, o.cols.length, (r, c) => cellLike(own[r][c] && own[r][c].cell));
+    return true;
+  }
+
+  // Borders for the range: all, outer, inner, none, top, bottom, left, right, innerH, innerV.
+  function tSetBorders(o, rg, mode, seg) {
+    const b = ensureBorders(o);
+    const set = (lines, i, from, to, v) => { for (let k = from; k <= to; k++) lines[i][k] = v ? { ...v } : null; };
+    const val = mode === 'none' ? null : seg;
+    const outer = ['all', 'outer', 'none'].includes(mode), inner = ['all', 'inner', 'none'].includes(mode);
+    if (outer || mode === 'top') set(b.h, rg.r0, rg.c0, rg.c1, val);
+    if (outer || mode === 'bottom') set(b.h, rg.r1 + 1, rg.c0, rg.c1, val);
+    if (outer || mode === 'left') set(b.v, rg.c0, rg.r0, rg.r1, val);
+    if (outer || mode === 'right') set(b.v, rg.c1 + 1, rg.r0, rg.r1, val);
+    if (inner || mode === 'innerH') for (let i = rg.r0 + 1; i <= rg.r1; i++) set(b.h, i, rg.c0, rg.c1, val);
+    if (inner || mode === 'innerV') for (let k = rg.c0 + 1; k <= rg.c1; k++) set(b.v, k, rg.r0, rg.r1, val);
+  }
+
+  function newTable(R, C, x, y, w, rowH) {
+    const o = {
+      id: freshId(), type: 'table', x, y, w, h: R * rowH,
+      cols: Array.from({ length: C }, () => w / C), rows: Array.from({ length: R }, () => rowH),
+      cells: Array.from({ length: R }, () => Array.from({ length: C }, () => ({ html: EMPTY_CELL }))),
+      pad: [3.6, 3.6, 3.6, 3.6],
+    };
+    tSetBorders(o, { r0: 0, c0: 0, r1: R - 1, c1: C - 1 }, 'all', { c: '#000000', w: 0.75 });
+    return o;
+  }
+
+  async function insertTableDialog() {
+    if (!state.doc) return;
+    if (state.editing) finishEditing();
+    const r = await dialog('Tabelle einfügen', `
+      <label>Anzahl Zeilen <input id="tb-rows" type="number" min="1" max="200" step="1" value="3"></label>
+      <label>Anzahl Spalten <input id="tb-cols" type="number" min="1" max="50" step="1" value="3"></label>
+      <div class="hint">Die Tabelle bekommt dünne schwarze Rahmen. Zeilen wachsen mit dem Text.</div>`, ['OK', 'Abbrechen']);
+    if (r !== 0) return;
+    const R = Math.max(1, Math.min(200, parseInt($('#tb-rows').value, 10) || 3));
+    const C = Math.max(1, Math.min(50, parseInt($('#tb-cols').value, 10) || 3));
+    const pg = curPage();
+    const w = Math.min(pg.w - 72, C * 100);
+    const rowH = 20.4;
+    const o = newTable(R, C, (pg.w - w) / 2, Math.max(36, (pg.h - R * rowH) / 3), w, rowH);
+    checkpoint();
+    pg.objects.push(o);
+    state.selected = o.id; state.extra = [];
+    renderCanvas(); renderThumbs();
+    showTableTab(true);
+    startCellEdit(o, 0, 0);
+  }
+
+  // Run a table command on the selected table (one undo step).
+  function tCmd(fn) {
+    const o = selTable();
+    if (!o) { status('Bitte zuerst eine Tabelle markieren oder in eine Zelle klicken.'); return; }
+    if (state.editing) finishEditing();
+    tfix(o);
+    checkpoint();
+    const res = fn(o, tRangeOrAll(o));
+    if (res === false) { state.undo.pop(); return; }
+    if (res === 'deleted') {
+      const objs = curPage().objects;
+      objs.splice(objs.indexOf(o), 1);
+      state.selected = null; state.extra = []; state.tsel = null;
+      renderCanvas(); renderThumbs();
+      return;
+    }
+    tfix(o);
+    if (res && typeof res === 'object') state.tsel = { id: o.id, r0: res.r0, c0: res.c0, r1: res.r1, c1: res.c1 };
+    renderCanvas();
+    tGrow(o, objEl(o.id));
+    renderThumbs();
+  }
+
+  function tableFill(color) {
+    tCmd((o, rg) => { for (const a of tRangeAnchors(o, rg)) { if (color === 'none') delete a.cell.fill; else a.cell.fill = color; } return tRange(o) ? rg : undefined; });
+  }
+
+  function tableValign(v) {
+    tCmd((o, rg) => { for (const a of tRangeAnchors(o, rg)) { if (v === 'top') delete a.cell.valign; else a.cell.valign = v; } return tRange(o) ? rg : undefined; });
+  }
+
+  function tableBorders(mode) {
+    const w = parseFloat(($('#tb-border-width') || {}).value);
+    const seg = { c: ($('#tb-border-color') || {}).value || '#000000', w: w > 0 ? w : 0.75 };
+    tCmd((o, rg) => { tSetBorders(o, rg, mode, seg); return tRange(o) ? rg : undefined; });
+  }
+
+  async function tableSizeDialog() {
+    const o = selTable();
+    if (!o) { status('Bitte zuerst eine Tabelle markieren oder in eine Zelle klicken.'); return; }
+    if (state.editing) finishEditing();
+    tfix(o);
+    const rg = tRangeOrAll(o);
+    const cm = (v) => (v / 72 * 2.54).toFixed(2);
+    const r = await dialog('Zeilenhöhe und Spaltenbreite', `
+      <label>Spaltenbreite (cm) <input id="tb-colw" type="number" step="0.01" min="0.1" value="${cm(o.cols[rg.c0])}"></label>
+      <label>Zeilenhöhe (cm) <input id="tb-rowh" type="number" step="0.01" min="0.1" value="${cm(o.rows[rg.r0])}"></label>
+      <div class="hint">Gilt für die markierten Zellen (ohne Markierung für die ganze Tabelle). Zeilen wachsen weiter mit dem Text.</div>`, ['OK', 'Abbrechen']);
+    if (r !== 0) return;
+    const cw = +$('#tb-colw').value / 2.54 * 72, rh = +$('#tb-rowh').value / 2.54 * 72;
+    tCmd((t) => {
+      if (cw >= 2) for (let c = rg.c0; c <= rg.c1; c++) t.cols[c] = cw;
+      if (rh >= 2) for (let k = rg.r0; k <= rg.r1; k++) t.rows[k] = rh;
+      t.w = sumOf(t.cols); t.h = sumOf(t.rows);
+      return tRange(t) ? rg : undefined;
+    });
+  }
+
+  const tableCommands = {
+    'table-insert': insertTableDialog,
+    'table-row-above': () => tCmd((o, rg) => { tInsert(o, 0, rg.r0, rg.r0); return { r0: rg.r0, r1: rg.r0, c0: rg.c0, c1: rg.c1 }; }),
+    'table-row-below': () => tCmd((o, rg) => { tInsert(o, 0, rg.r1 + 1, rg.r1); return { r0: rg.r1 + 1, r1: rg.r1 + 1, c0: rg.c0, c1: rg.c1 }; }),
+    'table-col-left': () => tCmd((o, rg) => { tInsert(o, 1, rg.c0, rg.c0); return { r0: rg.r0, r1: rg.r1, c0: rg.c0, c1: rg.c0 }; }),
+    'table-col-right': () => tCmd((o, rg) => { tInsert(o, 1, rg.c1 + 1, rg.c1); return { r0: rg.r0, r1: rg.r1, c0: rg.c1 + 1, c1: rg.c1 + 1 }; }),
+    'table-del-rows': () => tCmd((o, rg) => {
+      if (rg.r1 - rg.r0 + 1 >= o.rows.length) return 'deleted';
+      tDelete(o, 0, rg.r0, rg.r1);
+      const r = Math.min(rg.r0, o.rows.length - 1); return { r0: r, r1: r, c0: rg.c0, c1: rg.c0 };
+    }),
+    'table-del-cols': () => tCmd((o, rg) => {
+      if (rg.c1 - rg.c0 + 1 >= o.cols.length) return 'deleted';
+      tDelete(o, 1, rg.c0, rg.c1);
+      const c = Math.min(rg.c0, o.cols.length - 1); return { r0: rg.r0, r1: rg.r0, c0: c, c1: c };
+    }),
+    'table-delete': () => tCmd(() => 'deleted'),
+    'table-merge': () => tCmd((o, rg) => {
+      if (!tMerge(o, rg)) { status('Zum Verbinden mehrere Zellen markieren (mit der Maus über die Zellen ziehen).'); return false; }
+      return { r0: rg.r0, r1: rg.r0, c0: rg.c0, c1: rg.c0 };
+    }),
+    'table-split': () => tCmd((o, rg) => { if (!tSplit(o, rg)) { status('Die markierten Zellen sind nicht verbunden.'); return false; } return rg; }),
+    'table-fill-none': () => tableFill('none'),
+    'table-dist-cols': () => tCmd((o, rg) => {
+      const [c0, c1] = rg.c0 === rg.c1 ? [0, o.cols.length - 1] : [rg.c0, rg.c1];
+      const avg = sumOf(o.cols.slice(c0, c1 + 1)) / (c1 - c0 + 1);
+      for (let c = c0; c <= c1; c++) o.cols[c] = avg;
+      return tRange(o) ? rg : undefined;
+    }),
+    'table-dist-rows': () => tCmd((o, rg) => {
+      const [r0, r1] = rg.r0 === rg.r1 ? [0, o.rows.length - 1] : [rg.r0, rg.r1];
+      const avg = sumOf(o.rows.slice(r0, r1 + 1)) / (r1 - r0 + 1);
+      for (let r = r0; r <= r1; r++) o.rows[r] = avg;
+      return tRange(o) ? rg : undefined;
+    }),
+    'table-size': tableSizeDialog,
+    'table-select-all': () => {
+      const o = selTable(); if (!o) return;
+      if (state.editing) finishEditing();
+      state.tsel = { id: o.id, r0: 0, c0: 0, r1: o.rows.length - 1, c1: o.cols.length - 1 };
+      markTsel();
+    },
+    'table-valign-top': () => tableValign('top'),
+    'table-valign-middle': () => tableValign('middle'),
+    'table-valign-bottom': () => tableValign('bottom'),
+    'table-borders': () => tableBorders(($('#tb-border-mode') || {}).value || 'all'),
+    group: groupSelected,
+    ungroup: ungroupSelected,
+  };
+
+  // --- tables: mouse ---
+
+  // Point in the table's own (unrotated) frame, relative to its top left corner.
+  function tLocal(o, pt) {
+    const a = objAngle(o) * Math.PI / 180;
+    const dx = pt.x - (o.x + o.w / 2), dy = pt.y - (o.y + o.h / 2);
+    const c = Math.cos(-a), s = Math.sin(-a);
+    return { x: dx * c - dy * s + o.w / 2, y: dx * s + dy * c + o.h / 2 };
+  }
+
+  // Column / row line under the point (k = index of the line, 1..n).
+  function tBoundaryAt(o, loc, tol) {
+    let x = 0;
+    for (let k = 1; k <= o.cols.length; k++) { x += o.cols[k - 1]; if (Math.abs(loc.x - x) <= tol && loc.y >= -tol && loc.y <= o.h + tol) return { axis: 'c', k }; }
+    let y = 0;
+    for (let k = 1; k <= o.rows.length; k++) { y += o.rows[k - 1]; if (Math.abs(loc.y - y) <= tol && loc.x >= -tol && loc.x <= o.w + tol) return { axis: 'r', k }; }
+    return null;
+  }
+
+  // mousedown on an object div; true when the table handled it.
+  function tableMouseDown(ev, objDiv, pt) {
+    const o = findObj(objDiv.dataset.id);
+    if (!o || o.type !== 'table' || ev.shiftKey || ev.ctrlKey || ev.metaKey) return false;
+    if (selTable() !== o) return false; // the first click selects (and moves) the table
+    tfix(o);
+    const tol = 4 / (state.zoom * PX);
+    const loc = tLocal(o, pt);
+    const b = tBoundaryAt(o, loc, tol);
+    if (b) {
+      ev.preventDefault();
+      if (state.editing) finishEditing();
+      drag = { mode: b.axis === 'c' ? 'tcol' : 'trow', o, k: b.k, start: loc, orig: (b.axis === 'c' ? o.cols : o.rows).slice(), moved: false };
+      return true;
+    }
+    if (loc.x < tol || loc.y < tol) return false; // left / top frame: move the table
+    const ce = ev.target.closest('.cell');
+    if (!ce) return false;
+    const r = +ce.dataset.r, c = +ce.dataset.c;
+    if (state.editing === o.id && state.editCell && state.editCell[0] === r && state.editCell[1] === c) return true; // place the caret
+    ev.preventDefault();
+    if (state.editing) finishEditing();
+    state.tsel = { id: o.id, r0: r, c0: c, r1: r, c1: c };
+    drag = { mode: 'tcells', o, r, c, moved: false };
+    markTsel();
+    return true;
+  }
+
+  const TABLE_DRAGS = { tcells: 1, tcol: 1, trow: 1 };
+
+  function tableDragMove(ev, pt) {
+    const o = drag.o;
+    const d = objEl(o.id);
+    if (!d) return;
+    if (drag.mode === 'tcells') {
+      const hit = document.elementFromPoint(ev.clientX, ev.clientY);
+      const ce = hit && hit.closest('.cell');
+      if (!ce || ce.parentElement !== d || !state.tsel) return;
+      const r = +ce.dataset.r, c = +ce.dataset.c;
+      if (r === state.tsel.r1 && c === state.tsel.c1) return;
+      drag.moved = true;
+      state.tsel.r1 = r; state.tsel.c1 = c;
+      markTsel(d, o);
+      return;
+    }
+    const loc = tLocal(o, pt);
+    const delta = drag.mode === 'tcol' ? loc.x - drag.start.x : loc.y - drag.start.y;
+    if (!drag.moved && Math.abs(delta) < 1 / state.zoom) return;
+    if (!drag.moved) { checkpoint(); drag.moved = true; }
+    const sizes = drag.orig.slice(), k = drag.k, min = 6;
+    if (drag.mode === 'tcol' && k < sizes.length) {
+      const dd = Math.max(min - sizes[k - 1], Math.min(sizes[k] - min, delta));
+      sizes[k - 1] += dd; sizes[k] -= dd;
+    } else sizes[k - 1] = Math.max(min, sizes[k - 1] + delta);
+    if (drag.mode === 'tcol') { o.cols = sizes; o.w = sumOf(sizes); } else { o.rows = sizes; o.h = sumOf(sizes); }
+    placeObj(d, o);
+    tLayout(d, o);
+    updateSelection();
+    $('#status-pos').textContent = `${drag.mode === 'tcol' ? 'Spaltenbreite' : 'Zeilenhöhe'} ${(sizes[k - 1] / 72 * 2.54).toFixed(2)} cm`;
+  }
+
+  function tableDragUp(dd, ev) {
+    const o = dd.o;
+    if (dd.mode === 'tcells') {
+      if (!dd.moved) startCellEdit(o, dd.r, dd.c, ev);
+      updateRibbonState();
+      return;
+    }
+    if (dd.moved) { tGrow(o, objEl(o.id)); renderThumbs(); }
+  }
+
+  function tableHover(ev) {
+    if (drag || state.tool) return;
+    const objDiv = ev.target.closest && ev.target.closest('#current-page .obj.table');
+    if (!objDiv) return;
+    const o = findObj(objDiv.dataset.id);
+    let cur = '';
+    if (o && selTable() === o) {
+      const loc = tLocal(o, toPagePt(ev));
+      const tol = 4 / (state.zoom * PX);
+      const b = tBoundaryAt(o, loc, tol);
+      cur = b ? (b.axis === 'c' ? 'col-resize' : 'row-resize') : (loc.x < tol || loc.y < tol) ? 'move' : 'text';
+    }
+    objDiv.style.cursor = cur;
+  }
+
+  function tableDblClick(ev) {
+    const objDiv = ev.target.closest('#current-page .obj.table');
+    if (!objDiv || state.tool) return false;
+    const ce = ev.target.closest('.cell');
+    const o = findObj(objDiv.dataset.id);
+    if (!ce || !o) return true;
+    const r = +ce.dataset.r, c = +ce.dataset.c;
+    if (!(state.editing === o.id && state.editCell && state.editCell[0] === r && state.editCell[1] === c)) startCellEdit(o, r, c, ev);
+    return true;
+  }
+
+  // --- ribbon and menus ---
+
+  function showTableTab(activate) {
+    const tab = $('#table-tab');
+    if (!tab) return;
+    const on = !!selTable();
+    tab.hidden = !on;
+    if (on && activate) tab.click();
+    if (!on && tab.classList.contains('active')) { const home = $('#ribbon-tabs .tab[data-tab="home"]'); if (home) home.click(); }
+  }
+
+  // Called at the end of updateSelection().
+  function groupTableSync() {
+    const sel = $('#selection');
+    if (sel) sel.classList.toggle('group', !!selGroup());
+    if (state.tsel) {
+      const t = selTable();
+      if (!t || t.id !== state.tsel.id) { const old = objEl(state.tsel.id); state.tsel = null; if (old) markTsel(old); }
+    }
+    showTableTab(false);
+  }
+
+  function groupMenuItems() {
+    const sel = selObjs();
+    const g = selGroup();
+    const anyGroup = sel.some((o) => o.group && groupMembers(o.group).length > 1);
+    return [
+      '-',
+      sel.length > 1 && !g && { label: 'Gruppieren', key: 'Strg+Umschalt+G', run: groupSelected },
+      anyGroup && { label: 'Gruppierung aufheben', key: 'Strg+Umschalt+G', run: ungroupSelected },
+    ];
+  }
+
+  function tableMenuItems() {
+    const o = selTable();
+    if (!o) return [];
+    const rg = tRangeOrAll(o);
+    const inRange = tRangeAnchors(o, rg);
+    const run = (k) => () => tableCommands[k]();
+    return [
+      '-',
+      { label: 'Zeile oberhalb einfügen', run: run('table-row-above') },
+      { label: 'Zeile unterhalb einfügen', run: run('table-row-below') },
+      { label: 'Spalte links einfügen', run: run('table-col-left') },
+      { label: 'Spalte rechts einfügen', run: run('table-col-right') },
+      '-',
+      { label: 'Zeilen löschen', run: run('table-del-rows') },
+      { label: 'Spalten löschen', run: run('table-del-cols') },
+      { label: 'Tabelle löschen', run: run('table-delete') },
+      '-',
+      { label: 'Zellen verbinden', disabled: inRange.length < 2, run: run('table-merge') },
+      { label: 'Zellen teilen', disabled: !inRange.some((a) => a.rs > 1 || a.cs > 1), run: run('table-split') },
+      { label: 'Alle Rahmen', run: () => tableBorders('all') },
+      { label: 'Kein Rahmen', run: () => tableBorders('none') },
+      { label: 'Zeilenhöhe und Spaltenbreite …', run: tableSizeDialog },
+    ];
+  }
+
+  function initGroupsTables() {
+    Object.assign(commands, tableCommands);
+    const wrap = $('#canvas-wrap');
+    wrap.addEventListener('mousemove', tableHover);
+    wrap.addEventListener('input', () => {
+      const o = state.editing && findObj(state.editing);
+      if (o && o.type === 'table') tGrow(o, objEl(o.id));
+    });
+    // Right click into a table: select that cell first; while typing in a
+    // cell show the table commands with cut / copy / paste.
+    wrap.addEventListener('contextmenu', (ev) => {
+      const objDiv = ev.target.closest('#current-page .obj.table');
+      const ce = ev.target.closest('.cell');
+      if (!objDiv || !ce || objDiv.classList.contains('from-master')) return;
+      const o = findObj(objDiv.dataset.id);
+      if (!o) return;
+      const r = +ce.dataset.r, c = +ce.dataset.c;
+      if (state.editing === o.id) {
+        ev.preventDefault(); ev.stopPropagation();
+        const s = getSelection();
+        const hasSel = s.rangeCount && !s.isCollapsed;
+        showContextMenu(ev.clientX, ev.clientY, [
+          { label: 'Ausschneiden', key: 'Strg+X', disabled: !hasSel, run: () => document.execCommand('cut') },
+          { label: 'Kopieren', key: 'Strg+C', disabled: !hasSel, run: () => document.execCommand('copy') },
+          { label: 'Einfügen', key: 'Strg+V', run: () => { restoreEditRange(); if (api && api.paste) api.paste(); else document.execCommand('paste'); } },
+          ...tableMenuItems(),
+        ]);
+        return;
+      }
+      if (selTable() !== o) select(o.id);
+      const rg = tRange(o);
+      if (!rg || r < rg.r0 || r > rg.r1 || c < rg.c0 || c > rg.c1) { state.tsel = { id: o.id, r0: r, c0: c, r1: r, c1: c }; markTsel(); }
+    }, true);
+    window.addEventListener('keydown', (e) => {
+      if (!state.doc || !$('#dialog-backdrop').hidden || $('#ctx-menu')) return;
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (ctrl && e.shiftKey && e.key.toLowerCase() === 'g') { e.preventDefault(); e.stopPropagation(); toggleGroup(); return; }
+      const o = state.editing && findObj(state.editing);
+      if (o && o.type === 'table') {
+        if (e.key === 'Tab' && !ctrl && !e.altKey) { e.preventDefault(); e.stopPropagation(); tabToCell(o, e.shiftKey); }
+        return;
+      }
+      if (state.editing || (e.target.closest && e.target.closest('input, select, textarea'))) return;
+      const t = state.tsel && selTable();
+      if (!t || t.id !== state.tsel.id) return;
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); state.tsel = null; markTsel(objEl(t.id), t); return; }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault(); e.stopPropagation();
+        tCmd((x, rg) => { for (const a of tRangeAnchors(x, rg)) a.cell.html = cellLike(a.cell).html; return rg; });
+        return;
+      }
+      if (e.key === 'F2' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); const rg = tRange(t); startCellEdit(t, rg.r0, rg.c0); }
+    }, true);
+    const fill = $('#tb-fill');
+    if (fill) fill.addEventListener('change', (e) => tableFill(e.target.value));
+    const mode = $('#tb-border-mode');
+    if (mode) mode.addEventListener('change', (e) => { if (e.target.value) tableBorders(e.target.value); });
+  }
+  // ---------- end of groups and tables ----------
 
   // ---------- wiring ----------
 
@@ -3405,6 +4457,7 @@
 
     initExtras();
     initSeitenentwurf();
+    initGroupsTables();
 
     window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();

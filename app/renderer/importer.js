@@ -240,8 +240,16 @@
     let table = null;
     let listCount = {};
 
+    // Grouped shapes arrive between startLayer and endLayer: the outermost
+    // layer becomes one group (nested groups are flattened).
+    let layerDepth = 0;
+    let layerGroup = null;
+    let layerCount = 0;
+
     function push(obj) {
-      if (page) page.objects.push(obj);
+      if (!page) return;
+      if (layerGroup) { obj.group = layerGroup; layerCount++; }
+      page.objects.push(obj);
     }
 
     for (const ev of events) {
@@ -263,6 +271,15 @@
           break;
         case 'setStyle':
           style = p;
+          break;
+        case 'startLayer':
+          if (layerDepth++ === 0) { layerGroup = 'g' + id(); layerCount = 0; }
+          break;
+        case 'endLayer':
+          if (layerDepth > 0 && --layerDepth === 0) {
+            if (layerCount < 2 && page) for (const o of page.objects) if (o.group === layerGroup) delete o.group;
+            layerGroup = null;
+          }
           break;
         case 'polygon':
         case 'polyline':
@@ -327,43 +344,65 @@
           if (text) push(text);
           text = null;
           break;
-        // Tables: the editor has no table object, so every cell becomes a text
-        // frame at its place in the grid.
+        // Tables become one table object; the cell text is collected like a
+        // text frame per cell. libmspub does not report cell borders or fills.
         case 'startTable': {
           const cols = (p['librevenge:table-columns'] || []).map((c) => len(c['style:column-width']));
-          table = { x: len(p['svg:x']), y: len(p['svg:y']), cols, rows: [], rowY: 0, id: id(), spanned: [] };
+          table = {
+            id: id(), type: 'table', x: len(p['svg:x']), y: len(p['svg:y']),
+            w: len(p['svg:width']), h: len(p['svg:height']),
+            cols, rows: [], cells: [], pad: [3.6, 3.6, 3.6, 3.6],
+          };
+          const rot = parseFloat(p['librevenge:rotate'] || '0') || 0;
+          if (rot) table.angle = ((360 - rot) % 360 + 360) % 360;
           break;
         }
         case 'openRow':
-          if (table) table.rows.push(len(p['librevenge:row-height']));
-          break;
-        case 'closeRow':
-          if (table) table.rowY += table.rows[table.rows.length - 1] || 0;
+          if (table) { table.rows.push(len(p['librevenge:row-height'])); table.cells.push([]); }
           break;
         case 'openCell': {
-          if (!table) break;
+          if (!table || !table.rows.length) break;
           const c = parseInt(p['librevenge:column'], 10) || 0;
           const r = table.rows.length - 1;
           const cs = parseInt(p['table:number-columns-spanned'], 10) || 1;
           const rs = parseInt(p['table:number-rows-spanned'], 10) || 1;
-          const sum = (a, from, n) => a.slice(from, from + n).reduce((t, v) => t + v, 0);
-          const cx = table.x + sum(table.cols, 0, c);
-          const ch = table.rows[r] || 0;
-          text = {
-            id: id(), type: 'text', x: cx, y: table.y + table.rowY, w: sum(table.cols, c, cs) || 36,
-            h: ch || 14, pad: [3.6, 3.6, 3.6, 3.6], valign: 'top', rot: 0, html: '',
-            table: table.id, cell: [r, c],
-          };
-          // later rows are not known yet: spanned heights are set at the end of the table
-          if (rs > 1) table.spanned.push({ o: text, r, rs });
+          text = { id: '', type: 'text', html: '', cellOf: { r, c, rs, cs } };
+          if (p['fo:background-color']) text.cellFill = p['fo:background-color'];
+          if (p['style:vertical-align'] && p['style:vertical-align'] !== 'top') text.cellValign = p['style:vertical-align'];
           break;
         }
         case 'closeCell':
-          if (text) push(text);
+          if (table && text && text.cellOf) {
+            const { r, c, rs, cs } = text.cellOf;
+            const cell = { html: text.html || '<p><br></p>' };
+            if (rs > 1) cell.rs = rs;
+            if (cs > 1) cell.cs = cs;
+            if (text.cellFill) cell.fill = text.cellFill;
+            if (text.cellValign) cell.valign = text.cellValign;
+            table.cells[r][c] = cell;
+          }
           text = null;
           break;
         case 'endTable':
-          if (table) for (const sp of table.spanned) sp.o.h = table.rows.slice(sp.r, sp.r + sp.rs).reduce((t, v) => t + v, 0) || sp.o.h;
+          if (table && table.rows.length && table.cols.length) {
+            const R = table.rows.length, C = table.cols.length;
+            for (let r = 0; r < R; r++) {
+              const row = table.cells[r] || (table.cells[r] = []);
+              for (let c = 0; c < C; c++) if (!row[c]) row[c] = { m: 1 };
+              row.length = C;
+            }
+            // cells that no merged cell covers (broken spans) get emptied, not lost
+            const cover = table.cells.map((row) => row.map(() => false));
+            table.cells.forEach((row, r) => row.forEach((cell, c) => {
+              if (cell.m) return;
+              for (let dr = 0; dr < (cell.rs || 1); dr++) for (let dc = 0; dc < (cell.cs || 1); dc++) if (cover[r + dr]) cover[r + dr][c + dc] = true;
+            }));
+            table.cells.forEach((row, r) => row.forEach((cell, c) => { if (cell.m && !cover[r][c]) row[c] = { html: '<p><br></p>' }; }));
+            const sw = table.cols.reduce((t, v) => t + v, 0), sh = table.rows.reduce((t, v) => t + v, 0);
+            if (sw > 0) table.w = sw;
+            if (sh > 0) table.h = sh;
+            push(table);
+          }
           table = null;
           break;
         case 'openPara': {
@@ -445,7 +484,7 @@
         const m = pg.masterName ? mastersByName[pg.masterName] : null;
         if (!m) pg.noMaster = true;
         else if (m !== main) {
-          pg.objects = m.objects.map((o) => ({ ...o, id: id() })).concat(pg.objects);
+          pg.objects = m.objects.map((o) => ({ ...JSON.parse(JSON.stringify(o)), id: id() })).concat(pg.objects);
           pg.noMaster = true;
         }
       }
