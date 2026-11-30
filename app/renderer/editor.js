@@ -187,7 +187,9 @@
   // change between two snapshots share one string, so 100 undo steps of a
   // large document cost little more than one copy; undo parses and redraws
   // only the pages that differ. Pictures are not part of snapshots.
-  const SNAP_KEYS = ['guides', 'layout', 'styles', 'meta', 'scheme', 'pageNum'];
+  // merge (data source) and catalog: "Seriendruck aufheben", a new data
+  // source and the catalog settings are undone like any other change.
+  const SNAP_KEYS = ['guides', 'layout', 'styles', 'meta', 'scheme', 'pageNum', 'merge', 'catalog'];
 
   function snapshot() {
     const prev = state.undo.length ? state.undo[state.undo.length - 1] : null;
@@ -223,7 +225,9 @@
     if (!masterSame) state.doc.master = snap.master ? JSON.parse(snap.master) : undefined;
     if (snap.rest !== cur.rest) {
       const s = JSON.parse(snap.rest);
+      const hadMerge = !!state.doc.merge;
       for (const k of SNAP_KEYS) state.doc[k] = s[k] || undefined;
+      if (state.doc.merge && !hadMerge) state.preview = true;
     }
     state.page = Math.min(state.page, state.doc.pages.length - 1);
     if (state.selected && !findObj(state.selected)) state.selected = null;
@@ -546,6 +550,9 @@
   }
 
   function renderCanvas() {
+    // The page is rebuilt from the model: keep what is being typed (e.g. a
+    // data source loaded or a dialog applied while a text box is in edit mode).
+    if (state.editing && objEl(state.editing)) finishEditing();
     const canvas = $('#canvas');
     canvas.innerHTML = '';
     if (!state.doc) return;
