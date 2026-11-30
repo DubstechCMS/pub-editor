@@ -11244,6 +11244,76 @@
   }
   // ---------- end of polish ----------
 
+  // ---------- help (1.9) ----------
+  // Offline user guide (help/index.html) in a panel over the window, shown
+  // in an iframe. F1 and Datei > Hilfe open it. The chapter "Tastenkürzel"
+  // is filled from SHORTCUTS (sent with postMessage), so it lists exactly
+  // the keys the editor handles. The help page asks to close with
+  // { type: 'publitor-help-close' }.
+
+  let helpPanel = null;
+
+  function helpSend() {
+    const f = helpPanel && $('iframe', helpPanel);
+    if (f && f.contentWindow) f.contentWindow.postMessage({ type: 'publitor-help-init', shortcuts: SHORTCUTS }, '*');
+  }
+
+  function helpOpen(topic) {
+    hideBackstage();
+    hideContextMenu();
+    if (!helpPanel) {
+      helpPanel = el('div', null, document.body);
+      helpPanel.id = 'help-panel';
+      helpPanel.innerHTML = '<div class="help-bar"><b>Hilfe</b><span class="help-hint">Esc schließt die Hilfe</span><button type="button" data-help="close" title="Hilfe schließen (Esc)">&times;</button></div><iframe title="Hilfe"></iframe>';
+      $('[data-help="close"]', helpPanel).addEventListener('click', helpClose);
+      $('iframe', helpPanel).addEventListener('load', helpSend);
+    }
+    const f = $('iframe', helpPanel);
+    const url = 'help/index.html' + (topic ? '#' + topic : '');
+    if (!f.getAttribute('src')) f.setAttribute('src', url);
+    else if (topic) f.contentWindow.postMessage({ type: 'publitor-help-show', topic }, '*');
+    helpPanel.hidden = false;
+    setTimeout(() => { try { f.contentWindow.focus(); } catch (_) { /* not loaded yet */ } }, 50);
+  }
+
+  function helpClose() {
+    if (!helpPanel || helpPanel.hidden) return;
+    helpPanel.hidden = true;
+    window.focus();
+  }
+
+  function initHelp() {
+    // keys the editor handles that were not in the list yet (checked in the handlers above)
+    SHORTCUTS[SHORTCUTS.length - 1] = ['F1', 'Hilfe öffnen'];
+    SHORTCUTS.splice(SHORTCUTS.length - 1, 0,
+      ['Strg+Umschalt+F6', 'Zum vorherigen Fenster wechseln'],
+      ['Umschalt+F10 oder Menütaste', 'Kontextmenü für die markierten Objekte'],
+      ['F2 oder Eingabetaste (Zellen markiert)', 'Erste markierte Zelle bearbeiten'],
+      ['Umschalt beim Drehen', 'In 15°-Schritten drehen'],
+      ['Umschalt beim Ziehen an einer Ecke', 'Seitenverhältnis beibehalten'],
+      ['Strg+Klick auf einen Link', 'Linkadresse in der Statusleiste anzeigen']);
+    Object.assign(commands, {
+      help: () => helpOpen(),
+      shortcuts: () => helpOpen('tastenkuerzel'),
+    });
+    // capture phase: runs before the editor's own F1 and Esc handling
+    window.addEventListener('keydown', (e) => {
+      const open = helpPanel && !helpPanel.hidden;
+      if (e.key === 'F1') { e.preventDefault(); e.stopImmediatePropagation(); helpOpen(); return; }
+      if (!open || !$('#dialog-backdrop').hidden) return;
+      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); helpClose(); return; }
+      // the document is hidden behind the help: keys must not change it
+      e.stopImmediatePropagation();
+    }, true);
+    window.addEventListener('message', (e) => {
+      const f = helpPanel && $('iframe', helpPanel);
+      if (!f || e.source !== f.contentWindow || !e.data) return;
+      if (e.data.type === 'publitor-help-close') helpClose();
+      if (e.data.type === 'publitor-help-ready') helpSend();
+    });
+  }
+  // ---------- end of help ----------
+
   // ---------- wiring ----------
 
   function init() {
@@ -11318,6 +11388,7 @@
     initObjects();
     initPagesTemplates();
     initPolish();
+    initHelp();
 
     window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();

@@ -583,3 +583,12 @@ body.hide-guides .page .pol-baseline, #print-root .pol-baseline { display: none;
 #dialog .body table.pol-wc { border-collapse: collapse; margin-bottom: 6px; }
 #dialog .body table.pol-wc th, #dialog .body table.pol-wc td { padding: 3px 10px; text-align: right; border-bottom: 1px solid #e3e3e3; }
 #dialog .body table.pol-wc td:first-child, #dialog .body table.pol-wc th:first-child { text-align: left; }
+
+/* help (1.9): user guide panel, content in help/index.html */
+#help-panel { position: absolute; inset: 32px 0 0 0; z-index: 60; background: #fff; display: flex; flex-direction: column; }
+#help-panel[hidden] { display: none; }
+#help-panel .help-bar { flex: none; display: flex; align-items: center; gap: 12px; height: 34px; padding: 0 6px 0 16px; background: var(--accent); color: #fff; font-size: 14px; }
+#help-panel .help-hint { flex: 1; font-size: 12px; opacity: .75; }
+#help-panel .help-bar button { background: none; border: 0; color: #fff; font-size: 22px; width: 34px; height: 30px; cursor: pointer; border-radius: 2px; }
+#help-panel .help-bar button:hover { background: rgba(255,255,255,.18); }
+#help-panel iframe { flex: 1; width: 100%; border: 0; }

@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+<title>Publitor – Hilfe</title>
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+<aside id="side">
+  <div class="search"><input id="q" type="search" placeholder="Hilfe durchsuchen …" aria-label="Hilfe durchsuchen" autocomplete="off" spellcheck="false"></div>
+  <nav id="toc" aria-label="Inhalt"></nav>
+  <div id="results" hidden></div>
+</aside>
+<main id="content">
+
+<!-- Each <section> is one chapter: id = link target (#id), data-group = heading in the table of contents. -->
+
+<section id="start" data-group="Grundlagen">
+<h1>Willkommen bei Publitor</h1>
+<p>Publitor ist ein kostenloses Layoutprogramm für Flyer, Plakate, Urkunden, Eintrittskarten, Vereinszeitungen und Briefe. Es öffnet Dateien aus Microsoft Publisher (<code>.pub</code>) und speichert im eigenen, offenen Format <code>.pbe</code>. Publitor steht in keiner Verbindung zu Microsoft.</p>
+
+<h2>Das Programmfenster</h2>
+<ul>
+  <li><b>Titelleiste</b> mit Schnellzugriff: Speichern, Rückgängig, Wiederholen und Suchen und Ersetzen.</li>
+  <li><b>Menüband</b> mit den Registerkarten <i>Datei</i>, <i>Start</i>, <i>Einfügen</i>, <i>Seitenentwurf</i>, <i>Sendungen</i>, <i>Ansicht</i>, <i>Überprüfen</i> und <i>Format</i>. Wenn Sie eine Tabelle, ein WordArt-Objekt oder ein Bild markieren, erscheinen zusätzlich die Registerkarten <i>Tabellenlayout</i>, <i>WordArt</i> bzw. <i>Bildformat</i>.</li>
+  <li><b>Seitenleiste</b> links mit Miniaturen aller Seiten. Ein Klick wechselt die Seite, ein Rechtsklick bietet <i>Neue Seite danach</i>, <i>Seite duplizieren</i>, <i>Seite löschen</i> und <i>Nach oben/unten verschieben</i>.</li>
+  <li><b>Arbeitsfläche</b> mit Linealen (in Zentimetern) und der aktuellen Seite.</li>
+  <li><b>Statusleiste</b> unten: Seite x von y, Position, Meldungen des Programms und der Zoom-Regler.</li>
+</ul>
+
+<h2>Der Bereich „Datei“</h2>
+<p>Ein Klick auf <i>Datei</i> öffnet eine Übersicht mit <i>Zuletzt verwendet</i> (die letzten zwölf Dateien), <i>Neu aus Vorlage</i> und den Befehlen Neu, Öffnen, Speichern, Speichern unter, Als Vorlage speichern, Als PDF speichern, Für Druckerei speichern, PDF für E-Mail, Designprüfung, Drucken, Eigenschaften, Mehrere .pub umwandeln, Nach Updates suchen, Hilfe und Über Publitor. <kbd>Esc</kbd> oder der Pfeil oben links schließt die Übersicht.</p>
+
+<h2>Gut zu wissen</h2>
+<ul>
+  <li>Fast alles hat ein <b>Kontextmenü</b>: Rechtsklick auf ein Objekt, in einen Text, auf die leere Seite oder auf eine Miniatur.</li>
+  <li><kbd>Strg</kbd>+<kbd>Z</kbd> macht Änderungen rückgängig, <kbd>Strg</kbd>+<kbd>Y</kbd> stellt sie wieder her.</li>
+  <li>Ihre Arbeit wird jede Minute gesichert, siehe <a href="#dokumente">Neu, Öffnen und Speichern</a>.</li>
+  <li>Alle Tastenkürzel finden Sie unter <a href="#tastenkuerzel">Tastenkürzel</a>. Diese Hilfe öffnen Sie jederzeit mit <kbd>F1</kbd>.</li>
+</ul>
+</section>
+
+<section id="dokumente" data-group="Grundlagen">
+<h1>Neu, Öffnen und Speichern</h1>
+<h2>Neues Dokument</h2>
+<p><kbd>Strg</kbd>+<kbd>N</kbd> oder <i>Datei › Neu</i> legt eine leere A4-Seite an. Fertige Entwürfe finden Sie unter <i>Datei › Neu aus Vorlage</i>, siehe <a href="#vorlagen">Vorlagen</a>. Ist im Fenster schon ein Dokument offen, öffnet sich das neue Dokument in einem eigenen Fenster (siehe <a href="#fenster">Mehrere Fenster</a>).</p>
+<h2>Öffnen</h2>
+<p><kbd>Strg</kbd>+<kbd>O</kbd> oder <i>Datei › Öffnen</i> öffnet Publisher-Dateien (<code>.pub</code>) und Publitor-Dokumente (<code>.pbe</code>). Sie können Dateien auch auf das Fenster ziehen oder nach der Installation im Explorer doppelt anklicken. Wie gut alte Dateien übernommen werden, steht unter <a href="#pub-import">.pub-Dateien öffnen</a>.</p>
+<h2>Speichern</h2>
+<p><kbd>Strg</kbd>+<kbd>S</kbd> speichert, <kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>S</kbd> fragt nach einem neuen Namen. Publitor speichert immer als <b>Publitor-Dokument</b> (<code>.pbe</code>); die Bilder stecken mit in der Datei. Eine geöffnete <code>.pub</code>-Datei wird dabei nicht verändert: Beim ersten Speichern wählen Sie einen Namen für die neue <code>.pbe</code>-Datei. Zurück ins <code>.pub</code>-Format speichern kann Publitor nicht.</p>
+<p>Beim Schließen, Öffnen oder Neuanlegen fragt Publitor, ob ungespeicherte Änderungen gesichert werden sollen.</p>
+<h2>Automatische Sicherung</h2>
+<p>Ungespeicherte Arbeit wird jede Minute im Hintergrund gesichert. Stürzt das Programm ab oder fällt der Strom aus, bietet Publitor beim nächsten Start an, die Arbeit wiederherzustellen. Danach bitte gleich speichern. Die Sicherung wird gelöscht, sobald Sie das Dokument speichern oder die Änderungen verwerfen.</p>
+<h2>Dokumenteigenschaften</h2>
+<p><i>Datei › Eigenschaften</i> speichert Titel, Autor, Thema, Stichwörter und Kommentar im Dokument. Der Titel wird auch als Titel von PDF-Dateien verwendet.</p>
+</section>
+
+<section id="pub-import" data-group="Grundlagen">
+<h1>.pub-Dateien öffnen</h1>
+<p>Publitor liest Publisher-Dateien mit <b>libmspub</b>, einer freien Bibliothek aus dem LibreOffice-Projekt (Mozilla Public License 2.0), die für Publitor an vielen Stellen verbessert wurde. Beim Öffnen wird die Datei in ein Publitor-Dokument umgewandelt; die Originaldatei bleibt unverändert.</p>
+
+<h2>Was gut übernommen wird</h2>
+<ul>
+  <li>Text mit Schriftart, Größe, Farbe, fett, kursiv, unterstrichen, Hoch- und Tiefstellung und Zeichenabstand</li>
+  <li>Zeilen- und Absatzabstände, Einzüge, Tabstopps mit Ausrichtung und Füllzeichen, Aufzählungen und Nummerierungen</li>
+  <li>Textfelder einschließlich Spalten, Innenrand und Schatten</li>
+  <li>Bilder, Formen und Linien mit Strichart, Linienenden, Pfeilspitzen, Doppel- und Dreifachlinien, Schatten und Farbverläufen</li>
+  <li>WordArt mit Form, Füllung, Kontur und Schatten</li>
+  <li>Tabellen mit verbundenen Zellen, Rahmenlinien und Zellfarben</li>
+  <li>Masterseiten (mehrere Masterseiten werden zu A, B, C …), Seitenzahlfelder, leere Seiten und die Seitengröße</li>
+  <li>Gruppen</li>
+  <li>Seriendruckfelder wie <code>«Name»</code>; sie werden zu Feldern für den <a href="#seriendruck">Seriendruck</a></li>
+  <li>Text in Symbolschriften (Wingdings, Wingdings 2 und 3, Webdings, Marlett, Symbol) wird in die passenden Unicode-Zeichen umgesetzt, z. B. Häkchen, Kästchen und Pfeile.</li>
+</ul>
+
+<h2>Grenzen</h2>
+<ul>
+  <li><b>Schriften:</b> Ist eine Schrift aus der Datei nicht installiert, nimmt Publitor eine Ersatzschrift (siehe <a href="#schriften">Schriften</a>). Bei Ersatzschriften, die nur ähnlich aussehen, können Zeilen anders umbrechen.</li>
+  <li><b>„Text automatisch anpassen“</b> aus Publisher wird nicht aus der Datei gelesen. Passt Text dadurch nicht mehr in sein Feld, zeigt Publitor eine Überlaufmarke. Abhilfe: Feld vergrößern oder <i>Automatisch anpassen</i> einstellen (siehe <a href="#textfelder">Textfelder</a>).</li>
+  <li><b>Verknüpfte Textfelder</b> (Text, der in einem anderen Feld weiterläuft) werden nicht als Verknüpfung erkannt. Sie können die Felder in Publitor neu verknüpfen (siehe <a href="#textfluss">Textfluss</a>).</li>
+  <li><b>Tabellen:</b> gestrichelte Rahmenlinien, Zelleninnenränder und Tabellenformate werden nicht gelesen.</li>
+  <li><b>WordArt:</b> die Verformung (Bogen, Welle …) ist eine Annäherung, nicht genau dieselbe Form wie in Publisher.</li>
+  <li><b>Linien „dick-dünn“ und „dünn-dick“</b> werden als gleichmäßige Doppellinie gezeichnet.</li>
+  <li>Einzelne Zeichen aus Wingdings 2 und Wingdings 3 haben keine Entsprechung und fehlen.</li>
+  <li><b>Versionen:</b> Am besten werden Dateien aus Publisher 2002 und neueren Versionen gelesen. Dateien aus Publisher 97 und 2000 werden nur eingeschränkt gelesen, noch ältere gar nicht. Kann eine Datei nicht gelesen werden, meldet Publitor „Die Datei konnte nicht gelesen werden.“</li>
+</ul>
+<p class="tip">Tipp: Lassen Sie nach dem Öffnen einer alten Datei die <a href="#designpruefung">Designprüfung</a> laufen. Sie zeigt übergelaufenen Text und ersetzte Schriften auf einen Blick.</p>
+
+<h2>Viele Dateien auf einmal umwandeln</h2>
+<p><i>Datei › Mehrere .pub umwandeln</i> wandelt einen ganzen Ordner um:</p>
+<ol>
+  <li>Ordner mit den <code>.pub</code>-Dateien wählen.</li>
+  <li>Festlegen, ob Unterordner einbezogen werden und ob <code>.pbe</code>-Dateien, PDF-Dateien oder beides entstehen sollen.</li>
+  <li>Speicherort wählen: neben den Originalen oder in einem anderen Ordner.</li>
+</ol>
+<p>Die Originale werden nicht verändert. Vorhandene Dateien mit gleichem Namen werden überschrieben. Am Ende zeigt Publitor, welche Dateien nicht gelesen werden konnten.</p>
+</section>
+
+<section id="textfelder" data-group="Text">
+<h1>Arbeiten mit Textfeldern</h1>
+<h2>Textfeld anlegen und bearbeiten</h2>
+<ol>
+  <li><i>Start › Textfeld zeichnen</i> (oder <i>Einfügen › Textfeld zeichnen</i>) wählen.</li>
+  <li>Auf der Seite ein Rechteck aufziehen und lostippen.</li>
+</ol>
+<p>Ein vorhandenes Textfeld bearbeiten Sie per Doppelklick oder mit <kbd>F2</kbd>, wenn es markiert ist. <kbd>Esc</kbd> beendet die Bearbeitung. Im Text erzeugt <kbd>Tab</kbd> einen Tabulator.</p>
+
+<h2>Zeichen formatieren</h2>
+<p>In <i>Start › Schriftart</i> stellen Sie Schrift, Größe (auch schrittweise mit A+ und A−), fett, kursiv, unterstrichen, durchgestrichen, hoch- und tiefgestellt und die Farbe ein. Der Dialog <i>Schriftart …</i> bietet zusätzlich verschiedene Unterstreichungen, Kapitälchen, Großbuchstaben, Umriss, Schatten, Relief, Gravur, horizontale Skalierung und Zeichenabstand mit Vorschau. Für wiederkehrende Formatierungen gibt es <a href="#formatvorlagen">Formatvorlagen</a>.</p>
+
+<h2>Absätze formatieren</h2>
+<ul>
+  <li><b>Ausrichtung</b> links, zentriert, rechts, Blocksatz und die senkrechte Ausrichtung im Feld (oben, Mitte, unten) in <i>Start › Absatz</i>.</li>
+  <li><b>Absatz …</b>: Einzüge links, rechts und erste Zeile (in cm), Abstand vor und nach, Zeilenabstand als Vielfaches oder genau in Punkt.</li>
+  <li><b>Tabstopps …</b>: Tabstopps setzen und löschen, Ausrichtung links, zentriert, rechts oder dezimal, Füllzeichen Punkte, Striche oder Linie. Das Lineal oben zeigt die Einzüge und Tabstopps des Absatzes, in dem der Cursor steht.</li>
+  <li><b>Aufzählung …</b>: Aufzählungszeichen (z. B. •, –, ✓, ☐, ☑) oder Nummerierung (1, a, A, i, I) mit Trennzeichen und Startwert. Die Eingabetaste setzt die Liste fort.</li>
+  <li><b>Formatierungszeichen</b> (¶) zeigen Absatzmarken, Tabulatoren und Leerzeichen an. Sie werden nie gedruckt.</li>
+</ul>
+
+<h2>Wenn der Text nicht passt</h2>
+<p>Passt der Text nicht in sein Feld, erscheint unten am Feld eine <b>Überlaufmarke</b>. Wie in Publisher wird Text, der nicht mehr hineinpasst, nicht angezeigt und nicht gedruckt; beim Bearbeiten sehen Sie ihn vollständig. Abhilfe:</p>
+<ul>
+  <li>Feld größer ziehen oder den Text kürzen,</li>
+  <li><i>Format › Text an Feld anpassen</i> verkleinert oder vergrößert die Schrift einmalig, bis der Text das Feld füllt,</li>
+  <li>im Kontextmenü oder in <i>Textfeld formatieren</i> unter <i>Automatisch anpassen</i> eine dauerhafte Einstellung wählen: <i>Nicht automatisch anpassen</i>, <i>Text bei Überlauf verkleinern</i>, <i>Textfeld an Text anpassen</i> oder <i>Text an Feld anpassen</i>,</li>
+  <li>den Text in einem weiteren Feld weiterlaufen lassen (siehe <a href="#textfluss">Textfluss</a>).</li>
+</ul>
+
+<h2>Textfeld formatieren</h2>
+<p>Rechtsklick › <i>Textfeld formatieren …</i> (oder <i>Format › Objekt formatieren</i>) stellt Größe und Position in cm, Drehung, Füllung, Linie, Innenränder, senkrechte Ausrichtung, automatisches Anpassen, Schatten, Textumbruch und Silbentrennung ein.</p>
+
+<h2>Weitere Textwerkzeuge</h2>
+<ul>
+  <li><b>Initial …</b> (Format › Text oder Kontextmenü): großer Anfangsbuchstabe.</li>
+  <li><b>Zeichenabstand …</b> im Kontextmenü des markierten Texts.</li>
+  <li><b>Symbol</b> und <b>Datum und Uhrzeit</b> in <i>Einfügen › Text und Bilder</i>.</li>
+  <li><b>Link</b> (<kbd>Strg</kbd>+<kbd>K</kbd>): Webadresse oder E-Mail-Adresse. Links werden im Editor nicht geöffnet (<kbd>Strg</kbd>+Klick zeigt die Adresse in der Statusleiste), bleiben aber in PDF-Dateien anklickbar. Bearbeiten oder Entfernen über das Kontextmenü.</li>
+  <li><b>Textdatei</b>: lädt eine <code>.txt</code>-Datei in das markierte oder ein neues Textfeld.</li>
+  <li><b>Nur Text einfügen</b> (<kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>V</kbd>): fügt Text aus der Zwischenablage ohne fremde Formatierung ein.</li>
+  <li><b>Unternehmensfelder</b> wie Firmenname und Adresse, siehe <a href="#vorlagen">Vorlagen und Unternehmensinformationen</a>.</li>
+</ul>
+
+<h2>Suchen und Ersetzen</h2>
+<p><kbd>Strg</kbd>+<kbd>F</kbd> sucht, <kbd>Strg</kbd>+<kbd>H</kbd> sucht und ersetzt im ganzen Dokument, auch in Tabellenzellen und in Formen mit Text. Optionen: Groß-/Kleinschreibung beachten und nur ganze Wörter. <kbd>Eingabe</kbd> sucht weiter, <kbd>Esc</kbd> schließt das Feld.</p>
+</section>
+
+<section id="textfluss" data-group="Text">
+<h1>Textfluss: Verknüpfen, Umbruch, Silbentrennung</h1>
+<h2>Textfelder verknüpfen</h2>
+<p>Langer Text kann von einem Textfeld in ein anderes weiterlaufen, auch auf eine andere Seite:</p>
+<ol>
+  <li>Das erste Textfeld markieren.</li>
+  <li><i>Format › Text › Verknüpfen</i> wählen (auch im Kontextmenü).</li>
+  <li>Auf das leere Textfeld klicken, in dem der Text weiterlaufen soll. <kbd>Esc</kbd> bricht ab.</li>
+</ol>
+<p><i>Verknüpfung aufheben</i> trennt die Felder wieder; der Text bleibt dann im vorherigen Feld. Löschen, Kopieren und Duplizieren halten die Kette in Ordnung.</p>
+
+<h2>Textumbruch um Objekte</h2>
+<p><i>Format › Anordnen › Textumbruch</i> legt fest, wie Text um ein Bild oder eine Form fließt: <i>Keiner</i>, <i>Quadrat</i>, <i>Eng</i> (an der Form entlang), <i>Oben und unten</i>, <i>Hinter Text</i> oder <i>Vor Text</i>. Den Abstand zum Text stellen Sie in <i>Objekt formatieren</i> ein. Der Umbruch gilt auf dem Bildschirm, in den Miniaturen, im Druck und im PDF.</p>
+
+<h2>Silbentrennung</h2>
+<p><i>Format › Text › Silbentrennung</i> schaltet die automatische Silbentrennung für das markierte Textfeld ein oder aus. Publitor trennt nach den deutschen Trennmustern der neuen Rechtschreibung. Die Trennstriche werden nur beim Anzeigen und Drucken gesetzt, nicht in den Text geschrieben.</p>
+
+<h2>Grundlinienraster</h2>
+<p><i>Seitenentwurf › Grundlinien …</i> legt ein Raster mit Abstand und Versatz (in Punkt, vom oberen Rand) fest. Textfelder mit der Einstellung <i>An Grundlinienraster ausrichten</i> (im Dialog oder im Kontextmenü des Textfelds) setzen ihre Zeilen auf diese Linien, damit Zeilen in benachbarten Spalten auf gleicher Höhe stehen. Die Grundlinien werden nicht gedruckt.</p>
+</section>
+
+<section id="formatvorlagen" data-group="Text">
+<h1>Formatvorlagen und Schemas</h1>
+<h2>Formatvorlagen</h2>
+<p>Eine Formatvorlage speichert Schrift, Größe, Farbe, Ausrichtung, Abstände und Einzüge unter einem Namen. Ändern Sie die Vorlage, ändert sich jeder Text, der sie verwendet. Jedes neue Dokument bringt die Vorlagen <i>Standard</i>, <i>Titel</i>, <i>Überschrift 1</i> bis <i>3</i>, <i>Zitat</i> und <i>Liste</i> mit.</p>
+<ul>
+  <li><b>Anwenden:</b> Cursor in den Absatz setzen und in <i>Start</i> im Auswahlfeld <i>Formatvorlage …</i> eine Vorlage wählen. Das Feld zeigt immer die Vorlage des aktuellen Absatzes.</li>
+  <li><b>Absatz- und Zeichenvorlagen:</b> Absatzvorlagen gelten für den ganzen Absatz. Zeichenvorlagen (in der Liste mit „(Zeichen)“ gekennzeichnet) gelten nur für den markierten Text.</li>
+  <li><b>Neue Formatvorlage aus Markierung …</b> übernimmt die Formatierung des aktuellen Texts.</li>
+  <li><b>Formatvorlage ändern …</b> aktualisiert die Vorlage und allen Text, der sie verwendet.</li>
+  <li><b>Formatvorlage löschen …</b> und <b>Formatvorlagen importieren …</b> (aus einem anderen <code>.pbe</code>-Dokument).</li>
+</ul>
+<p>Formatvorlagen werden im Dokument gespeichert. Rückgängig machen funktioniert auch hier.</p>
+
+<h2>Farb- und Schriftschemas</h2>
+<p><i>Seitenentwurf › Schemas</i> bietet zwölf Farbschemas und zwölf Schriftschemas. Ein Schema tauscht die Farben bzw. die Überschrift- und Textschrift des Dokuments auf einen Schlag aus, Platz für Platz. Die Farbfelder des aktuellen Schemas im Menüband färben das markierte Objekt: Klick = Füllung (beim Schreiben: Schriftfarbe), <kbd>Umschalt</kbd>+Klick = Linie.</p>
+</section>
+
+<section id="pruefen" data-group="Text">
+<h1>Rechtschreibung, Thesaurus, Wörter zählen</h1>
+<p>Die Registerkarte <i>Überprüfen</i> fasst die Sprachwerkzeuge zusammen.</p>
+<ul>
+  <li><b>Rechtschreibprüfung</b> schaltet die Prüfung für das Dokument ein oder aus. Daneben wählen Sie die Sprache: Deutsch (Deutschland) oder Englisch (USA). Unbekannte Wörter werden beim Schreiben rot unterstrichen; ein Rechtsklick zeigt Vorschläge und <i>Zum Wörterbuch hinzufügen</i>. Unter Windows nutzt Publitor dafür die Rechtschreibprüfung von Windows.</li>
+  <li><b>Thesaurus</b> (<kbd>Umschalt</kbd>+<kbd>F7</kbd> oder Rechtsklick › <i>Synonyme …</i>) schlägt Wörter mit gleicher oder ähnlicher Bedeutung vor. Die deutschen Synonyme stammen aus OpenThesaurus und funktionieren ohne Internet.</li>
+  <li><b>Wörter zählen</b> zählt Wörter, Zeichen (mit und ohne Leerzeichen), Absätze und Textobjekte im Dokument, auf der aktuellen Seite und in der Auswahl.</li>
+  <li><b>Designprüfung</b> findet Layoutprobleme, siehe <a href="#designpruefung">Designprüfung</a>.</li>
+</ul>
+</section>
+
+<section id="bilder" data-group="Objekte">
+<h1>Bilder</h1>
+<h2>Bilder einfügen</h2>
+<ul>
+  <li><i>Einfügen › Bilder</i> oder <i>Start › Bild</i>: PNG, JPG, GIF, BMP, WebP und SVG.</li>
+  <li>Bilddatei aus dem Explorer auf das Fenster ziehen.</li>
+  <li>Bild aus einem anderen Programm kopieren und mit <kbd>Strg</kbd>+<kbd>V</kbd> einfügen.</li>
+  <li><b>Bildplatzhalter</b> (<i>Einfügen</i>): ein leerer Rahmen für Vorlagen. Ein Klick auf <i>Bild einfügen</i> im Rahmen füllt ihn mit einem Bild.</li>
+</ul>
+<p>Ziehen an den Griffen ändert die Größe; mit <kbd>Umschalt</kbd> an einer Ecke bleibt das Seitenverhältnis erhalten. Sehr große Bilder zeigt Publitor auf dem Bildschirm als kleinere Kopie, damit das Programm flüssig bleibt; gedruckt und als PDF gespeichert wird immer die volle Auflösung.</p>
+
+<h2>Bild bearbeiten</h2>
+<p>Ist ein Bild markiert, erscheint die Registerkarte <i>Bildformat</i>:</p>
+<ul>
+  <li><b>Bild ersetzen</b> tauscht das Bild aus, Position und Breite bleiben.</li>
+  <li><b>Zuschneiden</b> schneidet an jeder Seite einen Prozentsatz ab. <i>Zurücksetzen</i> zeigt wieder das ganze Bild. (Gedrehte Bilder aus alten <code>.pub</code>-Dateien lassen sich noch nicht zuschneiden.)</li>
+  <li><b>Auf Form zuschneiden</b>: das Bild erscheint z. B. als Kreis, Stern oder Herz.</li>
+  <li><b>Bildrahmen</b>: Weißer Rand mit Schatten, Sofortbild, Abgerundet mit Rand, Dunkler Rahmen.</li>
+  <li><b>Bildeffekte</b>: Spiegelung, Leuchten und Weiche Kanten; <i>Effekte entfernen</i> nimmt alle zurück.</li>
+  <li><b>Grafik-Korrekturen</b>: Helligkeit, Kontrast, Graustufen, Schwarzweiß und Ausgewaschen (z. B. für ein Wasserzeichen), mit <i>Zurücksetzen</i>.</li>
+</ul>
+<p>Alle Effekte werden mitgedruckt. Ein Bild als Hintergrund der ganzen Seite stellen Sie unter <a href="#seiten">Seitenentwurf › Hintergrund</a> ein.</p>
+<p class="tip">Für den Druck sollten Bilder in der verwendeten Größe mindestens 150 dpi haben. Die <a href="#designpruefung">Designprüfung</a> warnt, wenn ein Bild darunter liegt.</p>
+</section>
+
+<section id="formen" data-group="Objekte">
+<h1>Formen, Linien und Effekte</h1>
+<h2>Formen zeichnen</h2>
+<p><i>Einfügen › Formen</i> bietet Rechteck, Ellipse und Linie; <i>Weitere Formen</i> öffnet den Katalog mit Standardformen, Blockpfeilen, Sternen und Bannern, Legenden (Sprechblasen), Klammern und Flussdiagramm-Symbolen. Form wählen und auf der Seite aufziehen. <i>Format › AutoForm ändern</i> tauscht die Form eines markierten Objekts aus, Farbe und Größe bleiben.</p>
+
+<h2>Füllung und Linie</h2>
+<ul>
+  <li><b>Füllfarbe</b>, <b>Keine Füllung</b> und <b>Linienfarbe</b> in <i>Start</i> und <i>Format</i>; <b>Linienstärke</b> und <b>Keine Linie</b> in <i>Format</i>.</li>
+  <li><b>Strichart</b>: durchgezogen, Punkte (rund oder eckig), kurze, normale und lange Striche, Strich-Punkt-Varianten, einfache, doppelte und dreifache Linie sowie flache, runde oder quadratische Linienenden.</li>
+  <li><b>Pfeile</b> für Linien und offene Formen: Pfeil, Offener Pfeil, Spitzer Pfeil, Raute oder Kreis, jeweils klein, mittel oder groß, am Anfang und am Ende.</li>
+  <li><b>Rahmenart …</b>: siebzehn dekorative Rahmenmuster mit Farbe und Breite für Textfelder, Formen und Bilder (praktisch für Urkunden).</li>
+  <li><b>Fülleffekte …</b>: einfarbig, linearer oder radialer Farbverlauf mit Winkel und Transparenz.</li>
+  <li><b>Schatten</b>: in <i>Objekt formatieren</i>, mit Vorlagen und eigenen Werten für Versatz, Weichheit, Farbe und Deckkraft.</li>
+</ul>
+
+<h2>Text in Formen</h2>
+<p>Doppelklick auf eine geschlossene Form (oder <kbd>F2</kbd>) und schreiben. Der Text steht standardmäßig senkrecht in der Mitte und bleibt innerhalb der Form. Formatierung, Ausrichtung und <i>Automatisch anpassen</i> funktionieren wie bei Textfeldern.</p>
+
+<h2>Drehen und Spiegeln</h2>
+<p>Am runden Griff über dem Objekt frei drehen (mit <kbd>Umschalt</kbd> in 15°-Schritten) oder mit den Schaltflächen in <i>Start › Anordnen</i> um 90° drehen. Spiegeln (waagerecht/senkrecht) gibt es für Formen und Linien.</p>
+</section>
+
+<section id="wordart" data-group="Objekte">
+<h1>WordArt</h1>
+<p>WordArt ist Schmucktext für Überschriften, z. B. im Bogen oder mit Farbverlauf.</p>
+<ol>
+  <li><i>Einfügen › WordArt</i> wählen.</li>
+  <li>Im Dialog Text, Schriftart (fett, kursiv), Form, Füllfarbe, Farbverlauf und Kontur einstellen.</li>
+  <li>Mit <i>OK</i> einfügen und auf die gewünschte Größe ziehen. Der Text füllt immer den ganzen Rahmen.</li>
+</ol>
+<p>Formen sind unter anderem: Normal, Bogen nach oben/unten, Kreis, Aufsteigend, Absteigend, Aufblasen, Stauchen, gewölbt, Zylinder, Dreieck, Winkel, Verjüngen und Perspektive.</p>
+<p>Ist ein WordArt-Objekt markiert, erscheint die Registerkarte <i>WordArt</i> mit <i>Text bearbeiten</i>, Form, Füllung, Kontur und Schatten. WordArt wird auch im Druck und im PDF als Form gezeichnet. WordArt aus <code>.pub</code>-Dateien wird übernommen; die Verformung ist dort eine Annäherung.</p>
+</section>
+
+<section id="tabellen" data-group="Objekte">
+<h1>Tabellen</h1>
+<h2>Tabelle einfügen und füllen</h2>
+<p><i>Einfügen › Tabelle</i> fragt nach der Anzahl der Zeilen und Spalten. Die Tabelle bekommt dünne schwarze Rahmen; Zeilen wachsen mit dem Text.</p>
+<ul>
+  <li>In eine Zelle klicken und schreiben. <kbd>Tab</kbd> springt zur nächsten Zelle, <kbd>Umschalt</kbd>+<kbd>Tab</kbd> zurück. <kbd>Tab</kbd> in der letzten Zelle fügt eine neue Zeile an.</li>
+  <li>Mit der Maus über mehrere Zellen ziehen markiert einen Zellbereich.</li>
+  <li>Sind Zellen markiert (ohne dass Sie gerade schreiben), öffnet <kbd>F2</kbd> oder die Eingabetaste die erste markierte Zelle zum Bearbeiten; <kbd>Entf</kbd> leert die markierten Zellen.</li>
+  <li>Spalten- und Zeilenlinien lassen sich mit der Maus verschieben.</li>
+</ul>
+
+<h2>Registerkarte Tabellenlayout</h2>
+<ul>
+  <li><b>Tabelle:</b> Alle Zellen markieren, Zeilen löschen, Spalten löschen, Tabelle löschen</li>
+  <li><b>Zeilen und Spalten:</b> oberhalb, unterhalb, links oder rechts einfügen</li>
+  <li><b>Zusammenführen:</b> Zellen verbinden und Zellen teilen</li>
+  <li><b>Zellengröße:</b> Höhe und Breite in cm, Spalten verteilen, Zeilen verteilen</li>
+  <li><b>Zellen:</b> senkrechte Ausrichtung und Zellfarbe</li>
+  <li><b>Rahmen:</b> Rahmen anwenden auf alle Linien, außen, innen oder einzelne Seiten des markierten Bereichs, mit Farbe und Stärke</li>
+</ul>
+<p>Die grauen Hilfslinien der Zellen ohne Rahmen sieht man nur auf dem Bildschirm. Tabellen aus <code>.pub</code>-Dateien werden als Tabelle übernommen, mit verbundenen Zellen, Rahmen und Zellfarben.</p>
+</section>
+
+<section id="anordnen" data-group="Objekte">
+<h1>Gruppieren, Ebenen und Auswahlbereich</h1>
+<h2>Markieren und Verschieben</h2>
+<ul>
+  <li>Klick markiert ein Objekt, <kbd>Umschalt</kbd>+Klick oder <kbd>Strg</kbd>+Klick nimmt weitere dazu. Ein Rahmen, auf der leeren Seite aufgezogen, markiert alle Objekte darin. <kbd>Strg</kbd>+<kbd>A</kbd> markiert alles auf der Seite.</li>
+  <li>Mit der Maus ziehen oder mit den Pfeiltasten verschieben (mit <kbd>Umschalt</kbd> in größeren Schritten).</li>
+  <li>Objekte rasten an Seitenrand, Rändern, Seitenmitte, Führungslinien und anderen Objekten ein. Rosa <b>intelligente Hilfslinien</b> zeigen, wann Kanten oder Mitten übereinanderliegen. <kbd>Alt</kbd> beim Ziehen schaltet das Einrasten ab.</li>
+</ul>
+
+<h2>Ebenen</h2>
+<p>Objekte liegen übereinander. <i>Ebene nach vorne</i> und <i>Ebene nach hinten</i> (in <i>Start</i> und <i>Format</i>) verschieben das markierte Objekt; der kleine Pfeil daneben bietet <i>In den Vordergrund</i> bzw. <i>In den Hintergrund</i> und den Schritt um eine Ebene.</p>
+
+<h2>Gruppieren</h2>
+<p>Mehrere Objekte markieren und <i>Gruppieren</i> wählen (<kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>G</kbd>, noch einmal gedrückt hebt die Gruppierung auf). Ein Klick markiert dann die ganze Gruppe, ein zweiter Klick ein einzelnes Mitglied. Gruppen lassen sich als Ganzes verschieben, vergrößern, drehen, kopieren und ausrichten.</p>
+
+<h2>Ausrichten und Verteilen</h2>
+<p><i>Start › Anordnen</i> richtet markierte Objekte links, zentriert, rechts, oben, mittig oder unten aneinander aus. Ein einzelnes Objekt wird an den Seitenrändern ausgerichtet. <i>Verteilen</i> (waagerecht/senkrecht) setzt mindestens drei Objekte in gleiche Abstände. Unter <i>Format › Ausrichten</i> schaltet <i>An Seite</i> auf Ausrichten an der ganzen Seite um, und <i>Größe</i> gibt mehreren Objekten gleiche Breite, Höhe oder Größe (das zuerst markierte Objekt gibt das Maß vor).</p>
+
+<h2>Auswahlbereich</h2>
+<p><i>Ansicht › Auswahlbereich</i> (<kbd>Alt</kbd>+<kbd>F10</kbd>) listet alle Objekte der Seite von oben nach unten:</p>
+<ul>
+  <li>Klick markiert, <kbd>Umschalt</kbd>/<kbd>Strg</kbd>+Klick markiert mehrere. So erreichen Sie auch Objekte, die verdeckt sind.</li>
+  <li>Doppelklick auf den Namen benennt das Objekt um.</li>
+  <li>Das Auge blendet ein Objekt aus: Es wird dann weder angezeigt noch gedruckt. <i>Alle einblenden</i>/<i>Alle ausblenden</i> wirken auf die ganze Seite.</li>
+  <li>Das Schloss sperrt ein Objekt: Es lässt sich auf der Seite nicht mehr anklicken, verschieben oder in der Größe ändern, z. B. ein Hintergrundbild.</li>
+  <li>Ziehen in der Liste ändert die Reihenfolge der Ebenen. Gruppen lassen sich aufklappen.</li>
+</ul>
+<p><i>Objekt sperren</i> und <i>Ausblenden</i> gibt es auch im Kontextmenü eines Objekts.</p>
+
+<h2>Lineale und Führungslinien</h2>
+<p>Aus dem Lineal auf die Seite ziehen erzeugt eine Führungslinie; zurück ins Lineal ziehen entfernt sie. <i>Ansicht › Führungslinien …</i> setzt Linien auf genaue Positionen in cm. <i>Seitenentwurf › Führungslinien</i> legt Ränder und ein Spalten- und Zeilenraster fest. Führungslinien werden nie gedruckt; <i>Lineale</i> blendet die Lineale aus und ein.</p>
+</section>
+
+<section id="seiten" data-group="Seiten und Dokument">
+<h1>Seiten, Masterseiten, Kopf- und Fußzeile</h1>
+<h2>Seiten</h2>
+<ul>
+  <li><i>Einfügen › Seite</i> fügt nach der aktuellen Seite eine leere Seite ein, <i>Seite duplizieren</i> eine Kopie. Löschen und Verschieben über das Kontextmenü der Miniatur.</li>
+  <li>Blättern mit <kbd>Bild auf</kbd>/<kbd>Bild ab</kbd>; <kbd>Strg</kbd>+<kbd>G</kbd> springt zu einer Seitennummer.</li>
+  <li><i>Ansicht › Zwei-Seiten-Ansicht</i> zeigt Doppelseiten nebeneinander (Seite 1 allein, dann 2|3, 4|5 …). Auf der Nachbarseite können Sie direkt arbeiten.</li>
+  <li>Zoom: <i>Ansicht › Zoom</i> (Ganze Seite, Seitenbreite, 100 %, Ausgewählte Objekte), <kbd>Strg</kbd>+Mausrad oder der Regler in der Statusleiste.</li>
+</ul>
+
+<h2>Seite einrichten</h2>
+<ul>
+  <li><i>Seitenentwurf › Größe</i>: A3, A4, A5, A6, DIN lang, Visitenkarte, Postkarte, US Letter, Banner oder eigene Größe; <i>Ausrichtung</i>: hoch oder quer.</li>
+  <li><i>Hintergrund</i>: Farbe, Farbverlauf aus zwei Farben oder Bild (gestreckt oder gekachelt), für diese Seite oder alle Seiten.</li>
+  <li><i>Führungslinien</i>: Seitenränder und Spalten-/Zeilenraster mit Abstand. Objekte rasten daran ein.</li>
+</ul>
+
+<h2>Masterseiten</h2>
+<p>Alles, was auf einer Masterseite liegt, erscheint auf jeder Seite, die diese Masterseite verwendet, etwa Logo, Kopfzeile oder Seitenzahl.</p>
+<ul>
+  <li><i>Seitenentwurf › Master bearbeiten</i> öffnet die Masterseite; ein Banner oben zeigt, welche Masterseite Sie bearbeiten. <i>Masterseite schließen</i> kehrt zurück.</li>
+  <li><i>Seitenentwurf › Masterseiten</i>: mehrere Masterseiten (A, B, C …) anlegen, duplizieren, umbenennen und löschen. Eine <b>zweiseitige Masterseite</b> hat eine eigene linke Seite, z. B. für Seitenzahlen außen.</li>
+  <li>Eine Masterseite zuweisen: der aktuellen Seite, allen Seiten, einem Bereich (von – bis), den ungeraden oder den geraden Seiten. <i>Keine</i> bedeutet ohne Masterseite. Die Miniaturen zeigen, welche Masterseite eine Seite hat.</li>
+  <li><i>Auf Seite aus</i> blendet die Masterseite nur auf der aktuellen Seite aus.</li>
+</ul>
+
+<h2>Kopf- und Fußzeile</h2>
+<p><i>Einfügen › Kopf-/Fußzeile</i> legt Text für oben und unten fest, jeweils links, mittig oder rechts. Felder stehen in geschweiften Klammern und werden beim Anzeigen und Drucken ersetzt: <code>{Seite}</code>, <code>{Seiten}</code> (Seitenanzahl), <code>{Datum}</code> und <code>{Dateiname}</code>. Die Zeilen liegen auf der Masterseite und erscheinen auf allen Seiten, die sie verwenden. Leer lassen entfernt sie.</p>
+
+<h2>Seitenzahlen</h2>
+<ul>
+  <li><i>Einfügen › Seitenzahl</i> setzt eine Seitenzahl in das markierte Textfeld; auf der Masterseite zählt sie auf jeder Seite mit.</li>
+  <li><i>Einfügen › Feld</i> fügt Seitenzahl, Seitenanzahl, Datum oder Dateiname ein.</li>
+  <li><i>Einfügen › Zahlenformat</i>: 1, 2, 3 / i, ii, iii / I, II, III / a, b, c / A, B, C, Startnummer und „Seitenzahl auf der ersten Seite nicht anzeigen“.</li>
+</ul>
+</section>
+
+<section id="vorlagen" data-group="Seiten und Dokument">
+<h1>Vorlagen und Unternehmensinformationen</h1>
+<h2>Neu aus Vorlage</h2>
+<p><i>Datei › Neu aus Vorlage</i> zeigt fertige Entwürfe mit Vorschau, nach Kategorien geordnet:</p>
+<ul>
+  <li><b>Leer:</b> A4 hoch, A4 quer, A5</li>
+  <li><b>Flyer und Plakate:</b> Flyer A5 und A4, Plakat A3, Banner, Aushang/Hinweisschild</li>
+  <li><b>Karten:</b> Visitenkarte, Einladung (Klappkarte), Grußkarte, Postkarte A6, Eintrittskarte, Tischkarte</li>
+  <li><b>Urkunden:</b> Urkunde, Ehrenurkunde, Gutschein</li>
+  <li><b>Büro:</b> Brief mit Absender (DIN 5008), Speisekarte, Preisliste, Vereinszeitung (2 Spalten), Monatskalender</li>
+  <li><b>Etiketten und Schilder:</b> Namensschild und Adressetiketten (siehe <a href="#seriendruck">Seriendruck</a>)</li>
+</ul>
+<p>Die Vorlagen verwenden Ihre Unternehmensinformationen und das gewählte Farbschema.</p>
+
+<h2>Eigene Vorlagen</h2>
+<p><i>Datei › Als Vorlage speichern</i> speichert das aktuelle Dokument als Vorlage auf diesem Computer. Eigene Vorlagen erscheinen in der Galerie unter <i>Meine Vorlagen</i> und lassen sich dort auch wieder löschen.</p>
+
+<h2>Unternehmensinformationen</h2>
+<p><i>Seitenentwurf › Unternehmensinformationen</i> speichert einmal Firmenname, Ansprechpartner, Position, Adresse, Telefon, Fax, E-Mail, Internetadresse, Slogan und ein Logo. Über das Auswahlfeld daneben (auch in <i>Einfügen</i>) setzen Sie diese Angaben als Felder in Textfelder ein. Ändern Sie die Angaben später, ändern sich alle Felder mit, auch im Druck und im PDF. Die Angaben werden auf diesem Computer gespeichert, nicht im Dokument.</p>
+</section>
+
+<section id="bausteine" data-group="Seiten und Dokument">
+<h1>Bausteine und Kalender</h1>
+<p>Bausteine sind fertige Gruppen aus Text, Formen und Bildern, die Sie in jedes Dokument einfügen können.</p>
+<h2>Baustein einfügen</h2>
+<p><i>Einfügen › Bausteine</i> öffnet die Galerie mit den Kategorien <i>Kopfzeilen</i>, <i>Logos</i>, <i>Kalender</i>, <i>Sonstige</i> und <i>Eigene</i>. Mitgeliefert sind unter anderem Kopfzeile mit Farbband oder Linie, Fußzeile mit Seitenzahl, Logo mit Initialen, Wortmarke mit Slogan, Monats- und Minikalender, Adressblock, Gutschein-Coupon und Hinweiskasten. Ein Klick fügt den Baustein ein.</p>
+<h2>Eigene Bausteine</h2>
+<p>Objekte markieren, <i>Einfügen › Als Baustein speichern</i>, Namen und Kategorie wählen. Bilder werden mitgespeichert. Eigene Bausteine stehen auf diesem Computer in allen Dokumenten zur Verfügung und lassen sich in der Galerie wieder löschen.</p>
+<h2>Kalender</h2>
+<p><i>Einfügen › Kalender</i> fragt nach Monat und Jahr und fügt einen Monatskalender als Tabelle ein, die Sie wie jede Tabelle bearbeiten können.</p>
+</section>
+
+<section id="seriendruck" data-group="Drucken und Ausgabe">
+<h1>Seriendruck, Nummerierung und Etiketten</h1>
+<p>Mit dem Seriendruck entsteht aus einer Vorlage für jeden Datensatz eine eigene Ausgabe, etwa Briefe, Urkunden mit Namen oder nummerierte Eintrittskarten. Alles dazu steht in der Registerkarte <i>Sendungen</i>.</p>
+
+<h2>1. Daten festlegen</h2>
+<ul>
+  <li><b>Datenquelle laden</b>: Excel-Tabelle (<code>.xlsx</code>), CSV- oder Textdatei (<code>.csv</code>, <code>.txt</code>) oder Access-Datenbank (<code>.mdb</code>, <code>.accdb</code>). Die erste Zeile enthält die Feldnamen. Enthält die Datei mehrere Tabellen, wählen Sie eine aus.</li>
+  <li><b>Adressliste bearbeiten</b>: eigene Liste direkt in Publitor eintippen, Zeilen und Spalten hinzufügen oder löschen, als CSV speichern. <i>Übernehmen</i> verwendet die Liste als Datenquelle; sie wird im Dokument gespeichert.</li>
+  <li><b>Nummerierung</b> für Eintrittskarten, Lose und Gutscheine: erste und letzte Nummer, Anzahl Stellen (3 ergibt 001) und Text davor. Stehen mehrere Felder auf einer Seite (z. B. zehn Karten pro Blatt), bekommt jedes Feld die nächste Nummer.</li>
+</ul>
+<p><i>Datenquelle entfernen</i> löst die Verbindung wieder.</p>
+
+<h2>2. Felder einfügen</h2>
+<p>In ein Textfeld klicken und im Auswahlfeld <i>Feld einfügen …</i> ein Feld wählen. Felder erscheinen als <code>«Name»</code>. Seriendruckfelder aus <code>.pub</code>-Dateien werden automatisch übernommen. Fehlen Felder in der Datenquelle, nennt die Statusleiste sie.</p>
+
+<h2>3. Vorschau</h2>
+<p><i>Vorschau</i> setzt die Daten eines Datensatzes ein; mit ◀ und ▶ blättern Sie durch die Datensätze.</p>
+
+<h2>4. Fertigstellen</h2>
+<p><i>Seriendruck als PDF</i> oder <i>Seriendruck drucken</i> gibt die Seiten einmal für jeden Datensatz aus. Im Dialog <i>Drucken</i> bzw. <i>Als PDF speichern</i> steht dafür <i>Seriendruck: ja</i>.</p>
+
+<h2>Katalog: mehrere Datensätze pro Bogen</h2>
+<p><i>Sendungen › Katalog</i> verteilt mehrere Datensätze auf einen Bogen, z. B. Namensschilder, Etiketten oder Karten:</p>
+<ul>
+  <li><b>Bereich dieser Seite</b>: Alles im ersten Feld oben links (im Editor gestrichelt umrandet) wird für jeden Datensatz wiederholt; alles andere erscheint einmal pro Bogen.</li>
+  <li><b>Ganze Seite auf Bogen</b>: Die ganze Seite (z. B. eine Visitenkarte) wird mehrfach auf einen Bogen gesetzt.</li>
+  <li>Bogengröße A4, A3 oder A5, hoch oder quer, Zeilen × Spalten, Rand oben/links und Abstände in mm, Schnittmarken.</li>
+  <li><i>Speichern</i> merkt sich die Einstellungen im Dokument, <i>Als PDF …</i> und <i>Drucken …</i> geben den Katalog aus, <i>Katalog entfernen</i> löscht die Einstellungen.</li>
+</ul>
+
+<h2>Etiketten</h2>
+<p>Unter <i>Datei › Neu aus Vorlage › Etiketten und Schilder</i> gibt es Adressetiketten für übliche A4-Etikettenbögen: 70 × 36 mm (24 pro Bogen), 105 × 48 mm (12 pro Bogen) und 63,5 × 38,1 mm (21 pro Bogen), dazu ein Namensschild. Die Vorlagen enthalten die Felder Name, Straße, PLZ und Ort und sind schon als Katalog eingerichtet:</p>
+<ol>
+  <li>Vorlage wählen.</li>
+  <li><i>Sendungen › Datenquelle laden</i> oder <i>Adressliste bearbeiten</i>. Heißen die Spalten anders, Felder im Etikett austauschen.</li>
+  <li><i>Sendungen › Katalog</i> öffnen, Ränder und Abstände bei Bedarf an Ihre Etikettenbögen anpassen und <i>Als PDF …</i> oder <i>Drucken …</i> wählen.</li>
+</ol>
+<p class="tip">Drucken Sie zuerst einen Probebogen auf normales Papier und halten Sie ihn gegen das Licht vor den Etikettenbogen.</p>
+</section>
+
+<section id="drucken" data-group="Drucken und Ausgabe">
+<h1>Drucken und PDF</h1>
+<h2>Drucken</h2>
+<p><kbd>Strg</kbd>+<kbd>P</kbd> oder <i>Datei › Drucken</i> öffnet zuerst die Druckoptionen, danach den Druckdialog von Windows:</p>
+<ul>
+  <li><b>Seiten</b>: alle, aktuelle Seite oder von – bis.</li>
+  <li><b>Seriendruck</b>: ja, sobald eine Datenquelle oder Nummerierung festgelegt ist.</li>
+  <li><b>Mehrere pro Blatt</b>: kleine Seiten (Visitenkarten, Eintrittskarten) mehrfach auf ein Blatt A4, A3 oder A5; jede Seite einmal oder <i>Blatt füllen (Kopien)</i>, Abstand in mm und Schnittmarken. Der Dialog zeigt, wie viele auf ein Blatt passen.</li>
+  <li><b>Falzen</b>: Broschüre (Seitenfalz, doppelte Breite), Broschüre auf A4 quer (verkleinert) oder gefaltete Karte (Viertelfalz).</li>
+</ul>
+
+<h2>Broschüre</h2>
+<p>Für eine Broschüre ordnet Publitor die Seiten so an, dass sie nach dem Falten in der richtigen Reihenfolge stehen. Die Seitenzahl wird auf ein Vielfaches von vier aufgefüllt; leere Seiten kommen ans Ende. Beidseitig drucken, an der kurzen Kante wenden und in der Mitte falten. Bei der <b>gefalteten Karte</b> kommen vier Seiten auf ein Blatt (Seiten 2 und 3 auf dem Kopf); erst waagerecht, dann senkrecht falten.</p>
+
+<h2>Als PDF speichern</h2>
+<p><i>Datei › Als PDF speichern</i> bietet dieselben Optionen wie Drucken. Die Seiten sehen aus wie im Editor, Schriften werden eingebettet, Links bleiben anklickbar und der Titel aus den <a href="#dokumente">Dokumenteigenschaften</a> wird übernommen.</p>
+
+<h2>PDF für die Druckerei</h2>
+<p><i>Datei › Für Druckerei speichern</i> erzeugt ein PDF, wie es Druckereien meist verlangen:</p>
+<ul>
+  <li><b>Beschnittzugabe</b> (Standard 3 mm): Objekte, die an den Seitenrand reichen, werden in den Beschnitt verlängert, damit nach dem Schneiden kein weißer Rand bleibt.</li>
+  <li><b>Schnittmarken</b> und auf Wunsch eine <b>Infozeile</b> mit Dateiname, Seite und Datum.</li>
+  <li>Bilder bleiben in voller Auflösung. Der Dialog zeigt Endformat und Format mit Beschnitt.</li>
+</ul>
+<p>Unter <i>Art</i> gibt es außerdem <i>Hohe Qualität</i> (volle Auflösung, ohne Beschnitt), <i>Standard (bis 200 dpi)</i> und <i>E-Mail (bis 100 dpi)</i>. <i>Datei › PDF für E-Mail</i> wählt gleich die kleine Variante: Große Bilder werden verkleinert, die Datei wird kleiner.</p>
+
+<p class="tip">Viele Bürodrucker können etwa 4 mm am Rand nicht bedrucken. Die <a href="#designpruefung">Designprüfung</a> weist auf Objekte in diesem Bereich hin.</p>
+</section>
+
+<section id="designpruefung" data-group="Drucken und Ausgabe">
+<h1>Designprüfung</h1>
+<p>Die Designprüfung findet Probleme, bevor Sie drucken. Sie öffnen sie über <i>Datei</i>, <i>Ansicht</i> oder <i>Überprüfen › Designprüfung</i>. Es erscheint ein Fenster mit einer Liste mit Fehlern (⛔), Warnungen (⚠) und Hinweisen (ℹ), jeweils mit Seite und der Schaltfläche <i>Gehe zu</i>, die das Objekt zeigt und markiert.</p>
+<h2>Was geprüft wird</h2>
+<ul>
+  <li>Text, der nicht in sein Textfeld oder seine verknüpften Felder passt (Überlauf)</li>
+  <li>Objekte ganz außerhalb der Seite oder über den Seitenrand hinaus</li>
+  <li>Objekte im nicht bedruckbaren Rand vieler Bürodrucker (unter 4,2 mm)</li>
+  <li>leere Textfelder</li>
+  <li>defekte Verknüpfungen von Textfeldern (fehlendes Ziel, Kreis, Folgefeld mit eigenem Text)</li>
+  <li>Objekte, die vollständig von anderen verdeckt sind</li>
+  <li>Bilder unter 150 dpi in der verwendeten Größe</li>
+  <li>Schriften, die nicht installiert sind und ersetzt werden</li>
+</ul>
+<p>Mit <i>Automatisch</i> prüft Publitor nach jeder Änderung neu; <i>Erneut prüfen</i> startet die Prüfung von Hand. Die Masterseite wird mitgeprüft.</p>
+</section>
+
+<section id="schriften" data-group="Mehr">
+<h1>Schriften</h1>
+<h2>Welche Schriften zur Verfügung stehen</h2>
+<p>In der Schriftliste stehen alle auf dem Computer installierten Schriften und zusätzlich über 130 beliebte <b>Google Fonts</b>, die mit Publitor installiert werden und ohne Internet funktionieren. Sie stehen unter freien Lizenzen (SIL Open Font License, Apache License, Ubuntu Font Licence) und werden beim Speichern als PDF eingebettet.</p>
+<h2>Ersatzschriften</h2>
+<p>Verwendet ein Dokument eine Schrift, die nicht installiert ist, zeigt und druckt Publitor eine passende Ersatzschrift. Der Name der Originalschrift bleibt im Dokument erhalten; installieren Sie die Schrift später, wird sie wieder verwendet.</p>
+<ul>
+  <li><b>Gleiche Zeichenbreiten</b> (Zeilen brechen gleich um): Calibri → Carlito, Cambria → Caladea, Arial → Arimo, Times New Roman → Tinos, Courier New → Cousine, Georgia → Gelasio.</li>
+  <li><b>Ähnliches Aussehen</b> (Zeilen können anders umbrechen), z. B. Century Gothic → Questrial, Segoe UI → Open Sans, Agency FB → Saira Extra Condensed, Edwardian Script ITC → Great Vibes.</li>
+</ul>
+<p>Die <a href="#designpruefung">Designprüfung</a> zeigt, welche Schriften fehlen und wodurch sie ersetzt werden. Text in Symbolschriften wie Wingdings wird beim Öffnen von <code>.pub</code>-Dateien in Unicode-Zeichen umgesetzt, die mit den mitgelieferten Symbolschriften angezeigt werden.</p>
+<h2>Alle Google Fonts herunterladen</h2>
+<p>Die Schaltfläche <i>Alle Google Fonts herunterladen</i> in <i>Start › Schriftart</i> lädt einmalig alle rund 1 700 Schriftfamilien von Google Fonts (etwa 1 GB) aus dem Internet. Der Download läuft im Hintergrund, kann abgebrochen und später fortgesetzt werden. Danach sind auch diese Schriften ohne Internet verfügbar.</p>
+<p>Für die Schriften eines ganzen Dokuments gibt es zudem Schriftschemas, siehe <a href="#formatvorlagen">Formatvorlagen und Schemas</a>.</p>
+</section>
+
+<section id="fenster" data-group="Mehr">
+<h1>Mehrere Fenster</h1>
+<p>Jedes Dokument hat sein eigenes Fenster. Ist im aktuellen Fenster schon ein Dokument offen, öffnen Neu, Öffnen, eine Vorlage, eine zuletzt verwendete Datei oder eine auf das Fenster gezogene Datei ein neues Fenster. Ein leeres, unverändertes Fenster wird dagegen wiederverwendet. Auch ein Doppelklick auf eine Datei im Explorer, während Publitor läuft, öffnet sie in einem leeren oder neuen Fenster.</p>
+<ul>
+  <li><i>Ansicht › Fenster wechseln</i> listet alle offenen Fenster; <i>Neues Fenster</i> öffnet ein leeres.</li>
+  <li><kbd>Strg</kbd>+<kbd>F6</kbd> wechselt zum nächsten Fenster, <kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>F6</kbd> zum vorherigen.</li>
+  <li>Objekte lassen sich mit <kbd>Strg</kbd>+<kbd>C</kbd> und <kbd>Strg</kbd>+<kbd>V</kbd> zwischen Fenstern kopieren, Bilder eingeschlossen.</li>
+  <li>Jedes Fenster fragt beim Schließen nach dem Speichern und wird für sich gesichert und wiederhergestellt.</li>
+</ul>
+</section>
+
+<section id="updates" data-group="Mehr">
+<h1>Installation und automatische Updates</h1>
+<h2>Installation</h2>
+<p>Publitor gibt es als Windows-Installer <code>Publitor-Setup-<i>Version</i>.exe</code> auf der Release-Seite des Projekts bei GitHub (<code>github.com/DubstechCMS/pub-editor/releases</code>). Der Installer fragt nach dem Installationsordner, legt eine Verknüpfung auf dem Desktop an und verbindet <code>.pub</code>- und <code>.pbe</code>-Dateien mit Publitor.</p>
+<p>Da das Programm noch nicht signiert ist, zeigt Windows beim ersten Start eventuell „Der Computer wurde durch Windows geschützt“. Klicken Sie dann auf <i>Weitere Informationen</i> und <i>Trotzdem ausführen</i>.</p>
+<h2>Automatische Updates</h2>
+<p>Einige Sekunden nach dem Start fragt Publitor bei GitHub nach, ob es eine neuere Version gibt. Wenn ja, erscheint die Frage <i>Jetzt aktualisieren</i> oder <i>Später</i>. Das Update wird heruntergeladen (der Fortschritt erscheint in der Taskleiste) und danach entweder sofort mit <i>Neu starten</i> oder beim nächsten Schließen des Programms installiert. Ihre Arbeit bleibt erhalten.</p>
+<p><i>Datei › Nach Updates suchen</i> prüft jederzeit von Hand.</p>
+<h2>Internet</h2>
+<p>Publitor arbeitet ohne Internet. Eine Verbindung braucht es nur für die Suche nach Updates und für <i>Alle Google Fonts herunterladen</i>.</p>
+</section>
+
+<section id="tastenkuerzel" data-group="Mehr">
+<h1>Tastenkürzel</h1>
+<p>Diese Liste wird direkt aus dem Programm erzeugt und zeigt die Tasten, die Publitor kennt. „Strg“ ist die Steuerungstaste, „Umschalt“ die Hochstelltaste.</p>
+<div id="shortcut-table"><p class="muted">Die Liste erscheint, wenn die Hilfe in Publitor geöffnet wird (<kbd>F1</kbd>).</p></div>
+<p>Während Sie in einem Textfeld schreiben, gelten zusätzlich die üblichen Tasten zum Bearbeiten von Text, z. B. <kbd>Strg</kbd>+<kbd>Z</kbd> zum Rückgängigmachen der letzten Eingabe.</p>
+</section>
+
+<section id="ueber" data-group="Mehr">
+<h1>Über Publitor und Lizenzen</h1>
+<p>Publitor ist kostenlos. Quellcode, Fehlermeldungen und neue Versionen: <code>github.com/DubstechCMS/pub-editor</code>. Die Versionsnummer steht unter <i>Datei › Über Publitor</i>.</p>
+<ul>
+  <li><b>Publitor</b> steht unter der PolyForm Shield License 1.0.0: Sie dürfen das Programm kostenlos nutzen, weitergeben und verändern, auch in Ihrer Firma oder Ihrem Verein. Nicht erlaubt ist, Publitor oder eine veränderte Fassung als konkurrierendes Produkt anzubieten oder zu verkaufen. Maßgeblich ist der Lizenztext.</li>
+  <li><b>libmspub</b> (Einlesen von <code>.pub</code>-Dateien): Mozilla Public License 2.0</li>
+  <li><b>Mitgelieferte Schriften</b> (Google Fonts): SIL Open Font License, Apache License 2.0 bzw. Ubuntu Font Licence; die Lizenztexte liegen den Schriften bei.</li>
+  <li><b>Synonyme</b>: OpenThesaurus (© Daniel Naber), GNU Lesser General Public License 2.1 oder später</li>
+  <li><b>Silbentrennung</b>: deutsche Trennmuster aus hyph-utf8 (Deutschsprachige Trennmustermannschaft), MIT-Lizenz</li>
+  <li>Electron und weitere Bibliotheken behalten ihre eigenen Lizenzen.</li>
+</ul>
+<p>Publitor steht in keiner Verbindung zu Microsoft. „Microsoft“ und „Publisher“ sind Marken der Microsoft Corporation und werden nur genannt, um zu beschreiben, welche Dateien das Programm öffnet. Es wird kein Code von Microsoft verwendet.</p>
+</section>
+
+</main>
+<script src="help.js"></script>
+</body>
+</html>
