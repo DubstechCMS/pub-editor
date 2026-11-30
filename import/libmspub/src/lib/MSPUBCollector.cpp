@@ -472,6 +472,11 @@ void MSPUBCollector::setShapePictureBrightness(unsigned seqNum,
   m_shapeInfosBySeqNum[seqNum].m_pictureBrightness = brightness;
 }
 
+void MSPUBCollector::setShapeLineStyle(unsigned seqNum, unsigned lineStyle)
+{
+  m_shapeInfosBySeqNum[seqNum].m_lineStyle = lineStyle;
+}
+
 void MSPUBCollector::setShapePictureContrast(unsigned seqNum,
                                              int contrast)
 {
@@ -985,6 +990,11 @@ std::function<void(void)> MSPUBCollector::paintShape(const ShapeInfo &info, cons
       }
       // TODO: Emulate shadows that don't conform
       // to LibreOffice's range of possible shadows.
+    }
+    if (bool(info.m_lineStyle) && info.m_lineStyle.get() >= 1 && info.m_lineStyle.get() <= 4)
+    {
+      static const char *const lineStyles[] = { "double", "thick-thin", "thin-thick", "triple" };
+      graphicsProps.insert("pub:line-style", lineStyles[info.m_lineStyle.get() - 1]);
     }
     m_painter->setStyle(graphicsProps);
 

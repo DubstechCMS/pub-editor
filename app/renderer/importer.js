@@ -255,8 +255,17 @@
     return n <= 24 ? 'stealth' : 'open';
   }
 
+  // Compound lines (pub:line-style from our libmspub, OfficeArt lineStyle):
+  // the editor draws double and triple lines; thick-thin and thin-thick
+  // become double lines.
+  function compoundOf(st) {
+    const v = st['pub:line-style'];
+    return v === 'triple' ? 'triple' : v ? 'double' : undefined;
+  }
+
   function lineEndsOf(st, dash) {
     const out = {};
+    if (st['draw:stroke'] !== 'none' && compoundOf(st)) out.compound = compoundOf(st);
     const cap = st['svg:stroke-linecap'];
     if (cap === 'round' && dash !== 'rounddot') out.cap = 'round';
     else if (cap === 'square') out.cap = 'square';
@@ -296,7 +305,9 @@
   // text CSS, the shadow as o.shadow. Gradient fills are drawn by the editor (fill2).
   function wordArtOf(p) {
     if (!p['pub:wordart']) return null;
-    const wa = { shape: p['pub:wordart'], fill: p['pub:wordart-fill'] || '#000000' };
+    // Publisher stretches WordArt text to fill its frame in both directions,
+    // also for the plain shape (fit: drawn like the other shapes, as SVG).
+    const wa = { shape: p['pub:wordart'], fill: p['pub:wordart-fill'] || '#000000', fit: true };
     if (p['pub:wordart-fill2']) wa.fill2 = p['pub:wordart-fill2'];
     if (p['pub:wordart-stroke']) { wa.stroke = p['pub:wordart-stroke']; wa.strokeWidth = len(p['pub:wordart-stroke-width'], 0.75); }
     if (p['pub:wordart-shadow']) {
@@ -431,6 +442,7 @@
             strokeWidth: len(style['svg:stroke-width'], 0.75) || 0.75, opacity: 1,
             ...(dashOf(style) ? { dash: dashOf(style) } : {}),
             ...(style['draw:stroke'] !== 'none' && dashOf(style) ? lineEndsOf(style, dashOf(style)) : {}),
+            ...(style['draw:stroke'] !== 'none' && compoundOf(style) ? { compound: compoundOf(style) } : {}),
             ...effectsOf(style),
           });
           break;
