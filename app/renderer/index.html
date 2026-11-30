@@ -212,9 +212,13 @@
           <label class="color wide" title="Linienfarbe"><i class="ic ic-line"></i>Linienfarbe<input type="color" id="line-color2" value="#000000"></label>
           <div class="row">
             <select id="line-width" title="Linienstärke"><option value="">Stärke</option><option value="0.5">½ pt</option><option value="0.75">¾ pt</option><option value="1">1 pt</option><option value="1.5">1½ pt</option><option value="2.25">2¼ pt</option><option value="3">3 pt</option><option value="4.5">4½ pt</option><option value="6">6 pt</option></select>
-            <select id="line-dash" title="Strichart"><option value="">Strichart</option><option value="solid">durchgezogen</option><option value="dash">gestrichelt</option><option value="dot">gepunktet</option><option value="dashdot">Strich-Punkt</option></select>
+            <button data-cmd="lv-dash-menu" title="Strichart: gestrichelt, gepunktet, Doppel- und Dreifachlinie, Linienenden"><i class="ic ic-dash"></i><span class="cl">Strichart</span> ▾</button>
           </div>
-          <button data-cmd="no-line" title="Keine Linie">Keine<span class="cl"> Linie</span></button>
+          <div class="row">
+            <button data-cmd="no-line" title="Keine Linie">Keine<span class="cl"> Linie</span></button>
+            <button data-cmd="lv-arrow-menu" title="Pfeilspitzen am Anfang und Ende der Linie"><i class="ic ic-arrows"></i><span class="cl">Pfeile</span> ▾</button>
+            <button data-cmd="lv-borderart" title="Rahmenart: Zierrahmen um Textfeld, Form oder Bild (z. B. für Urkunden)"><i class="ic ic-borderart"></i><span class="cl">Rahmenart …</span></button>
+          </div>
         </div>
         <label>Rahmen und Linie</label>
       </div>
@@ -477,12 +481,24 @@
           <button class="big" data-cmd="zoom-page"><i class="ic ic-zoompage"></i><span>Ganze<br>Seite</span></button>
           <button class="big" data-cmd="zoom-width"><i class="ic ic-zoomwidth"></i><span>Seiten-<br>breite</span></button>
           <button class="big" data-cmd="zoom-100"><i class="ic ic-zoom100"></i><span>100 %</span></button>
+          <div class="col">
+            <select id="lv-zoom" title="Zoomstufe wählen"><option value="">Zoom …</option><option value="page">Ganze Seite</option><option value="width">Seitenbreite</option><option value="sel">Ausgewählte Objekte</option><option value="50">50 %</option><option value="75">75 %</option><option value="100">100 %</option><option value="150">150 %</option><option value="200">200 %</option><option value="400">400 %</option></select>
+            <button data-cmd="lv-zoom-sel" title="Auf die markierten Objekte zoomen"><i class="ic ic-zoomsel"></i>Ausgewählte Objekte</button>
+          </div>
         </div>
         <label>Zoom</label>
       </div>
       <div class="group">
         <div class="row">
+          <button class="big" data-cmd="lv-goto" title="Gehe zu Seite (Strg+G)"><i class="ic ic-goto"></i><span>Gehe zu<br>Seite</span></button>
+          <button class="big" data-cmd="lv-spread" title="Zwei-Seiten-Ansicht: Seite 1 einzeln, dann 2|3, 4|5 … nebeneinander wie in einer Broschüre"><i class="ic ic-spread"></i><span>Zwei-Seiten-<br>Ansicht</span></button>
+        </div>
+        <label>Seiten</label>
+      </div>
+      <div class="group">
+        <div class="row">
           <button class="big" data-cmd="toggle-rulers"><i class="ic ic-ruler"></i><span>Lineale</span></button>
+          <button class="big" data-cmd="lv-guides" title="Linealführungslinien an genauen Positionen setzen, anzeigen und löschen (werden nicht gedruckt)"><i class="ic ic-guides"></i><span>Führungs-<br>linien …</span></button>
         </div>
         <label>Anzeigen</label>
       </div>
