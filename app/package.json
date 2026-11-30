@@ -2,7 +2,16 @@
   "name": "pub-editor",
   "productName": "Publitor",
   "version": "1.8.0",
-  "description": "Kostenloses DTP-Programm, das .pub-Dateien öffnet und bearbeitet",
+  "description": "Kostenloses Layoutprogramm (DTP), das .pub-Dateien öffnet und bearbeitet",
+  "author": "DubstechCMS",
+  "homepage": "https://github.com/DubstechCMS/pub-editor",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/DubstechCMS/pub-editor.git"
+  },
+  "bugs": {
+    "url": "https://github.com/DubstechCMS/pub-editor/issues"
+  },
   "main": "main.js",
   "scripts": {
     "start": "electron .",
