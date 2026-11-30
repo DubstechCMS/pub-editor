@@ -317,3 +317,19 @@ body.merge-preview .obj.table .content .field, #print-root .obj.table .field { b
 .obj.table > svg.tlines line.tgrid { stroke: #9bb7d8; stroke-width: 1px; stroke-dasharray: 3 3; }
 .page:not(.interactive) .obj.table > svg.tlines line.tgrid, body.hide-guides .obj.table > svg.tlines line.tgrid { display: none; }
 .page.interactive .obj.table > .cell.tsel { box-shadow: inset 0 0 0 999px rgba(43,123,214,.22); }
+/* effects (1.5): shape gallery, WordArt, shadow and fill effect dialogs */
+#fx-shape-menu { position: fixed; z-index: 60; background: #fff; border: 1px solid #bbb; box-shadow: 0 4px 14px rgba(0,0,0,.2); padding: 4px 8px 8px; max-height: calc(100vh - 160px); overflow-y: auto; width: 290px; }
+#fx-shape-menu[hidden] { display: none; }
+#fx-shape-menu .fx-menu-title { font-weight: 600; font-size: 12px; padding: 4px 0 2px; }
+#fx-shape-menu .fx-menu-cat { font-size: 11px; color: #555; background: #f1f1f1; margin: 6px -8px 3px; padding: 2px 8px; }
+#fx-shape-menu .fx-menu-grid { display: grid; grid-template-columns: repeat(9, 30px); gap: 1px; }
+#fx-shape-menu button { width: 30px; height: 30px; border: 1px solid transparent; background: none; cursor: pointer; padding: 2px; }
+#fx-shape-menu button:hover { background: var(--accent-hover); border-color: #a9c1dc; }
+#dialog .body { max-height: calc(100vh - 150px); overflow-y: auto; }
+#dialog .body .wa-dlg textarea { font: inherit; width: 250px; border: 1px solid #bbb; padding: 3px 5px; resize: vertical; }
+#dialog .body .wa-preview { margin-top: 10px; border: 1px solid #ddd; background: #fff; width: 320px; height: 110px; overflow: hidden; }
+#dialog .body .wa-preview svg { display: block; overflow: visible; }
+#dialog .body .fx-fill-preview { margin-top: 10px; height: 46px; border: 1px solid #ccc; background-color: #fff; }
+#ribbon select.fx-shadow { width: 112px; }
+#wa-shape { width: 170px; }
+.obj.text.wordart-svg > svg.wordart { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }

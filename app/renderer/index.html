@@ -28,6 +28,7 @@
     <button class="tab" data-tab="view">Ansicht</button>
     <button class="tab" data-tab="format">Format</button>
     <button class="tab ctx-tab" data-tab="table" id="table-tab" hidden>Tabellenlayout</button>
+    <button class="tab ctx-tab" data-tab="wordart" id="wordart-tab" hidden>WordArt</button>
   </nav>
 
   <section id="ribbon">
@@ -186,8 +187,15 @@
           <button class="big" data-cmd="tool-rect"><i class="ic ic-rect"></i><span>Rechteck</span></button>
           <button class="big" data-cmd="tool-ellipse"><i class="ic ic-ellipse"></i><span>Ellipse</span></button>
           <button class="big" data-cmd="tool-line"><i class="ic ic-lineshape"></i><span>Linie</span></button>
+          <button class="big" data-cmd="shapes-menu" title="Sterne, Banner, Blockpfeile, Legenden, Klammern, Flussdiagramm"><i class="ic ic-shapes"></i><span>Weitere<br>Formen</span></button>
         </div>
         <label>Formen</label>
+      </div>
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="insert-wordart" title="Text mit Form, Kontur und Schatten einfügen"><i class="ic ic-wordart"></i><span>WordArt</span></button>
+        </div>
+        <label>WordArt</label>
       </div>
     </div>
 
@@ -236,6 +244,14 @@
         <label>Anordnen</label>
       </div>
       <div class="group">
+        <div class="col">
+          <select class="fx-shadow" id="fx-shadow" title="Schatten für das markierte Objekt"></select>
+          <button data-cmd="fx-fill-effects" title="Fülleffekte: Farbverlauf und Transparenz"><i class="ic ic-filleffect"></i><span class="cl">Fülleffekte …</span></button>
+          <button data-cmd="fx-change-shape" title="AutoForm ändern: andere Form, gleiche Größe und Farben"><i class="ic ic-chshape"></i><span class="cl">AutoForm ändern</span></button>
+        </div>
+        <label>Effekte</label>
+      </div>
+      <div class="group">
         <div class="row">
           <button class="big" data-cmd="replace-image"><i class="ic ic-image"></i><span>Bild<br>ersetzen</span></button>
           <button class="big" data-cmd="crop-image"><i class="ic ic-crop"></i><span>Zuschneiden</span></button>
@@ -257,6 +273,45 @@
           </div>
         </div>
         <label>Anpassen</label>
+      </div>
+    </div>
+
+    <div class="panel" data-panel="wordart">
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="wa-edit" title="Text, Schrift und Form der WordArt bearbeiten"><i class="ic ic-wordart"></i><span>Text<br>bearbeiten</span></button>
+        </div>
+        <label>Text</label>
+      </div>
+      <div class="group">
+        <div class="col">
+          <select id="wa-shape" title="Form der WordArt (Textform)"></select>
+        </div>
+        <label>Form</label>
+      </div>
+      <div class="group">
+        <div class="col">
+          <div class="row">
+            <label class="color wide" title="Füllfarbe des Textes"><i class="ic ic-fill"></i>Füllung<input type="color" id="wa-fill" value="#1f4e79"></label>
+            <label class="color wide" title="Zweite Farbe für einen Farbverlauf"><i class="ic ic-filleffect"></i>Verlauf<input type="color" id="wa-fill2" value="#ffcc00"></label>
+          </div>
+          <button data-cmd="wa-no-gradient" title="Farbverlauf entfernen">Kein Verlauf</button>
+        </div>
+        <label>Füllung</label>
+      </div>
+      <div class="group">
+        <div class="col">
+          <label class="color wide" title="Konturfarbe"><i class="ic ic-line"></i>Kontur<input type="color" id="wa-stroke" value="#000000"></label>
+          <select id="wa-sw" title="Konturstärke"><option value="0">Keine Kontur</option><option value="0.5">½ pt</option><option value="0.75">¾ pt</option><option value="1">1 pt</option><option value="1.5">1½ pt</option><option value="2.25">2¼ pt</option><option value="3">3 pt</option><option value="4.5">4½ pt</option></select>
+        </div>
+        <label>Kontur</label>
+      </div>
+      <div class="group">
+        <div class="col">
+          <select class="fx-shadow" title="Schatten der WordArt"></select>
+          <button data-cmd="wa-tab-shadow-off" title="Schatten entfernen">Kein Schatten</button>
+        </div>
+        <label>Schatten</label>
       </div>
     </div>
 
