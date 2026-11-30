@@ -1180,12 +1180,19 @@
     if (o && o.type === 'table') { finishCellEdit(o); return; }
     const d = objEl(id);
     state.editing = null;
+    const fresh = state.obFresh;
+    state.obFresh = null;
     if (o && d) {
       const c = $('.content', d);
       c.contentEditable = 'false';
       d.classList.remove('editing');
       const html = placeholderHtml(c);
-      if (flowCommit(o, html)) { /* linked text box */ } else if (html !== state.editStart) {
+      if (fresh && fresh.id === id && !hasText(html)) {
+        // F2 / double click on a shape and nothing typed: the shape stays without text
+        delete o.html;
+        if (fresh.valign === undefined) delete o.valign;
+        d.replaceWith(renderObj(o, state.doc.assets));
+      } else if (flowCommit(o, html)) { /* linked text box */ } else if (html !== state.editStart) {
         state.undo.push(state.editSnap);
         state.redo = [];
         o.html = html;
@@ -4879,6 +4886,7 @@
     if (!m) {
       m = el('div', null, document.body); m.id = 'fx-shape-menu';
       document.addEventListener('mousedown', (e) => { if (!e.target.closest('#fx-shape-menu') && !e.target.closest('[data-cmd="shapes-menu"], [data-cmd="fx-change-shape"]')) m.hidden = true; });
+      window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !m.hidden) { m.hidden = true; e.stopPropagation(); } }, true);
     }
     m.innerHTML = '';
     el('div', 'fx-menu-title', m).textContent = change ? 'AutoForm ändern' : 'Formen einfügen';
@@ -4905,7 +4913,7 @@
     m.hidden = false;
     const r = btn.getBoundingClientRect();
     m.style.left = Math.max(4, Math.min(r.left, innerWidth - m.offsetWidth - 4)) + 'px';
-    m.style.top = r.bottom + 2 + 'px';
+    m.style.top = Math.max(4, Math.min(r.bottom + 2, innerHeight - m.offsetHeight - 4)) + 'px';
   }
 
   // "AutoForm ändern": new outline, same box, colours, line and effects.
@@ -8587,6 +8595,10 @@
     const r = btn.getBoundingClientRect();
     m.style.left = Math.min(r.left, window.innerWidth - 260) + 'px';
     m.style.top = r.bottom + 2 + 'px';
+    window.addEventListener('keydown', function esc(e) {
+      if (e.key === 'Escape' && m.isConnected) { e.stopPropagation(); m.remove(); }
+      if (!m.isConnected) window.removeEventListener('keydown', esc, true);
+    }, true);
     setTimeout(() => document.addEventListener('mousedown', function off(e) {
       if (e.target.closest('#scheme-menu')) return;
       m.remove(); document.removeEventListener('mousedown', off, true);
@@ -9562,7 +9574,8 @@
     if (!obIsShapeText(o) || state.editing === o.id) return;
     if (state.editing) finishEditing();
     const snap = snapshot();
-    if (typeof o.html !== 'string') {
+    const fresh = typeof o.html !== 'string' ? { id: o.id, valign: o.valign } : null;
+    if (fresh) {
       o.html = OB_DEFAULT_TEXT;
       if (!o.valign) o.valign = 'middle';
       const old = objEl(o.id);
@@ -9570,6 +9583,7 @@
     }
     startEditing(o, ev);
     state.editSnap = snap;
+    state.obFresh = fresh;
     if (ev && !$('.content', objEl(o.id)).contains(getSelection().anchorNode)) {
       const c = $('.content', objEl(o.id)), r = document.createRange();
       r.selectNodeContents(c); r.collapse(false);

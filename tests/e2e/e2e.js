@@ -23,8 +23,9 @@ app.on('browser-window-created', (_e, win) => {
 
 const scenarios = [];
 const scenario = (name, fn) => scenarios.push({ name, fn });
-for (const f of fs.readdirSync(path.join(__dirname, 'scenarios')).sort()) {
-  if (f.endsWith('.js')) require(path.join(__dirname, 'scenarios', f))(scenario, { OUT, PUB_DIR, L });
+// E2E_EXTRA: another folder with scenario files (e.g. local experiments)
+for (const dir of [path.join(__dirname, 'scenarios'), process.env.E2E_EXTRA].filter(Boolean)) {
+  for (const f of fs.readdirSync(dir).sort()) if (f.endsWith('.js')) require(path.join(dir, f))(scenario, { OUT, PUB_DIR, L });
 }
 
 // A fresh editor in the first window: reload it (no recovery copies left).
