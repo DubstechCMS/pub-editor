@@ -9,7 +9,7 @@
 // process (require) and the renderer. In the renderer, PubAssets also keeps a
 // registry that hands out blob: URLs for the DOM instead of data URLs, and a
 // smaller copy for the screen when a picture is far larger than any screen
-// needs. Print and PDF use the full-size picture.
+// needs (and a small one for thumbnails). Print and PDF use the full size.
 (function (root, factory) {
   const m = factory();
   if (typeof module === 'object' && module.exports) module.exports = m;
@@ -122,13 +122,17 @@
 
   // ---------- renderer registry ----------
 
-  const DISP_MAX = 2560; // longest side of the screen copy, in pixels
-  const reg = new Map(); // id -> { data, mime, full, disp, w, h, busy }
+  // Longest side of the smaller copies, in pixels: 'screen' for the page
+  // being edited, 'thumb' for page thumbnails and previews. Pictures that are
+  // not larger than that are shown as they are.
+  const TIERS = { screen: 2048, thumb: 320 };
+  const reg = new Map(); // id -> { data, mime, blob, full, copies: { tier: url }, w, h, busy: { tier } }
   const listeners = [];
   const queue = [];
   let running = false;
 
   const mimeOf = (data) => { const m = /^data:([^;,]+)/i.exec(data || ''); return m ? m[1].toLowerCase() : ''; };
+  const scalable = (e) => /^image\/(jpe?g|png|webp|bmp)$/.test(e.mime) && typeof createImageBitmap === 'function';
 
   function blobOf(data) {
     const comma = data.indexOf(',');
@@ -146,7 +150,7 @@
   // Register data under id (already a content id). Returns id.
   function register(id, data) {
     if (!id || typeof data !== 'string' || !data) return id;
-    if (!reg.has(id)) reg.set(id, { data, mime: mimeOf(data), full: null, disp: null, w: 0, h: 0 });
+    if (!reg.has(id)) reg.set(id, { data, mime: mimeOf(data), blob: null, full: null, copies: {}, w: 0, h: 0, busy: {} });
     return id;
   }
 
@@ -158,43 +162,48 @@
 
   function fullUrl(e) {
     if (!e.full) {
-      try { e.full = URL.createObjectURL(blobOf(e.data)); } catch (_) { e.full = e.data; }
+      try { e.blob = blobOf(e.data); e.full = URL.createObjectURL(e.blob); } catch (_) { e.full = e.data; }
     }
     return e.full;
   }
 
-  // URL for the DOM: the screen copy when there is one (print: full size).
-  function url(id, full) {
+  // URL for the DOM. tier: true = full size (print, PDF), 'thumb' = thumbnail,
+  // otherwise the screen. While a smaller copy is being made the screen gets
+  // the full picture and a thumbnail gets '' (listeners fill it in).
+  function url(id, tier) {
     const e = reg.get(id);
     if (!e) return '';
     const f = fullUrl(e);
-    if (full) return f;
-    if (e.disp) return e.disp;
-    if (!e.busy) { e.busy = true; queue.push(id); pump(); }
-    return f;
+    if (tier === true) return f;
+    const t = tier === 'thumb' ? 'thumb' : 'screen';
+    if (e.copies[t]) return e.copies[t];
+    if (!scalable(e) || !e.blob) return f;
+    if (!e.busy[t]) { e.busy[t] = true; queue.push([id, t]); pump(); }
+    return t === 'thumb' ? '' : f;
   }
 
   async function pump() {
     if (running) return;
     running = true;
     while (queue.length) {
-      const id = queue.shift();
+      const [id, t] = queue.shift();
       const e = reg.get(id);
-      if (!e || e.disp) continue;
-      try { await makeScreenCopy(e); } catch (_) { e.disp = e.full; }
-      if (e.disp !== e.full) for (const fn of listeners) { try { fn(id, e.disp); } catch (_) { /* ignore */ } }
+      if (!e || e.copies[t]) continue;
+      try { await makeCopy(e, t); } catch (_) { e.copies[t] = e.full; }
+      if (!reg.has(id)) continue;
+      for (const fn of listeners) { try { fn(id, t, e.copies[t]); } catch (_) { /* ignore */ } }
     }
     running = false;
   }
 
-  async function makeScreenCopy(e) {
-    if (!/^image\/(jpe?g|png|webp|bmp)$/.test(e.mime) || typeof createImageBitmap !== 'function') { e.disp = e.full; return; }
-    const blob = await fetch(e.full).then((r) => r.blob());
-    const bmp = await createImageBitmap(blob);
+  async function makeCopy(e, t) {
+    const max = TIERS[t];
+    if (e.w && Math.max(e.w, e.h) <= max) { e.copies[t] = e.full; return; }
+    const bmp = await createImageBitmap(e.blob);
     e.w = bmp.width; e.h = bmp.height;
     const big = Math.max(bmp.width, bmp.height);
-    if (big <= DISP_MAX) { bmp.close(); e.disp = e.full; return; }
-    const s = DISP_MAX / big;
+    if (big <= max) { bmp.close(); e.copies[t] = e.full; return; }
+    const s = max / big;
     const w = Math.max(1, Math.round(bmp.width * s)), h = Math.max(1, Math.round(bmp.height * s));
     const cv = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
     const ctx = cv.getContext('2d');
@@ -202,29 +211,30 @@
     ctx.drawImage(bmp, 0, 0, w, h);
     bmp.close();
     const type = /jpe?g/.test(e.mime) ? 'image/jpeg' : 'image/png';
-    const out = cv.convertToBlob ? await cv.convertToBlob({ type, quality: 0.92 })
-      : await new Promise((r) => cv.toBlob(r, type, 0.92));
-    e.disp = out ? URL.createObjectURL(out) : e.full;
+    const out = cv.convertToBlob ? await cv.convertToBlob({ type, quality: 0.9 })
+      : await new Promise((r) => cv.toBlob(r, type, 0.9));
+    e.copies[t] = out ? URL.createObjectURL(out) : e.full;
   }
 
   // Forget everything not in keep (a Set of ids) and free its URLs.
   function prune(keep) {
     for (const [id, e] of reg) {
       if (keep.has(id)) continue;
-      if (e.full && e.full.startsWith('blob:')) URL.revokeObjectURL(e.full);
-      if (e.disp && e.disp !== e.full && e.disp.startsWith('blob:')) URL.revokeObjectURL(e.disp);
+      const urls = new Set([e.full, ...Object.values(e.copies)]);
+      for (const u of urls) if (u && u.startsWith('blob:')) URL.revokeObjectURL(u);
+      e.blob = null;
       reg.delete(id);
     }
   }
 
-  // Wait until the screen copies asked for so far are made (tests, measurements).
+  // Wait until the copies asked for so far are made (tests, measurements).
   function idle() {
     return new Promise((resolve) => { const t = () => (running || queue.length ? setTimeout(t, 30) : resolve()); t(); });
   }
 
   Object.assign(api, {
     register, put, has, data, mime, size, url, prune, idle, ids: () => [...reg.keys()],
-    onScreenCopy: (fn) => listeners.push(fn), DISP_MAX,
+    onCopy: (fn) => listeners.push(fn), TIERS,
   });
   return api;
 }));

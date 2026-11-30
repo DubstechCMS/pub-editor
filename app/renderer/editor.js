@@ -105,20 +105,29 @@
   // Data URL of a picture (for building blocks, checks, the picture size).
   function assetData(id) { return (state.doc && state.doc.assets && state.doc.assets[id]) || PA.data(id) || ''; }
 
-  // URL to show (or print, full = true) the picture of image object o.
-  function imgUrl(o, assets, full) {
+  // Pictures drawn now are for thumbnails / previews ('thumb') or the screen.
+  let renderTier = 'screen';
+  function asThumb(fn) {
+    const old = renderTier;
+    renderTier = 'thumb';
+    try { return fn(); } finally { renderTier = old; }
+  }
+
+  // URL to show the picture of image object o (tier: see PubAssets.url).
+  function imgUrl(o, assets, tier = renderTier) {
     if (o.asset) {
       if (!PA.has(o.asset)) { const d = (assets && assets[o.asset]) || assetData(o.asset); if (d) PA.register(o.asset, d); }
-      return PA.url(o.asset, full) || '';
+      return PA.url(o.asset, tier) || '';
     }
-    if (o.src && /^data:/i.test(o.src)) return PA.url(PA.put(o.src), full);
+    if (o.src && /^data:/i.test(o.src)) return PA.url(PA.put(o.src), tier);
     return o.src || '';
   }
 
-  // A smaller screen copy of a large picture is ready: use it on screen.
-  PA.onScreenCopy((id, url) => {
-    for (const im of document.querySelectorAll(`img[data-asset="${id}"]`)) if (!im.closest('#print-root')) im.src = url;
-    for (const d of document.querySelectorAll(`.page-bg[data-asset="${id}"]`)) if (!d.closest('#print-root')) d.style.backgroundImage = `url("${url}")`;
+  // A smaller copy of a large picture is ready: use it on screen.
+  PA.onCopy((id, tier, url) => {
+    const fits = (e) => !e.closest('#print-root') && (e.dataset.tier || 'screen') === tier;
+    for (const im of document.querySelectorAll(`img[data-asset="${id}"]`)) if (fits(im)) im.src = url;
+    for (const d of document.querySelectorAll(`.page-bg[data-asset="${id}"]`)) if (fits(d)) d.style.backgroundImage = `url("${url}")`;
   });
 
   // Objects copied from another document bring their pictures along.
@@ -148,7 +157,8 @@
 
   // The document as JSON without pictures, and the pictures it uses.
   function docBody(doc) {
-    const body = JSON.stringify(doc, (k, v) => (k === 'assets' && v === doc.assets ? undefined : v));
+    const { assets, ...rest } = doc; // eslint-disable-line no-unused-vars
+    const body = JSON.stringify(rest);
     return { body, ids: PA.usedIds(body).filter((id) => assetData(id)) };
   }
 
@@ -267,8 +277,9 @@
       d.appendChild(svg);
     } else if (o.type === 'image') {
       const img = el('img', null, d);
-      if (o.asset) img.dataset.asset = o.asset;
-      img.src = imgUrl(o, assets);
+      if (o.asset) { img.dataset.asset = o.asset; if (renderTier === 'thumb') img.dataset.tier = 'thumb'; }
+      const u = imgUrl(o, assets);
+      if (u) img.src = u;
       img.draggable = false;
       placeImage(img, o);
       applyImageAdjust(img, o);
@@ -584,7 +595,7 @@
     const mini = $('.mini', t);
     mini.innerHTML = '';
     const scale = 110 / (page.w * PX);
-    const rp = renderPage(page, scale, false);
+    const rp = asThumb(() => renderPage(page, scale, false));
     fillFields(rp, previewRecord());
     fillPageNumbers(rp, i + 1, state.doc.pages.length);
     mini.appendChild(rp);
@@ -979,10 +990,12 @@
   function printFullRes(root) {
     for (const im of root.querySelectorAll('img[data-asset]')) {
       const full = PA.url(im.dataset.asset, true);
+      delete im.dataset.tier;
       if (full && im.getAttribute('src') !== full && !/^data:/.test(im.getAttribute('src') || '')) im.src = full;
     }
     for (const d of root.querySelectorAll('.page-bg[data-asset]')) {
       const full = PA.url(d.dataset.asset, true);
+      delete d.dataset.tier;
       if (full) d.style.backgroundImage = `url("${full}")`;
     }
   }
@@ -2387,7 +2400,7 @@
       const mini = el('div', 'mini', b);
       mini.style.width = pg.w * PX * scale + 'px';
       mini.style.height = pg.h * PX * scale + 'px';
-      const rp = renderPage(pg, scale, false);
+      const rp = asThumb(() => renderPage(pg, scale, false));
       fillFields(rp, null);
       mini.appendChild(rp);
       el('b', null, b).textContent = t.name;
@@ -3376,7 +3389,7 @@
       return { backgroundImage: img };
     }
     if (bg.type === 'image') {
-      const src = bg.asset ? imgUrl({ asset: bg.asset }, assets) : bg.src && /^data:/i.test(bg.src) ? imgUrl({ src: bg.src }) : bg.src;
+      const src = bg.asset ? imgUrl({ asset: bg.asset }, assets, 'screen') : bg.src && /^data:/i.test(bg.src) ? imgUrl({ src: bg.src }, null, 'screen') : bg.src;
       if (!src) return null;
       const tile = bg.mode === 'tile';
       return { backgroundImage: `url("${src.replace(/"/g, '%22')}")`, backgroundRepeat: tile ? 'repeat' : 'no-repeat',
@@ -10408,7 +10421,7 @@
       const scale = Math.min(maxW / (pg.w * PX), maxH / (pg.h * PX));
       mini.style.width = pg.w * PX * scale + 'px';
       mini.style.height = pg.h * PX * scale + 'px';
-      const rp = renderPage(pg, scale, false);
+      const rp = asThumb(() => renderPage(pg, scale, false));
       fillFields(rp, null);
       for (const f of $$('.field.company.empty', rp)) f.textContent = f.dataset.field.slice(1); // sample text in the preview
       fillPageNumbers(rp, 1, d.pages.length);
