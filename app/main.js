@@ -274,6 +274,25 @@ ipcMain.handle('check-updates', () => updater.check(win, true));
 
 ipcMain.on('set-title', (_e, t) => win && win.setTitle(t));
 
+// Publishing (1.6): building blocks are kept per computer in userData;
+// text files (address lists as CSV) are saved through a save dialog.
+const blocksFile = () => path.join(app.getPath('userData'), 'bausteine.json');
+ipcMain.handle('blocks-load', () => {
+  try { const v = JSON.parse(fs.readFileSync(blocksFile(), 'utf8')); return Array.isArray(v) ? v : []; } catch (_) { return []; }
+});
+ipcMain.handle('blocks-save', (_e, list) => {
+  fs.mkdirSync(path.dirname(blocksFile()), { recursive: true });
+  fs.writeFileSync(blocksFile() + '.tmp', JSON.stringify(list || []), 'utf8');
+  fs.renameSync(blocksFile() + '.tmp', blocksFile());
+  return true;
+});
+ipcMain.handle('save-text-as', async (_e, suggestedName, data, filterName, ext) => {
+  const r = await dialog.showSaveDialog(win, { defaultPath: suggestedName, filters: [{ name: filterName || ext, extensions: [ext] }] });
+  if (r.canceled || !r.filePath) return null;
+  fs.writeFileSync(r.filePath, data, 'utf8');
+  return r.filePath;
+});
+
 // Keep the settings folder from before the rename (recent files, backups).
 app.setPath('userData', path.join(app.getPath('appData'), 'pub-editor'));
 

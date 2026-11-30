@@ -97,7 +97,7 @@
   }
 
   function snapshot() {
-    return JSON.stringify({ pages: state.doc.pages, masters: state.doc.masters, master: state.doc.master || null, guides: state.doc.guides || null, layout: state.doc.layout || null, styles: state.doc.styles || null, meta: state.doc.meta || null });
+    return JSON.stringify({ pages: state.doc.pages, masters: state.doc.masters, master: state.doc.master || null, guides: state.doc.guides || null, layout: state.doc.layout || null, styles: state.doc.styles || null, meta: state.doc.meta || null, scheme: state.doc.scheme || null });
   }
 
   function checkpoint() {
@@ -117,6 +117,7 @@
     state.doc.layout = s.layout || undefined;
     state.doc.styles = s.styles || undefined;
     state.doc.meta = s.meta || undefined;
+    state.doc.scheme = s.scheme || undefined;
     state.page = Math.min(state.page, state.doc.pages.length - 1);
     if (state.selected && !findObj(state.selected)) state.selected = null;
     state.editing = null;
@@ -7012,6 +7013,1313 @@
     if (on) tfToggleMarks(true);
   }
   // ---------- end of text formatting ----------
+  // ---------- publishing (1.6) ----------
+  // Designprüfung, Druckerei-PDF (Beschnittzugabe, Schnittmarken), PDF-Qualität,
+  // Bausteine, Seriendruck-Katalog, Adressliste, Farb- und Schriftschemas.
+  // Model (all optional, old documents load unchanged):
+  //   doc.scheme  = { colors: name, c: [5 × '#rrggbb'], fonts: name, f: { head, body } }
+  //                 c/f are the colours and fonts the document uses now; the next
+  //                 scheme replaces exactly these (slot by slot).
+  //   doc.catalog = { mode: 'area'|'page', page, rows, cols, ml, mt, gx, gy, cw, ch, sheet, marks }
+  //                 all lengths in pt. 'area': objects inside cell 1 of the current
+  //                 page are the template, repeated in the other cells with the next
+  //                 records; 'page': the whole page is repeated on a sheet.
+  //   doc.merge.type 'list' = address list typed in the Adressliste editor.
+  // Building blocks are stored per computer (userData/bausteine.json, images as data URLs).
+
+  const PUB_MM = 72 / 25.4;
+  const mmToPt = (v) => v * PUB_MM;
+  const ptToMm = (v) => v / PUB_MM;
+  const fmtMm = (pt) => (+ptToMm(pt).toFixed(1)).toLocaleString('de-DE');
+  const RECT_D = /^\s*M\s*0(\.0+)?[ ,]0(\.0+)?\s*L\s*[\d.]+[ ,]0(\.0+)?\s*L\s*[\d.]+[ ,][\d.]+\s*L\s*0(\.0+)?[ ,][\d.]+\s*Z\s*$/i;
+
+  async function pubWideDialog(title, body, buttons, onOpen, cls = 'wide') {
+    const d = $('#dialog');
+    d.classList.add(cls);
+    try { return await dialog(title, body, buttons, onOpen); } finally { d.classList.remove(cls); }
+  }
+
+  function pubDownload(name, text, type) {
+    const a = el('a');
+    a.href = URL.createObjectURL(new Blob([text], { type }));
+    a.download = name;
+    a.click();
+  }
+
+  // Bounding box of an object on the page, rotation included.
+  function pubBox(o) {
+    const a = objAngle(o) * Math.PI / 180;
+    if (!a) return { x0: o.x, y0: o.y, x1: o.x + o.w, y1: o.y + o.h };
+    const cx = o.x + o.w / 2, cy = o.y + o.h / 2, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+    const hw = (o.w * c + o.h * s) / 2, hh = (o.w * s + o.h * c) / 2;
+    return { x0: cx - hw, y0: cy - hh, x1: cx + hw, y1: cy + hh };
+  }
+
+  const pubImgCache = new Map();
+  function pubImageSize(src) {
+    if (!src) return Promise.resolve(null);
+    if (pubImgCache.has(src)) return pubImgCache.get(src);
+    const p = new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight, img });
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+    pubImgCache.set(src, p);
+    return p;
+  }
+
+  function pubImgSrc(o) { return (state.doc.assets && state.doc.assets[o.asset]) || o.src || ''; }
+
+  // ===== 1. Designprüfung =====
+
+  const DC_MARGIN = mmToPt(4.2); // border most office printers cannot print on
+  const DC_MIN_DPI = 150;
+  const GENERIC_FONTS = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'inherit', 'initial']);
+  const CSS_ALIASES = { calibri: 'Carlito', cambria: 'Caladea', arial: 'Liberation Sans', 'times new roman': 'Liberation Serif' };
+  const dc = { open: false, auto: true, issues: [], running: false, again: false, timer: 0 };
+
+  function objFonts(o) {
+    const set = new Set();
+    for (const m of objHtml(o).matchAll(/font-family:\s*([^;"]+)/g)) {
+      const f = m[1].split(',')[0].replace(/&quot;|["']/g, '').trim();
+      if (f) set.add(f);
+    }
+    return set;
+  }
+
+  // 'ok', 'sub:<Ersatz>' or 'missing' ('ok' when the program cannot know).
+  function fontStatus(f) {
+    const l = f.toLowerCase();
+    if (GENERIC_FONTS.has(l)) return 'ok';
+    if (!api && !state.googleFonts.length) return 'ok';
+    const has = (n) => state.systemFonts.some((x) => x.toLowerCase() === n.toLowerCase()) || state.googleFonts.some((g) => g.family.toLowerCase() === n.toLowerCase());
+    if (has(f)) return 'ok';
+    const subs = window.FONT_SUBSTITUTES || {};
+    const key = Object.keys(subs).find((k) => k.toLowerCase() === l);
+    if (key && has(subs[key])) return 'sub:' + subs[key];
+    if (CSS_ALIASES[l] && has(CSS_ALIASES[l])) return 'sub:' + CSS_ALIASES[l];
+    return 'missing';
+  }
+
+  function solidColor(c) {
+    if (!c || c === 'none' || c === 'transparent') return false;
+    const m = /rgba\([^)]*,\s*([\d.]+)\s*\)/.exec(c);
+    return !(m && +m[1] < 1);
+  }
+
+  // Does o hide everything behind its box?
+  function opaqueBox(o) {
+    if (objAngle(o) || (o.opacity !== undefined && o.opacity < 1)) return false;
+    if (o.fillFx && (o.fillFx.transp > 0 || (o.fillFx.stops || []).some((s) => s[2] !== undefined && s[2] < 1))) return false;
+    if (o.type === 'shape') return solidColor(o.fill) && RECT_D.test(o.d || '');
+    if (o.type === 'text') return !o.wordart && solidColor(o.fill);
+    if (o.type === 'table') return solidColor(o.fill);
+    if (o.type === 'image') return /^data:image\/jpe?g/i.test(pubImgSrc(o)) && !(o.adjust && o.adjust.opacity < 1);
+    return false;
+  }
+
+  function dcLabel(o) {
+    if (o.type === 'text') {
+      const t = plainText(objHtml(o)).slice(0, 28);
+      return o.wordart ? `WordArt „${t}“` : t ? `Textfeld „${t}${t.length >= 28 ? '…' : ''}“` : 'Textfeld';
+    }
+    return { image: 'Bild', table: 'Tabelle', shape: 'Form' }[o.type] || 'Objekt';
+  }
+
+  // Render a page off screen to measure text overflow like markOverflow().
+  function dcOverflowIds(page) {
+    let host = $('#dc-host');
+    if (!host) { host = el('div', null, document.body); host.id = 'dc-host'; }
+    host.innerHTML = '';
+    const rec = previewRecord();
+    const pg = renderPage(page, 1, false);
+    fillFields(pg, rec);
+    host.appendChild(pg);
+    layoutFlow(pg, rec);
+    layoutTabs(pg);
+    const out = new Set();
+    for (const d of $$('.obj.text', pg)) {
+      if (d.classList.contains('from-master') || d.classList.contains('chain-next')) continue;
+      const o = findObj(d.dataset.id), c = $('.content', d);
+      if (!o || !c || o.wordart || !page.objects.includes(o)) continue;
+      const pad = o.pad || [3.6, 3.6, 3.6, 3.6];
+      if (c.scrollHeight > (o.h - pad[0] - pad[2]) * PX + 2) out.add(o.id);
+    }
+    host.innerHTML = '';
+    return out;
+  }
+
+  async function designCheck() {
+    if (!state.doc) return [];
+    if (state.editing) finishEditing();
+    const issues = [];
+    const add = (sev, page, o, text) => issues.push({ sev, page, id: o ? o.id : null, text });
+    const pages = state.doc.pages.map((p, i) => ({ page: p, key: i }));
+    if (state.doc.master && state.doc.master.objects.length) {
+      const m = state.doc.master;
+      m.w = state.doc.pages[0].w; m.h = state.doc.pages[0].h;
+      pages.push({ page: m, key: 'master' });
+    }
+    const prev = flowPrevMap();
+    const fontUse = new Map();
+    for (const { page, key } of pages) {
+      const over = dcOverflowIds(page);
+      page.objects.forEach((o, i) => {
+        const b = pubBox(o);
+        const W = page.w, H = page.h;
+        // text that does not fit
+        if (over.has(o.id)) add('error', key, o, isChained(o) ? 'Der Text passt nicht in die verknüpften Textfelder.' : 'Der Text passt nicht in das Textfeld (Überlauf).');
+        // position on the page
+        if (b.x1 <= 0 || b.y1 <= 0 || b.x0 >= W || b.y0 >= H) add('warn', key, o, `${dcLabel(o)} liegt ganz außerhalb der Seite und wird nicht gedruckt.`);
+        else if (b.x0 < -1 || b.y0 < -1 || b.x1 > W + 1 || b.y1 > H + 1) add('info', key, o, `${dcLabel(o)} ragt über den Seitenrand und wird dort abgeschnitten.`);
+        else {
+          const d = Math.min(b.x0, b.y0, W - b.x1, H - b.y1);
+          if (d > 0.75 && d < DC_MARGIN) add('info', key, o, `${dcLabel(o)} liegt im nicht bedruckbaren Rand (unter ${fmtMm(DC_MARGIN)} mm) vieler Bürodrucker.`);
+        }
+        // empty text boxes
+        if (o.type === 'text' && !o.wordart && !prev.has(o.id) && !solidColor(o.fill) && !(o.stroke && o.stroke !== 'none' && o.strokeWidth)
+          && !plainText(o.html) && !/data-field=/.test(o.html || '')) add('info', key, o, 'Leeres Textfeld.');
+        // linked text boxes
+        if (o.type === 'text' && o.next) {
+          const n = findObj(o.next);
+          if (!n) add('error', key, o, 'Die Verknüpfung zeigt auf ein Textfeld, das es nicht mehr gibt.');
+          else if (n.type !== 'text') add('error', key, o, 'Die Verknüpfung zeigt auf ein Objekt, das kein Textfeld ist.');
+          else {
+            const seen = new Set([o]);
+            for (let cur = n; cur; cur = cur.next && findObj(cur.next)) {
+              if (seen.has(cur)) { add('error', key, o, 'Die verknüpften Textfelder bilden einen Kreis.'); break; }
+              seen.add(cur);
+            }
+            if (n.html && plainText(n.html) && prev.get(n.id) === o) add('warn', key, n, 'Folgefeld einer Verknüpfung hat eigenen Text, der nicht angezeigt wird.');
+          }
+        }
+        // fonts
+        if (o.type === 'text' || o.type === 'table') for (const f of objFonts(o)) {
+          if (!fontUse.has(f)) fontUse.set(f, { key, o, n: 0 });
+          fontUse.get(f).n++;
+        }
+        // hidden behind other objects
+        for (let j = i + 1; j < page.objects.length; j++) {
+          const t = page.objects[j];
+          if (!opaqueBox(t) || t.group && t.group === o.group && o.type === 'text') continue;
+          if (b.x0 >= t.x - 0.5 && b.y0 >= t.y - 0.5 && b.x1 <= t.x + t.w + 0.5 && b.y1 <= t.y + t.h + 0.5) {
+            add('warn', key, o, `${dcLabel(o)} ist vollständig von ${dcLabel(t)} verdeckt.`);
+            break;
+          }
+        }
+      });
+      // image resolution
+      for (const o of page.objects) {
+        if (o.type !== 'image') continue;
+        const src = pubImgSrc(o);
+        if (!src || /^data:image\/svg/i.test(src)) continue;
+        const sz = await pubImageSize(src);
+        if (!sz || !sz.w) continue;
+        const c = o.crop || { l: 0, t: 0, r: 0, b: 0 };
+        const rot = o.rot === 90 || o.rot === 270;
+        const wIn = (rot ? o.h : o.w) / (1 - c.l - c.r) / 72, hIn = (rot ? o.w : o.h) / (1 - c.t - c.b) / 72;
+        const dpi = Math.round(Math.min(sz.w / wIn, sz.h / hIn));
+        if (dpi < DC_MIN_DPI) add('warn', key, o, `Bild hat in dieser Größe nur ${dpi} dpi (empfohlen mindestens ${DC_MIN_DPI} dpi) und kann unscharf gedruckt werden.`);
+      }
+    }
+    for (const [f, u] of fontUse) {
+      const st = fontStatus(f);
+      if (st === 'missing') add('error', u.key, u.o, `Schrift „${f}“ ist nicht installiert (${u.n}× verwendet) und wird durch eine Standardschrift ersetzt.`);
+      else if (st.startsWith('sub:')) add('info', u.key, u.o, `Schrift „${f}“ ist nicht installiert und wird durch „${st.slice(4)}“ ersetzt (${u.n}× verwendet).`);
+    }
+    const order = { error: 0, warn: 1, info: 2 };
+    const pk = (k) => (k === 'master' ? -1 : k);
+    issues.sort((a, b) => order[a.sev] - order[b.sev] || pk(a.page) - pk(b.page));
+    return issues;
+  }
+
+  function dcPanel() {
+    let p = $('#dc-panel');
+    if (p) return p;
+    p = el('div', null, document.body);
+    p.id = 'dc-panel';
+    p.hidden = true;
+    p.innerHTML = `<div class="dc-head"><b>Designprüfung</b><button data-dc="close" title="Schließen">&times;</button></div>
+      <div class="dc-bar"><button data-dc="run" class="primary">Erneut prüfen</button><label class="check" title="Nach jeder Änderung neu prüfen"><input type="checkbox" id="dc-auto" checked> Automatisch</label></div>
+      <div id="dc-sum"></div><div id="dc-list"></div>`;
+    p.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-dc]');
+      if (!b) return;
+      if (b.dataset.dc === 'close') { dc.open = false; p.hidden = true; }
+      if (b.dataset.dc === 'run') dcRun();
+      if (b.dataset.dc === 'go') dcGoTo(dc.issues[+b.dataset.i]);
+    });
+    $('#dc-auto', p).addEventListener('change', (e) => { dc.auto = e.target.checked; if (dc.auto) dcRun(); });
+    return p;
+  }
+
+  async function dcRun() {
+    if (dc.running) { dc.again = true; return; }
+    dc.running = true;
+    try {
+      dc.issues = await designCheck();
+    } finally { dc.running = false; }
+    dcShow();
+    if (dc.again) { dc.again = false; dcRun(); }
+  }
+
+  function dcShow() {
+    const p = dcPanel();
+    const n = (s) => dc.issues.filter((i) => i.sev === s).length;
+    $('#dc-sum', p).innerHTML = dc.issues.length
+      ? `${n('error')} Fehler · ${n('warn')} Warnungen · ${n('info')} Hinweise`
+      : '<span class="dc-ok">✓ Keine Probleme gefunden.</span>';
+    const icon = { error: '⛔', warn: '⚠', info: 'ℹ' };
+    $('#dc-list', p).innerHTML = dc.issues.map((it, i) => `<div class="dc-item ${it.sev}"><span class="dc-ic">${icon[it.sev]}</span>
+      <span class="dc-text">${escHtml(it.text)}<small>${it.page === 'master' ? 'Masterseite' : 'Seite ' + (it.page + 1)}</small></span>
+      ${it.id ? `<button data-dc="go" data-i="${i}">Gehe zu</button>` : ''}</div>`).join('');
+  }
+
+  function dcGoTo(it) {
+    if (!it) return;
+    const master = it.page === 'master';
+    if (master !== !!state.editMaster) toggleMaster();
+    if (!master && it.page !== state.page) gotoPage(it.page);
+    if (it.id && findObj(it.id)) {
+      setSelection([it.id]);
+      const d = objEl(it.id);
+      if (d) d.scrollIntoView({ block: 'center', inline: 'center' });
+    }
+  }
+
+  function openDesignCheck() {
+    hideBackstage();
+    const p = dcPanel();
+    dc.open = true;
+    p.hidden = false;
+    $('#dc-sum', p).textContent = 'Wird geprüft …';
+    dcRun();
+  }
+
+  // ===== 2. Druckerei-PDF and PDF quality =====
+
+  const PDF_PRESETS = {
+    press: { name: 'Für Druckerei', dpi: 0 },
+    high: { name: 'Hohe Qualität', dpi: 0 },
+    standard: { name: 'Standard (bis 200 dpi)', dpi: 200 },
+    email: { name: 'E-Mail (bis 100 dpi)', dpi: 100 },
+  };
+
+  // Copy of o reaching b pt further out on every page edge it touches.
+  function bleedObj(o, W, H, b) {
+    if (objAngle(o) || (o.type === 'image' && o.rot) || o.wordart) return o;
+    const eps = 0.75;
+    const dl = o.x <= eps ? Math.max(0, b + o.x) : 0, dt = o.y <= eps ? Math.max(0, b + o.y) : 0;
+    const dr = o.x + o.w >= W - eps ? Math.max(0, W + b - o.x - o.w) : 0, db = o.y + o.h >= H - eps ? Math.max(0, H + b - o.y - o.h) : 0;
+    if (!(dl || dt || dr || db)) return o;
+    const n = clone(o);
+    const grow = () => { n.x -= dl; n.y -= dt; n.w += dl + dr; n.h += dt + db; };
+    if (o.type === 'shape') {
+      if (RECT_D.test(o.d || '')) {
+        grow();
+        n.vw = n.w; n.vh = n.h;
+        n.d = `M0,0 L${n.w},0 L${n.w},${n.h} L0,${n.h} Z`;
+      } else if (/^\s*M[^A-Za-z]+L[^A-Za-z]+$/.test(o.d || '')) {
+        // a straight line across the page: stretch it along
+        const sx = (dl || dr) && o.w > W - 2 * eps, sy = (dt || db) && o.h > H - 2 * eps;
+        if (!sx && !sy) return o;
+        if (sx) { n.x -= dl; n.w += dl + dr; }
+        if (sy) { n.y -= dt; n.h += dt + db; }
+      } else return o;
+    } else if (o.type === 'text') {
+      if (!solidColor(o.fill)) return o;
+      grow();
+      const p = (o.pad || [3.6, 3.6, 3.6, 3.6]).slice();
+      n.pad = [p[0] + dt, p[1] + dr, p[2] + db, p[3] + dl];
+    } else if (o.type === 'image') {
+      // keep the picture's scale: scale it up around the box centre until it covers the larger box
+      const c = o.crop || { l: 0, t: 0, r: 0, b: 0 };
+      const IW = o.w / (1 - c.l - c.r), IH = o.h / (1 - c.t - c.b);
+      const ix = o.x - c.l * IW, iy = o.y - c.t * IH;
+      const px = o.x + o.w / 2, py = o.y + o.h / 2;
+      const N = { x: o.x - dl, y: o.y - dt, w: o.w + dl + dr, h: o.h + dt + db };
+      const s = Math.max(1, (px - N.x) / (px - ix), (N.x + N.w - px) / (ix + IW - px), (py - N.y) / (py - iy), (N.y + N.h - py) / (iy + IH - py));
+      const jx = px + s * (ix - px), jy = py + s * (iy - py), JW = IW * s, JH = IH * s;
+      Object.assign(n, N);
+      n.crop = { l: (N.x - jx) / JW, t: (N.y - jy) / JH, r: (jx + JW - N.x - N.w) / JW, b: (jy + JH - N.y - N.h) / JH };
+    } else return o;
+    return n;
+  }
+
+  function bleedPage(page, W, H, b) {
+    return { ...page, w: W, h: H, objects: page.objects.map((o) => bleedObj(o, W, H, b)) };
+  }
+
+  function drawMarks(sheet, x, y, w, h, off, len) {
+    const mark = (mx, my, mw, mh) => { const m = el('div', 'crop-mark', sheet); Object.assign(m.style, { left: mx * PX + 'px', top: my * PX + 'px', width: mw * PX + 'px', height: mh * PX + 'px' }); };
+    for (const X of [x, x + w]) { mark(X, y - off - len, 0, len); mark(X, y + h + off, 0, len); }
+    for (const Y of [y, y + h]) { mark(x - off - len, Y, len, 0); mark(x + w + off, Y, len, 0); }
+  }
+
+  // Fill #print-root with one sheet per page: trim size plus bleed and room for marks.
+  // opts: { bleed (pt), marks, info, pages: 'all'|'current', merge }
+  function renderPressSheets(opts) {
+    if (state.editing) finishEditing();
+    const root = $('#print-root');
+    root.innerHTML = '';
+    const b = opts.bleed || 0;
+    const slug = opts.marks || opts.info ? 22 : 0;
+    const pad = b + slug;
+    const idx = opts.pages === 'current' ? [state.page] : state.doc.pages.map((_p, i) => i);
+    const records = opts.merge ? mergeRows() : [previewRecord()];
+    const total = state.doc.pages.length;
+    const when = new Date().toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
+    const master = state.doc.master;
+    let size = null;
+    const rendered = [];
+    try {
+      records.forEach((rec, ri) => {
+        for (const i of idx) {
+          const page = state.doc.pages[i];
+          if (master) state.doc.master = bleedPage(master, page.w, page.h, b);
+          const pg = renderPage(b ? bleedPage(page, page.w, page.h, b) : page, 1, false);
+          if (master) state.doc.master = master;
+          fillFields(pg, rec);
+          fillPageNumbers(pg, i + 1, total);
+          layoutFlow(pg, rec);
+          const bg = $('.page-bg', pg);
+          if (bg && b) Object.assign(bg.style, { left: -b * PX + 'px', top: -b * PX + 'px', width: (page.w + 2 * b) * PX + 'px', height: (page.h + 2 * b) * PX + 'px' });
+          Object.assign(pg.style, { position: 'absolute', left: b * PX + 'px', top: b * PX + 'px', overflow: 'visible', boxShadow: 'none', breakAfter: 'auto', pageBreakAfter: 'auto' });
+          const SW = page.w + 2 * pad, SH = page.h + 2 * pad;
+          if (!size) size = { w: SW, h: SH };
+          const sheet = el('div', 'page sheet press', root);
+          Object.assign(sheet.style, { width: SW * PX + 'px', height: SH * PX + 'px' });
+          const clip = el('div', 'press-clip', sheet);
+          Object.assign(clip.style, { position: 'absolute', overflow: 'hidden', left: slug * PX + 'px', top: slug * PX + 'px', width: (page.w + 2 * b) * PX + 'px', height: (page.h + 2 * b) * PX + 'px' });
+          clip.appendChild(pg);
+          if (opts.marks) drawMarks(sheet, pad, pad, page.w, page.h, b + 2, 16);
+          if (opts.info) {
+            const t = el('div', 'press-info', sheet);
+            t.textContent = `${state.name} · Seite ${i + 1} von ${total}${records.length > 1 ? ` · Datensatz ${ri + 1}` : ''} · ${when} · Endformat ${fmtMm(page.w)} × ${fmtMm(page.h)} mm · Beschnitt ${fmtMm(b)} mm`;
+            Object.assign(t.style, { left: (pad + 20) * PX + 'px', top: (pad + page.h + b + 5) * PX + 'px' });
+          }
+          rendered.push(pg);
+        }
+      });
+    } finally { if (master) state.doc.master = master; }
+    let st = $('#page-size-style');
+    if (!st) { st = el('style', null, document.head); st.id = 'page-size-style'; }
+    st.textContent = `@page { size: ${size.w}pt ${size.h}pt; margin: 0; }`;
+    root.style.display = 'block';
+    flowFix(root);
+    layoutTabs(root);
+    root.style.display = '';
+    return size;
+  }
+
+  // Replace pictures in #print-root by copies of at most maxDpi at their printed size.
+  async function downscalePrintImages(maxDpi) {
+    const root = $('#print-root');
+    if (!maxDpi || !root) return 0;
+    root.style.display = 'block';
+    const jobs = $$('img', root).map((img) => ({ img, wIn: img.offsetWidth / 96, src: img.getAttribute('src') || '' }));
+    root.style.display = '';
+    const cache = new Map();
+    let n = 0;
+    for (const j of jobs) {
+      if (!j.src || /^data:image\/svg/i.test(j.src) || !(j.wIn > 0)) continue;
+      const sz = await pubImageSize(j.src);
+      if (!sz) continue;
+      const tw = Math.max(16, Math.ceil(j.wIn * maxDpi));
+      if (sz.w <= tw * 1.15) continue;
+      const key = j.src.length + ':' + j.src.slice(-64) + ':' + tw;
+      if (!cache.has(key)) {
+        const th = Math.max(1, Math.round(sz.h * tw / sz.w));
+        const cv = document.createElement('canvas');
+        cv.width = tw; cv.height = th;
+        const ctx = cv.getContext('2d');
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(sz.img, 0, 0, tw, th);
+        let alpha = false;
+        try {
+          const px = ctx.getImageData(0, 0, tw, th).data;
+          for (let k = 3; k < px.length; k += 4 * 7) if (px[k] < 250) { alpha = true; break; }
+        } catch (_) { alpha = true; }
+        cache.set(key, alpha ? cv.toDataURL('image/png') : cv.toDataURL('image/jpeg', 0.82));
+      }
+      j.img.src = cache.get(key);
+      n++;
+    }
+    await Promise.all($$('img', root).map((im) => (im.decode ? im.decode().catch(() => null) : null)));
+    return n;
+  }
+
+  async function pdfQualityDialog(preset) {
+    hideBackstage();
+    if (state.editing) finishEditing();
+    const rows = mergeRows();
+    const pg = state.doc.pages[state.page];
+    const presetOpts = Object.entries(PDF_PRESETS).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join('');
+    const r = await dialog(preset === 'press' ? 'Für Druckerei speichern' : 'PDF speichern', `
+      <label>Art <select id="pq-preset">${presetOpts}</select></label>
+      <div id="pq-press">
+        <label>Beschnittzugabe (mm) <input id="pq-bleed" type="number" min="0" max="10" step="0.5" value="3"></label>
+        <label>Schnittmarken <input id="pq-marks" type="checkbox" checked style="width:auto"></label>
+        <label>Infozeile (Datei, Seite, Datum) <input id="pq-info" type="checkbox" style="width:auto"></label>
+      </div>
+      <label>Seiten <select id="pq-pages"><option value="all">alle (${state.doc.pages.length})</option><option value="current">aktuelle Seite</option></select></label>
+      <label>Seriendruck <select id="pq-merge"${rows.length ? '' : ' disabled'}><option value="0">nein</option><option value="1">ja, ${rows.length} Datensätze</option></select></label>
+      <div class="hint" id="pq-hint"></div>`, ['Speichern', 'Abbrechen'], (bd) => {
+      $('#pq-preset', bd).value = preset || 'press';
+      const upd = () => {
+        const p = $('#pq-preset').value;
+        $('#pq-press').style.display = p === 'press' ? '' : 'none';
+        const b = p === 'press' ? Math.max(0, +$('#pq-bleed').value || 0) : 0;
+        const extra = p === 'press' && ($('#pq-marks').checked || $('#pq-info').checked) ? ptToMm(22) * 2 : 0;
+        $('#pq-hint').textContent = p === 'press'
+          ? `Endformat ${fmtMm(pg.w)} × ${fmtMm(pg.h)} mm, mit Beschnitt ${(+(ptToMm(pg.w) + 2 * b).toFixed(1)).toLocaleString('de-DE')} × ${(+(ptToMm(pg.h) + 2 * b).toFixed(1)).toLocaleString('de-DE')} mm${extra ? `, PDF-Seite ${(+(ptToMm(pg.w) + 2 * b + extra).toFixed(1)).toLocaleString('de-DE')} × ${(+(ptToMm(pg.h) + 2 * b + extra).toFixed(1)).toLocaleString('de-DE')} mm` : ''}. Objekte am Seitenrand werden in den Beschnitt verlängert.`
+          : p === 'high' ? 'Bilder bleiben in voller Auflösung.' : 'Große Bilder werden verkleinert; die Datei wird kleiner.';
+      };
+      bd.addEventListener('change', upd); bd.addEventListener('input', upd); upd();
+    });
+    if (r !== 0) return null;
+    const p = $('#pq-preset').value;
+    return {
+      preset: p,
+      bleed: p === 'press' ? mmToPt(Math.max(0, +$('#pq-bleed').value || 0)) : 0,
+      marks: p === 'press' && $('#pq-marks').checked,
+      info: p === 'press' && $('#pq-info').checked,
+      maxDpi: PDF_PRESETS[p].dpi,
+      pages: $('#pq-pages').value,
+      merge: $('#pq-merge').value === '1' && rows.length > 0,
+    };
+  }
+
+  async function renderPdfOutput(o) {
+    const size = renderPressSheets(o);
+    await downscalePrintImages(o.maxDpi);
+    await loadPrintFonts();
+    return size;
+  }
+
+  async function exportPdfQuality(preset) {
+    const o = await pdfQualityDialog(preset);
+    if (!o) return;
+    const size = await renderPdfOutput(o);
+    const base = state.name.replace(/\.pbe$/i, '');
+    if (api) {
+      const out = await api.exportPdf({ suggestedName: base + (o.preset === 'press' ? ' (Druckerei)' : o.preset === 'email' ? ' (E-Mail)' : '') + '.pdf', widthIn: size.w / 72, heightIn: size.h / 72 });
+      if (out) status('PDF gespeichert: ' + out);
+    } else window.print();
+  }
+
+  // ===== 3. Bausteine =====
+
+  const BLOCK_CATS = ['Kopfzeilen', 'Logos', 'Kalender', 'Sonstige'];
+  const BLOCK_KEY = 'publitor.bausteine';
+  const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+  const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+  let userBlocks = null;
+
+  function schemeLook() {
+    const s = state.doc && state.doc.scheme;
+    const c = s && Array.isArray(s.c) && s.c.length === 5 ? s.c : DEFAULT_SCHEME;
+    const f = s && s.f ? s.f : { head: 'Calibri', body: 'Calibri' };
+    return { c, head: f.head || 'Calibri', body: f.body || 'Calibri' };
+  }
+
+  const bSpan = (t, size, o = {}) => `<span style="font-family:'${o.font}';font-size:${size}pt;color:${o.color || '#000000'}${o.bold ? ';font-weight:bold' : ''}${o.italic ? ';font-style:italic' : ''}${o.ls ? `;letter-spacing:${o.ls}pt` : ''}">${t}</span>`;
+  const bPara = (c, align = 'left', extra = '') => `<p style="text-align:${align}${extra ? ';' + extra : ''}">${c}</p>`;
+  const bField = (n) => `<span class="field" contenteditable="false" data-field="${escHtml(n)}">«${escHtml(n.replace(/^@/, ''))}»</span>&#8203;`;
+  const bText = (x, y, w, h, html, extra = {}) => ({ type: 'text', x, y, w, h, pad: [3.6, 3.6, 3.6, 3.6], valign: 'top', html, ...extra });
+  const bRect = (x, y, w, h, fill, stroke, sw = 0, extra = {}) => ({ type: 'shape', x, y, w, h, vw: w, vh: h, d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: fill || 'none', stroke: stroke || 'none', strokeWidth: stroke ? sw : 0, ...extra });
+
+  function calendarTable(year, month, w, look, compact) {
+    const first = new Date(year, month, 1);
+    const offset = (first.getDay() + 6) % 7;
+    const days = new Date(year, month + 1, 0).getDate();
+    const weeks = Math.ceil((offset + days) / 7);
+    const fs = compact ? 8 : 11;
+    const rowH = compact ? 14 : Math.max(22, w / 7 * 0.62);
+    const rows = [compact ? 18 : 30, compact ? 13 : 18, ...Array(weeks).fill(rowH)];
+    const cell = (t, o = {}) => ({ html: bPara(bSpan(t, o.size || fs, { font: o.font || look.body, color: o.color, bold: o.bold }), o.align || 'center'), ...(o.fill ? { fill: o.fill } : {}), valign: o.valign || 'middle' });
+    const cells = [];
+    cells.push([{ ...cell(`${MONTHS[month]} ${year}`, { size: compact ? 10 : 16, bold: true, color: '#ffffff', font: look.head }), cs: 7, fill: look.c[0] }, ...Array(6).fill({ m: 1 }).map(() => ({ m: 1 }))]);
+    cells.push(WEEKDAYS.map((d, i) => cell(d, { bold: true, color: i > 4 ? look.c[1] : look.c[3], fill: look.c[4] })));
+    for (let wk = 0; wk < weeks; wk++) {
+      const row = [];
+      for (let i = 0; i < 7; i++) {
+        const day = wk * 7 + i - offset + 1;
+        const t = day >= 1 && day <= days ? String(day) : '';
+        row.push(t ? cell(t, { color: i > 4 ? look.c[1] : '#000000', align: compact ? 'center' : 'right', valign: compact ? 'middle' : 'top' }) : { html: EMPTY_CELL });
+      }
+      cells.push(row);
+    }
+    const R = rows.length, C = 7, line = { c: '#bfbfbf', w: 0.5 };
+    const borders = {
+      h: Array.from({ length: R + 1 }, (_x, r) => Array.from({ length: C }, () => (r === 0 ? null : { ...line }))),
+      v: Array.from({ length: C + 1 }, (_x, c) => Array.from({ length: R }, (_y, r) => (r === 0 && c > 0 && c < C ? null : r === 0 ? null : { ...line }))),
+    };
+    return { type: 'table', x: 0, y: 0, w, h: rows.reduce((a, b) => a + b, 0), cols: Array(7).fill(w / 7), rows, cells, borders, pad: compact ? [1, 2, 1, 2] : [2, 4, 2, 4] };
+  }
+
+  async function askMonth() {
+    const now = new Date();
+    const opts = MONTHS.map((m, i) => `<option value="${i}"${i === now.getMonth() ? ' selected' : ''}>${m}</option>`).join('');
+    const r = await dialog('Kalender', `<label>Monat <select id="cal-m">${opts}</select></label>
+      <label>Jahr <input id="cal-y" type="number" min="1900" max="2200" value="${now.getFullYear()}"></label>`, ['Einfügen', 'Abbrechen']);
+    if (r !== 0) return null;
+    return { year: Math.round(+$('#cal-y').value) || now.getFullYear(), month: +$('#cal-m').value };
+  }
+
+  // make(pg, look, opts) returns objects in page coordinates.
+  const BUILTIN_BLOCKS = [
+    { id: 'b-head-band', name: 'Kopfzeile Farbband', cat: 'Kopfzeilen', make: (pg, L) => [
+      bRect(0, 0, pg.w, 86, L.c[0]),
+      bRect(0, 86, pg.w, 6, L.c[1]),
+      bText(36, 18, pg.w - 72, 40, bPara(bSpan('Überschrift', 28, { font: L.head, color: '#ffffff', bold: true })), { pad: [0, 0, 0, 0] }),
+      bText(36, 58, pg.w - 72, 20, bPara(bSpan('Untertitel oder Datum', 12, { font: L.body, color: L.c[4] })), { pad: [0, 0, 0, 0] }),
+    ] },
+    { id: 'b-head-line', name: 'Kopfzeile mit Linie', cat: 'Kopfzeilen', make: (pg, L) => [
+      bText(36, 30, pg.w * 0.6, 34, bPara(bSpan('Überschrift', 24, { font: L.head, color: L.c[3], bold: true })), { pad: [0, 0, 0, 0], valign: 'bottom' }),
+      bText(pg.w * 0.6 + 36, 30, pg.w * 0.4 - 72, 34, bPara(`<span style="font-family:'${L.body}';font-size:10pt;color:${L.c[0]}">${bField('@Firma')}</span>`, 'right'), { pad: [0, 0, 0, 0], valign: 'bottom' }),
+      bRect(36, 68, pg.w - 72, 2, L.c[0]),
+    ] },
+    { id: 'b-foot', name: 'Fußzeile mit Seitenzahl', cat: 'Kopfzeilen', make: (pg, L) => [
+      bRect(36, pg.h - 46, pg.w - 72, 0.75, L.c[1]),
+      bText(36, pg.h - 42, pg.w - 72 - 80, 18, bPara(`<span style="font-family:'${L.body}';font-size:9pt;color:${L.c[3]}">${bField('@Firma')} · ${bField('@Web')}</span>`), { pad: [0, 0, 0, 0] }),
+      bText(pg.w - 36 - 80, pg.h - 42, 80, 18, bPara(`<span style="font-family:'${L.body}';font-size:9pt;color:${L.c[3]}">Seite <span class="field" contenteditable="false" data-field="#Seite">#</span></span>`, 'right'), { pad: [0, 0, 0, 0] }),
+    ] },
+    { id: 'b-logo-round', name: 'Logo rund (Initialen)', cat: 'Logos', make: (pg, L) => {
+      const s = 84, x = (pg.w - s) / 2, y = (pg.h - s) / 2;
+      return [
+        { type: 'shape', x, y, w: s, h: s, vw: s, vh: s, d: `M0,${s / 2} A${s / 2},${s / 2} 0 1 0 ${s},${s / 2} A${s / 2},${s / 2} 0 1 0 0,${s / 2} Z`, fill: L.c[0], stroke: L.c[1], strokeWidth: 3 },
+        bText(x, y, s, s, bPara(bSpan('AB', 30, { font: L.head, color: '#ffffff', bold: true }), 'center'), { valign: 'middle', pad: [0, 0, 0, 0] }),
+      ];
+    } },
+    { id: 'b-logo-name', name: 'Wortmarke mit Slogan', cat: 'Logos', make: (pg, L) => {
+      const x = (pg.w - 220) / 2, y = (pg.h - 60) / 2;
+      return [
+        bRect(x, y, 10, 60, L.c[1]),
+        bText(x + 16, y, 204, 36, bPara(`<span style="font-family:'${L.head}';font-size:22pt;color:${L.c[0]};font-weight:bold">${bField('@Firma')}</span>`), { pad: [0, 0, 0, 0], valign: 'bottom' }),
+        bText(x + 16, y + 38, 204, 22, bPara(`<span style="font-family:'${L.body}';font-size:10pt;color:${L.c[3]};font-style:italic">${bField('@Slogan')}</span>`), { pad: [0, 0, 0, 0] }),
+      ];
+    } },
+    { id: 'b-cal-month', name: 'Monatskalender', cat: 'Kalender', ask: true, make: (pg, L, o) => {
+      const w = Math.min(pg.w - 72, 480);
+      const t = calendarTable(o.year, o.month, w, L, false);
+      t.x = (pg.w - w) / 2; t.y = (pg.h - t.h) / 2;
+      return [t];
+    } },
+    { id: 'b-cal-mini', name: 'Minikalender', cat: 'Kalender', ask: true, make: (pg, L, o) => {
+      const t = calendarTable(o.year, o.month, 150, L, true);
+      t.x = (pg.w - 150) / 2; t.y = (pg.h - t.h) / 2;
+      return [t];
+    } },
+    { id: 'b-address', name: 'Adressblock (Unternehmen)', cat: 'Sonstige', make: (pg, L) => {
+      const x = (pg.w - 200) / 2, y = (pg.h - 96) / 2;
+      const line = (f, opt = {}) => bPara(`<span style="font-family:'${opt.head ? L.head : L.body}';font-size:${opt.size || 10}pt;color:${opt.color || L.c[3]}${opt.bold ? ';font-weight:bold' : ''}">${bField(f)}</span>`);
+      return [
+        bRect(x, y, 4, 96, L.c[0]),
+        bText(x + 10, y, 190, 96, line('@Firma', { head: true, size: 13, bold: true, color: L.c[0] }) + line('@Adresse') + line('@Telefon') + line('@E-Mail') + line('@Web'), { pad: [2, 2, 2, 2] }),
+      ];
+    } },
+    { id: 'b-coupon', name: 'Gutschein-Coupon', cat: 'Sonstige', make: (pg, L) => {
+      const w = 260, h = 120, x = (pg.w - w) / 2, y = (pg.h - h) / 2;
+      return [
+        bRect(x, y, w, h, L.c[4], L.c[0], 1.5, { dash: 'dash' }),
+        bText(x + 8, y + 6, 30, 22, bPara(bSpan('✂', 14, { font: L.body, color: L.c[0] })), { pad: [0, 0, 0, 0] }),
+        bText(x + 16, y + 14, w - 32, 32, bPara(bSpan('GUTSCHEIN', 20, { font: L.head, color: L.c[0], bold: true, ls: 2 }), 'center'), { pad: [0, 0, 0, 0] }),
+        bText(x + 16, y + 46, w - 32, 40, bPara(bSpan('10 % Rabatt', 26, { font: L.head, color: L.c[1], bold: true }), 'center'), { pad: [0, 0, 0, 0], valign: 'middle' }),
+        bText(x + 16, y + 90, w - 32, 20, bPara(bSpan('Gültig bis 31.12. · Nicht mit anderen Aktionen kombinierbar', 8, { font: L.body, color: L.c[3] }), 'center'), { pad: [0, 0, 0, 0] }),
+      ];
+    } },
+    { id: 'b-quote', name: 'Hinweiskasten', cat: 'Sonstige', make: (pg, L) => {
+      const w = 240, h = 90, x = (pg.w - w) / 2, y = (pg.h - h) / 2;
+      return [
+        bRect(x, y, w, h, L.c[4]),
+        bRect(x, y, 5, h, L.c[1]),
+        bText(x + 14, y + 8, w - 22, h - 16, bPara(bSpan('Gut zu wissen', 13, { font: L.head, color: L.c[0], bold: true })) + bPara(bSpan('Hier steht ein kurzer Hinweis, ein Zitat oder ein Tipp für die Leser.', 10, { font: L.body, color: L.c[3] })), { pad: [0, 0, 0, 0] }),
+      ];
+    } },
+  ];
+
+  async function loadUserBlocks() {
+    if (userBlocks) return userBlocks;
+    let list = null;
+    if (api && api.blocksLoad) { try { list = await api.blocksLoad(); } catch (_) { list = null; } }
+    if (!list) { try { list = JSON.parse(localStorage.getItem(BLOCK_KEY) || '[]'); } catch (_) { list = []; } }
+    userBlocks = Array.isArray(list) ? list.filter((b) => b && Array.isArray(b.objects)) : [];
+    return userBlocks;
+  }
+
+  async function storeUserBlocks() {
+    if (api && api.blocksSave) { try { await api.blocksSave(userBlocks); return true; } catch (e) { status('Bausteine konnten nicht gespeichert werden: ' + e.message); return false; } }
+    try { localStorage.setItem(BLOCK_KEY, JSON.stringify(userBlocks)); return true; } catch (e) { status('Bausteine konnten nicht gespeichert werden: ' + e.message); return false; }
+  }
+
+  // Objects of a block relative to their bounding box (x0, y0 = where it was made).
+  function normBlock(objs) {
+    const b = bboxOf(objs);
+    return { w: Math.max(b.w, 1), h: Math.max(b.h, 1), x0: b.x, y0: b.y, objects: objs.map((o) => ({ ...clone(o), x: o.x - b.x, y: o.y - b.y })) };
+  }
+
+  function builtinBlockObjects(bl, pg, opts) {
+    return normBlock(bl.make(pg, schemeLook(), opts || { year: new Date().getFullYear(), month: new Date().getMonth() }));
+  }
+
+  function blockThumb(nb, box = [150, 96]) {
+    const s = Math.min(box[0] / (nb.w * PX), box[1] / (nb.h * PX), 1.2);
+    const page = { w: nb.w, h: nb.h, objects: nb.objects.map((o, i) => ({ ...o, id: 'bt' + i + '_' + Math.random().toString(36).slice(2, 6) })), noMaster: true };
+    const pg = renderPage(page, s, false);
+    pg.classList.add('block-thumb', 'interactive');
+    fillFields(pg, null);
+    return pg;
+  }
+
+  async function insertBlock(bl, user) {
+    if (state.editing) finishEditing();
+    const pg = curPage();
+    let nb;
+    if (user) {
+      nb = { ...bl, objects: clone(bl.objects) };
+      nb.x0 = (pg.w - nb.w) / 2; nb.y0 = (pg.h - nb.h) / 2;
+    } else {
+      let opts = null;
+      if (bl.ask) { opts = await askMonth(); if (!opts) return; }
+      nb = builtinBlockObjects(bl, pg, opts);
+    }
+    checkpoint();
+    const assets = state.doc.assets = state.doc.assets || {};
+    const bySrc = new Map(Object.entries(assets).map(([k, v]) => [v, k]));
+    const ids = [];
+    const idMap = {};
+    for (const o of nb.objects) idMap[o.id || ''] = null;
+    const objs = nb.objects.map((src) => {
+      const o = clone(src);
+      const old = o.id;
+      o.id = freshId();
+      if (old) idMap[old] = o.id;
+      o.x += nb.x0; o.y += nb.y0;
+      if (o.type === 'image' && o.src) {
+        let key = bySrc.get(o.src);
+        if (!key) { key = 'img' + (Object.keys(assets).length + 1) + '_' + Date.now().toString(36); assets[key] = o.src; bySrc.set(o.src, key); }
+        o.asset = key; delete o.src;
+      }
+      return o;
+    });
+    for (const o of objs) {
+      if (o.next) { if (idMap[o.next]) o.next = idMap[o.next]; else delete o.next; }
+      pg.objects.push(o); ids.push(o.id);
+    }
+    if (objs.length > 1 && !objs.some((o) => o.group)) { const g = newGroupId(); for (const o of objs) o.group = g; } else remapGroups(objs);
+    renderCanvas(); renderThumbs();
+    setSelection(ids);
+    status(`Baustein „${bl.name}“ eingefügt.`);
+  }
+
+  async function saveBlockDialog() {
+    if (state.editing) finishEditing();
+    const sel = selObjs();
+    if (!sel.length) { status('Bitte zuerst die Objekte markieren, die als Baustein gespeichert werden sollen.'); return; }
+    const cats = BLOCK_CATS.map((c) => `<option${c === 'Sonstige' ? ' selected' : ''}>${c}</option>`).join('');
+    const r = await dialog('Als Baustein speichern', `
+      <label>Name <input id="bs-name" type="text" value="Mein Baustein"></label>
+      <label>Kategorie <select id="bs-cat">${cats}</select></label>
+      <div class="hint">${sel.length} Objekt(e). Bilder werden mitgespeichert. Bausteine stehen in allen Dokumenten unter Einfügen › Bausteine zur Verfügung.</div>`, ['Speichern', 'Abbrechen']);
+    if (r !== 0) return;
+    const name = $('#bs-name').value.trim() || 'Baustein';
+    const objs = sel.map((o) => {
+      const c = flowCopy(o);
+      if (c.type === 'image') { c.src = pubImgSrc(o); delete c.asset; }
+      return c;
+    });
+    const nb = normBlock(objs);
+    await loadUserBlocks();
+    userBlocks.push({ id: 'u' + Date.now().toString(36), name, cat: $('#bs-cat').value, w: nb.w, h: nb.h, objects: nb.objects, created: Date.now() });
+    if (await storeUserBlocks()) status(`Baustein „${name}“ gespeichert.`);
+  }
+
+  async function blocksGallery(onlyCat) {
+    hideBackstage();
+    if (state.editing) finishEditing();
+    await loadUserBlocks();
+    let cat = onlyCat || 'Alle';
+    let picked = null;
+    const pg = curPage();
+    const fill = (body) => {
+      const grid = $('.bl-grid', body);
+      grid.innerHTML = '';
+      $$('.bl-tabs button', body).forEach((b) => b.classList.toggle('on', b.dataset.cat === cat));
+      const items = [
+        ...BUILTIN_BLOCKS.map((b) => ({ b, user: false })),
+        ...userBlocks.map((b) => ({ b, user: true })),
+      ].filter((it) => cat === 'Alle' || it.b.cat === cat || (cat === 'Eigene' && it.user));
+      for (const it of items) {
+        const card = el('div', 'bl-card', grid);
+        card.title = it.b.name + ' – klicken zum Einfügen';
+        const th = el('div', 'bl-th', card);
+        try { th.appendChild(blockThumb(it.user ? it.b : builtinBlockObjects(it.b, pg))); } catch (e) { th.textContent = '?'; }
+        const lab = el('div', 'bl-name', card);
+        lab.textContent = it.b.name;
+        el('small', null, lab).textContent = it.b.cat + (it.user ? ' · eigener' : '');
+        card.addEventListener('click', (e) => {
+          if (e.target.closest('.bl-del')) return;
+          picked = it;
+          $('#dialog .buttons button:last-child').click();
+        });
+        if (it.user) {
+          const del = el('button', 'bl-del', card);
+          del.title = 'Baustein löschen';
+          del.innerHTML = '&times;';
+          del.addEventListener('click', async () => {
+            if (!confirm(`Baustein „${it.b.name}“ löschen?`)) return;
+            userBlocks.splice(userBlocks.indexOf(it.b), 1);
+            await storeUserBlocks();
+            fill(body);
+          });
+        }
+      }
+      if (!items.length) grid.innerHTML = '<p class="hint">Hier gibt es noch keine Bausteine. Objekte markieren und „Auswahl als Baustein speichern“ wählen.</p>';
+    };
+    const tabs = ['Alle', ...BLOCK_CATS, 'Eigene'].map((c) => `<button type="button" data-cat="${c}">${c}</button>`).join('');
+    const r = await pubWideDialog('Bausteine', `<div class="bl-tabs">${tabs}</div><div class="bl-grid"></div>
+      <div class="hint">Klicken fügt den Baustein auf der aktuellen Seite ein. Farben und Schriften folgen dem Schema des Dokuments.</div>`,
+    ['Auswahl als Baustein speichern …', 'Schließen'], (body) => {
+      $('.bl-tabs', body).addEventListener('click', (e) => { const b = e.target.closest('[data-cat]'); if (b) { cat = b.dataset.cat; fill(body); } });
+      fill(body);
+    });
+    if (picked) { await insertBlock(picked.b, picked.user); return; }
+    if (r === 0) saveBlockDialog();
+  }
+
+  async function insertCalendar() {
+    await insertBlock(BUILTIN_BLOCKS.find((b) => b.id === 'b-cal-month'), false);
+  }
+
+  // ===== 4. Katalog (several records per sheet) and Adressliste =====
+
+  function catalogDefaults(page) {
+    const small = page.w < 420 && page.h < 420;
+    if (small) {
+      const sheet = 'A4';
+      const [SW, SH] = SHEETS[sheet];
+      const m = mmToPt(10);
+      const cols = Math.max(1, Math.floor((SW - 2 * m) / page.w)), rows = Math.max(1, Math.floor((SH - 2 * m) / page.h));
+      return { mode: 'page', sheet, land: false, rows, cols, gx: 0, gy: 0, ml: (SW - cols * page.w) / 2, mt: (SH - rows * page.h) / 2, cw: page.w, ch: page.h, marks: true };
+    }
+    const m = mmToPt(10), rows = 4, cols = 2;
+    return { mode: 'area', sheet: 'A4', land: false, rows, cols, gx: 0, gy: 0, ml: m, mt: m, cw: (page.w - 2 * m) / cols, ch: (page.h - 2 * m) / rows, marks: false };
+  }
+
+  function catalogSettings() {
+    const page = state.doc.pages[state.page];
+    const c = state.doc.catalog;
+    return c && typeof c === 'object' ? { ...catalogDefaults(page), ...c } : catalogDefaults(page);
+  }
+
+  function catalogSheetSize(cat, page) {
+    if (cat.mode !== 'page') return { w: page.w, h: page.h };
+    const [a, b] = SHEETS[cat.sheet] || SHEETS.A4;
+    return cat.land ? { w: b, h: a } : { w: a, h: b };
+  }
+
+  function catalogTemplate(cat, page) {
+    const inCell = (o) => { const cx = o.x + o.w / 2, cy = o.y + o.h / 2; return cx >= cat.ml && cx <= cat.ml + cat.cw && cy >= cat.mt && cy <= cat.mt + cat.ch; };
+    const tmpl = cat.mode === 'page' ? page.objects : page.objects.filter(inCell);
+    return { tmpl, rest: cat.mode === 'page' ? [] : page.objects.filter((o) => !tmpl.includes(o)) };
+  }
+
+  // One sheet: static objects once, the template once per record.
+  function renderCatalogSheet(cat, page, records, s, sheets, zoom) {
+    const per = cat.rows * cat.cols;
+    const S = catalogSheetSize(cat, page);
+    const { tmpl, rest } = catalogTemplate(cat, page);
+    const z = zoom * PX;
+    let base;
+    if (cat.mode === 'page') {
+      base = el('div', 'page');
+      Object.assign(base.style, { width: S.w * z + 'px', height: S.h * z + 'px' });
+    } else {
+      base = renderPage({ ...page, objects: rest }, zoom, false);
+      fillFields(base, records[s * per] || null);
+      fillPageNumbers(base, s + 1, sheets);
+    }
+    base.classList.add('catalog-sheet');
+    const cellPage = cat.mode === 'page' ? page : { w: page.w, h: page.h, objects: tmpl, noMaster: true };
+    for (let k = 0; k < per; k++) {
+      const ri = s * per + k;
+      if (ri >= records.length) break;
+      const r = Math.floor(k / cat.cols), c = k % cat.cols;
+      const cell = el('div', 'catalog-cell', base);
+      Object.assign(cell.style, { left: (cat.ml + c * (cat.cw + cat.gx)) * z + 'px', top: (cat.mt + r * (cat.ch + cat.gy)) * z + 'px', width: cat.cw * z + 'px', height: cat.ch * z + 'px' });
+      const sub = renderPage(cellPage, zoom, false);
+      const ox = cat.mode === 'page' ? 0 : cat.ml, oy = cat.mode === 'page' ? 0 : cat.mt;
+      Object.assign(sub.style, { position: 'absolute', left: -ox * z + 'px', top: -oy * z + 'px', boxShadow: 'none', breakAfter: 'auto', pageBreakAfter: 'auto' });
+      if (cat.mode !== 'page') sub.style.background = 'transparent';
+      fillFields(sub, records[ri]);
+      fillPageNumbers(sub, s + 1, sheets);
+      layoutFlow(sub, records[ri]);
+      cell.appendChild(sub);
+    }
+    if (cat.marks) {
+      const xs = new Set(), ys = new Set();
+      for (let c = 0; c < cat.cols; c++) { xs.add(cat.ml + c * (cat.cw + cat.gx)); xs.add(cat.ml + c * (cat.cw + cat.gx) + cat.cw); }
+      for (let r = 0; r < cat.rows; r++) { ys.add(cat.mt + r * (cat.ch + cat.gy)); ys.add(cat.mt + r * (cat.ch + cat.gy) + cat.ch); }
+      const gw = cat.cols * cat.cw + (cat.cols - 1) * cat.gx, gh = cat.rows * cat.ch + (cat.rows - 1) * cat.gy;
+      const holder = el('div', 'catalog-marks', base);
+      holder.style.transform = `scale(${zoom})`;
+      const len = Math.min(14, Math.max(4, Math.min(cat.ml, cat.mt) - 4)), off = 2;
+      const mark = (x, y, w, h) => { const m = el('div', 'crop-mark', holder); Object.assign(m.style, { left: x * PX + 'px', top: y * PX + 'px', width: w * PX + 'px', height: h * PX + 'px' }); };
+      for (const x of xs) { mark(x, cat.mt - off - len, 0, len); mark(x, cat.mt + gh + off, 0, len); }
+      for (const y of ys) { mark(cat.ml - off - len, y, len, 0); mark(cat.ml + gw + off, y, len, 0); }
+    }
+    return base;
+  }
+
+  function catalogSheetCount(cat, records) { return Math.max(1, Math.ceil(records.length / Math.max(1, cat.rows * cat.cols))); }
+
+  function prepareCatalogPrint(cat) {
+    if (state.editing) finishEditing();
+    const page = state.doc.pages[Math.min(cat.page || 0, state.doc.pages.length - 1)];
+    const records = mergeRows();
+    const root = $('#print-root');
+    root.innerHTML = '';
+    const n = catalogSheetCount(cat, records);
+    for (let s = 0; s < n; s++) root.appendChild(renderCatalogSheet(cat, page, records, s, n, 1));
+    const S = catalogSheetSize(cat, page);
+    let st = $('#page-size-style');
+    if (!st) { st = el('style', null, document.head); st.id = 'page-size-style'; }
+    st.textContent = `@page { size: ${S.w}pt ${S.h}pt; margin: 0; }`;
+    root.style.display = 'block';
+    flowFix(root);
+    layoutTabs(root);
+    root.style.display = '';
+    return S;
+  }
+
+  async function catalogOutput(cat, kind) {
+    if (!mergeRows().length) { status('Bitte zuerst eine Datenquelle laden oder eine Adressliste erstellen.'); return; }
+    const S = prepareCatalogPrint(cat);
+    await loadPrintFonts();
+    if (kind === 'pdf') {
+      if (api) {
+        const out = await api.exportPdf({ suggestedName: state.name.replace(/\.pbe$/i, '') + ' (Katalog).pdf', widthIn: S.w / 72, heightIn: S.h / 72 });
+        if (out) status('PDF gespeichert: ' + out);
+      } else window.print();
+    } else if (api) await api.print(); else window.print();
+  }
+
+  async function catalogDialog() {
+    hideBackstage();
+    if (state.editing) finishEditing();
+    const page = state.doc.pages[state.page];
+    let cat = catalogSettings();
+    cat.page = state.page;
+    const records = mergeRows();
+    let sheetNo = 0;
+    const num = (id, v, step = 1) => `<input id="${id}" type="number" step="${step}" value="${v}">`;
+    const sheetOpts = ['A4', 'A3', 'A5'].map((s) => `<option value="${s}">${s}</option>`).join('');
+    const body = `<div class="cat-dlg"><div class="cat-form">
+      <label>Wiederholen <select id="cg-mode"><option value="area">Bereich dieser Seite</option><option value="page">ganze Seite auf Bogen</option></select></label>
+      <label class="cg-page">Bogen <span><select id="cg-sheet" style="width:70px">${sheetOpts}</select> <select id="cg-land" style="width:80px"><option value="0">hoch</option><option value="1">quer</option></select></span></label>
+      <label>Zeilen × Spalten <span>${num('cg-rows', cat.rows)} × ${num('cg-cols', cat.cols)}</span></label>
+      <label>Rand oben / links (mm) <span>${num('cg-mt', ptToMm(cat.mt).toFixed(1), 0.5)} ${num('cg-ml', ptToMm(cat.ml).toFixed(1), 0.5)}</span></label>
+      <label>Abstand senkr. / waagr. (mm) <span>${num('cg-gy', ptToMm(cat.gy).toFixed(1), 0.5)} ${num('cg-gx', ptToMm(cat.gx).toFixed(1), 0.5)}</span></label>
+      <label class="cg-area">Bereich Höhe / Breite (mm) <span>${num('cg-ch', ptToMm(cat.ch).toFixed(1), 0.5)} ${num('cg-cw', ptToMm(cat.cw).toFixed(1), 0.5)}</span></label>
+      <label>Schnittmarken <input id="cg-marks" type="checkbox"${cat.marks ? ' checked' : ''} style="width:auto"></label>
+      <p><button type="button" id="cg-auto">Bereich an Seite anpassen</button></p>
+      <div class="hint" id="cg-info"></div>
+      <div class="hint">Vorlagenbereich: alles, was im ersten Feld (oben links, im Editor gestrichelt) liegt, wird für jeden Datensatz wiederholt. Alles andere erscheint einmal pro Bogen.</div>
+      </div><div class="cat-prev"><div id="cg-view"></div><div class="cat-nav"><button type="button" id="cg-prev">◀</button><span id="cg-no"></span><button type="button" id="cg-next">▶</button></div></div></div>`;
+    const read = () => {
+      const g = (id) => +$('#' + id).value || 0;
+      const n = {
+        ...cat, mode: $('#cg-mode').value, sheet: $('#cg-sheet').value, land: $('#cg-land').value === '1',
+        rows: Math.max(1, Math.min(40, Math.round(g('cg-rows')))), cols: Math.max(1, Math.min(20, Math.round(g('cg-cols')))),
+        mt: mmToPt(g('cg-mt')), ml: mmToPt(g('cg-ml')), gy: mmToPt(g('cg-gy')), gx: mmToPt(g('cg-gx')),
+        ch: Math.max(mmToPt(2), mmToPt(g('cg-ch'))), cw: Math.max(mmToPt(2), mmToPt(g('cg-cw'))), marks: $('#cg-marks').checked,
+      };
+      if (n.mode === 'page') { n.cw = page.w; n.ch = page.h; }
+      return n;
+    };
+    const autoFit = () => {
+      const n = read();
+      if (n.mode === 'page') {
+        const S = catalogSheetSize(n, page);
+        n.cols = Math.max(1, Math.min(n.cols, Math.floor((S.w + n.gx) / (page.w + n.gx))));
+        n.rows = Math.max(1, Math.min(n.rows, Math.floor((S.h + n.gy) / (page.h + n.gy))));
+        n.ml = (S.w - n.cols * page.w - (n.cols - 1) * n.gx) / 2; n.mt = (S.h - n.rows * page.h - (n.rows - 1) * n.gy) / 2;
+        $('#cg-ml').value = ptToMm(n.ml).toFixed(1); $('#cg-mt').value = ptToMm(n.mt).toFixed(1);
+        $('#cg-cols').value = n.cols; $('#cg-rows').value = n.rows;
+      } else {
+        $('#cg-cw').value = ptToMm((page.w - 2 * n.ml - (n.cols - 1) * n.gx) / n.cols).toFixed(1);
+        $('#cg-ch').value = ptToMm((page.h - 2 * n.mt - (n.rows - 1) * n.gy) / n.rows).toFixed(1);
+      }
+    };
+    const upd = () => {
+      const n = read();
+      $$('.cg-page').forEach((x) => { x.style.display = n.mode === 'page' ? '' : 'none'; });
+      $$('.cg-area').forEach((x) => { x.style.display = n.mode === 'page' ? 'none' : ''; });
+      const recs = records.length ? records : [null];
+      const sheets = catalogSheetCount(n, recs);
+      sheetNo = Math.min(sheetNo, sheets - 1);
+      const S = catalogSheetSize(n, page);
+      const view = $('#cg-view');
+      view.innerHTML = '';
+      const zoom = Math.min(300 / (S.w * PX), 380 / (S.h * PX));
+      const sh = renderCatalogSheet(n, page, recs.length === 1 && !recs[0] ? Array(n.rows * n.cols).fill(null) : recs, sheetNo, sheets, zoom);
+      view.appendChild(sh);
+      layoutTabs(sh);
+      $('#cg-no').textContent = `Bogen ${sheetNo + 1} von ${sheets}`;
+      const gw = n.ml + n.cols * n.cw + (n.cols - 1) * n.gx, gh = n.mt + n.rows * n.ch + (n.rows - 1) * n.gy;
+      $('#cg-info').innerHTML = `${n.rows * n.cols} pro Bogen · ${records.length ? `${records.length} Datensätze → ${sheets} Bögen` : 'keine Datenquelle (Vorschau mit Feldnamen)'}`
+        + (gw > S.w + 0.5 || gh > S.h + 0.5 ? '<br><b style="color:#c00000">Das Raster ist größer als der Bogen.</b>' : '');
+    };
+    const r = await pubWideDialog('Katalog: mehrere Datensätze pro Bogen', body, ['Speichern', 'Als PDF …', 'Drucken …', 'Katalog entfernen', 'Abbrechen'], (b) => {
+      $('#cg-mode', b).value = cat.mode; $('#cg-sheet', b).value = cat.sheet || 'A4'; $('#cg-land', b).value = cat.land ? '1' : '0';
+      b.addEventListener('input', upd);
+      b.addEventListener('change', (e) => { if (e.target.id === 'cg-mode' || e.target.id === 'cg-sheet' || e.target.id === 'cg-land') autoFit(); upd(); });
+      $('#cg-auto', b).addEventListener('click', () => { autoFit(); upd(); });
+      $('#cg-prev', b).addEventListener('click', () => { if (sheetNo > 0) { sheetNo--; upd(); } });
+      $('#cg-next', b).addEventListener('click', () => { sheetNo++; upd(); });
+      upd();
+    });
+    if (r === 4 || r < 0) return;
+    if (r === 3) {
+      if (state.doc.catalog) { checkpoint(); delete state.doc.catalog; renderCanvas(); status('Katalog-Einstellungen entfernt.'); }
+      return;
+    }
+    cat = read();
+    checkpoint();
+    state.doc.catalog = cat;
+    renderCanvas();
+    if (r === 1) await catalogOutput(cat, 'pdf');
+    else if (r === 2) await catalogOutput(cat, 'print');
+    else status('Katalog-Einstellungen gespeichert.');
+  }
+
+  // Dashed cells on the canvas show the template area.
+  function drawCatalogOverlay() {
+    const p = $('#current-page');
+    const cat = state.doc && state.doc.catalog;
+    if (!p || !cat || cat.mode === 'page' || state.editMaster || (cat.page || 0) !== state.page || $('.cat-overlay', p)) return;
+    const inner = $('.inner', p);
+    const ov = el('div', 'cat-overlay', inner);
+    for (let k = 0; k < cat.rows * cat.cols; k++) {
+      const r = Math.floor(k / cat.cols), c = k % cat.cols;
+      const d = el('div', 'cat-cell' + (k ? '' : ' first'), ov);
+      Object.assign(d.style, { left: (cat.ml + c * (cat.cw + cat.gx)) * PX + 'px', top: (cat.mt + r * (cat.ch + cat.gy)) * PX + 'px', width: cat.cw * PX + 'px', height: cat.ch * PX + 'px' });
+      if (!k) d.dataset.label = 'Vorlagenbereich (Katalog)';
+    }
+  }
+
+  // --- address list editor ---
+
+  const ADDR_COLS = ['Anrede', 'Vorname', 'Nachname', 'Firma', 'Straße', 'PLZ', 'Ort', 'E-Mail'];
+
+  function csvCell(v) {
+    v = String(v == null ? '' : v);
+    return /[;"\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+  }
+
+  function toCsv(cols, rows) {
+    return '﻿' + [cols.map(csvCell).join(';'), ...rows.map((r) => cols.map((c) => csvCell(r[c])).join(';'))].join('\r\n') + '\r\n';
+  }
+
+  async function addressListDialog() {
+    hideBackstage();
+    if (state.editing) finishEditing();
+    const m = state.doc.merge;
+    let cols, rows;
+    if (m && m.columns && m.columns.length && m.type !== 'numbers') {
+      cols = m.columns.slice();
+      rows = (m.rows || []).map((r) => cols.map((c) => (r[c] == null ? '' : String(r[c]))));
+    } else {
+      cols = ADDR_COLS.slice();
+      rows = [cols.map(() => '')];
+    }
+    let listName = m && m.type === 'list' ? m.name : 'Adressliste';
+    const sync = (body) => {
+      cols = $$('thead textarea', body).map((t) => t.value.trim() || 'Spalte');
+      rows = $$('tbody tr', body).map((tr) => $$('textarea', tr).map((t) => t.value));
+    };
+    const draw = (body) => {
+      const head = cols.map((c, i) => `<th><textarea rows="1" spellcheck="false">${escHtml(c)}</textarea><button type="button" class="al-x" data-col="${i}" title="Spalte löschen">&times;</button></th>`).join('');
+      const bodyRows = rows.map((r, ri) => `<tr>${cols.map((_c, ci) => `<td><textarea rows="1">${escHtml(r[ci] || '')}</textarea></td>`).join('')}<td class="al-rx"><button type="button" class="al-x" data-row="${ri}" title="Zeile löschen">&times;</button></td></tr>`).join('');
+      $('.al-wrap', body).innerHTML = `<table class="al-table"><thead><tr>${head}<th></th></tr></thead><tbody>${bodyRows}</tbody></table>`;
+      $('#al-count', body).textContent = `${rows.length} Einträge, ${cols.length} Spalten`;
+    };
+    const r = await pubWideDialog('Adressliste erstellen oder bearbeiten', `
+      <label class="al-name">Name der Liste <input id="al-name" type="text" value="${escHtml(listName)}"></label>
+      <div class="al-wrap"></div>
+      <div class="al-bar"><button type="button" id="al-addrow">+ Zeile</button><button type="button" id="al-addcol">+ Spalte</button><button type="button" id="al-csv">Als CSV speichern …</button><span id="al-count" class="hint"></span></div>
+      <div class="hint">Die erste Zeile enthält die Feldnamen. „Übernehmen“ verwendet die Liste als Datenquelle des Seriendrucks; sie wird im Dokument gespeichert.</div>`,
+    ['Übernehmen', 'Abbrechen'], (body) => {
+      draw(body);
+      body.addEventListener('click', async (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        sync(body);
+        if (b.id === 'al-addrow') { rows.push(cols.map(() => '')); draw(body); const t = $$('tbody tr:last-child textarea', body)[0]; if (t) t.focus(); }
+        else if (b.id === 'al-addcol') { cols.push('Spalte ' + (cols.length + 1)); rows.forEach((x) => x.push('')); draw(body); }
+        else if (b.dataset.row !== undefined) { rows.splice(+b.dataset.row, 1); draw(body); }
+        else if (b.dataset.col !== undefined) { if (cols.length < 2) return; const i = +b.dataset.col; cols.splice(i, 1); rows.forEach((x) => x.splice(i, 1)); draw(body); }
+        else if (b.id === 'al-csv') {
+          const objRows = rows.map((x) => Object.fromEntries(cols.map((c, i) => [c, x[i] || ''])));
+          const name = ($('#al-name').value.trim() || 'Adressliste').replace(/[\\/:*?"<>|]/g, '_') + '.csv';
+          const text = toCsv(cols, objRows);
+          if (api && api.saveTextAs) { const out = await api.saveTextAs(name, text, 'CSV (Semikolon getrennt)', 'csv'); if (out) status('Adressliste gespeichert: ' + out); }
+          else pubDownload(name, text, 'text/csv');
+        }
+      });
+      // Enter moves to the cell below, Tab works as usual.
+      body.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' || e.target.tagName !== 'TEXTAREA' || e.shiftKey) return;
+        e.preventDefault();
+        const td = e.target.closest('td, th');
+        const tr = td.parentElement;
+        const ci = [...tr.children].indexOf(td);
+        let next = tr.parentElement.tagName === 'THEAD' ? $('tbody tr', body) : tr.nextElementSibling;
+        if (!next) { sync(body); rows.push(cols.map(() => '')); draw(body); next = $$('tbody tr', body).pop(); }
+        const t = next && next.children[ci] && $('textarea', next.children[ci]);
+        if (t) t.focus();
+      });
+    });
+    if (r !== 0) return;
+    sync($('#dialog .body'));
+    listName = $('#al-name').value.trim() || 'Adressliste';
+    // unique, non-empty column names
+    const seen = new Set();
+    cols = cols.map((c) => { let n = c, k = 2; while (seen.has(n)) n = c + ' ' + k++; seen.add(n); return n; });
+    const objRows = rows.filter((x) => x.some((v) => String(v).trim())).map((x) => Object.fromEntries(cols.map((c, i) => [c, x[i] || ''])));
+    setMerge({ type: 'list', name: listName, columns: cols, rows: objRows });
+  }
+
+  // ===== 5. Farb- und Schriftschemas =====
+
+  const DEFAULT_SCHEME = ['#2d4a6b', '#85b2e6', '#d75ed6', '#262626', '#f2f2f2'];
+  const SCHEME_SLOTS = ['Hauptfarbe', 'Akzent 1', 'Akzent 2', 'Dunkel (Text)', 'Hell (Fläche)'];
+  const COLOR_SCHEMES = [
+    ['Ozean', ['#1b4f72', '#2e86c1', '#f39c12', '#17202a', '#eaf2f8']],
+    ['Wald', ['#1e5631', '#4c9a2a', '#c9a227', '#1b2615', '#eef6e8']],
+    ['Abendrot', ['#b03a2e', '#e67e22', '#f4d03f', '#3b1f1f', '#fdf2e9']],
+    ['Lavendel', ['#6c3483', '#a569bd', '#e59866', '#2c1a33', '#f5eef8']],
+    ['Schiefer', ['#34495e', '#5d6d7e', '#48c9b0', '#1c2833', '#f2f4f4']],
+    ['Herbst', ['#873600', '#ca6f1e', '#9a7d0a', '#2e1a0e', '#fbf3e6']],
+    ['Kirsche', ['#922b3e', '#d35d6e', '#5b8c85', '#2b1015', '#fbeef0']],
+    ['Minze', ['#117a65', '#45b39d', '#e8836f', '#0e2a24', '#e8f8f5']],
+    ['Sand', ['#9c640c', '#c9a227', '#5d6d7e', '#2d2410', '#fcf8ec']],
+    ['Nacht', ['#1a237e', '#3949ab', '#ffb300', '#0d1033', '#e8eaf6']],
+    ['Zitrus', ['#d35400', '#f1c40f', '#27ae60', '#2d2a12', '#fefbe9']],
+    ['Beere', ['#880e4f', '#c2185b', '#7b1fa2', '#26091a', '#fce4ec']],
+  ];
+  const FONT_SCHEMES = [
+    ['Klassisch', 'Playfair Display', 'Source Sans 3'],
+    ['Modern', 'Montserrat', 'Open Sans'],
+    ['Sachlich', 'Inter', 'Inter'],
+    ['Zeitung', 'Merriweather', 'Lato'],
+    ['Elegant', 'Cormorant Garamond', 'Raleway'],
+    ['Kräftig', 'Oswald', 'Roboto'],
+    ['Plakat', 'Bebas Neue', 'Work Sans'],
+    ['Freundlich', 'Quicksand', 'Nunito'],
+    ['Verspielt', 'Pacifico', 'Poppins'],
+    ['Handschrift', 'Caveat', 'Lato'],
+    ['Buch', 'EB Garamond', 'EB Garamond'],
+    ['Festlich', 'Great Vibes', 'Lora'],
+  ];
+  const HEAD_PT = 16; // text from this size on counts as heading
+
+  const COLOR_RE = /#[0-9a-f]{6}\b|#[0-9a-f]{3}\b|rgb\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\)/gi;
+  const isColorStr = (s) => /^(#[0-9a-f]{3}|#[0-9a-f]{6}|rgb\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\))$/i.test(s.trim());
+
+  // Calls fn(hex) for every colour in the document's pages; fn returns a replacement or undefined.
+  function walkDocColors(fn) {
+    const pages = state.doc.pages.concat(state.doc.masters || [], state.doc.master ? [state.doc.master] : []);
+    const styleRe = /style="([^"]*)"/g;
+    const html = (s) => s.replace(styleRe, (m0, st) => 'style="' + st.replace(COLOR_RE, (c) => fn(toHex(c, c)) || c) + '"');
+    const walk = (v, key) => {
+      if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) { const r = walk(v[i], key); if (r !== undefined) v[i] = r; } return undefined; }
+      if (v && typeof v === 'object') {
+        for (const k of Object.keys(v)) {
+          if (k === 'id' || k === 'd' || k === 'asset' || k === 'src' || k === 'group' || k === 'next') continue;
+          const r = walk(v[k], k);
+          if (r !== undefined) v[k] = r;
+        }
+        return undefined;
+      }
+      if (typeof v !== 'string') return undefined;
+      if (key === 'html') return html(v);
+      if (isColorStr(v)) { const n = fn(toHex(v, v)); return n === undefined ? undefined : n; }
+      return undefined;
+    };
+    for (const p of pages) { walk(p.objects); if (p.bg) walk(p.bg); }
+  }
+
+  function hexLum(h) {
+    const n = parseInt(h.slice(1), 16);
+    const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+    return { l: (max + min) / 510, s: max === min ? 0 : (max - min) / (255 - Math.abs(max + min - 255)) };
+  }
+
+  // The five colours the document uses most, sorted into the scheme slots.
+  function detectSchemeColors() {
+    const count = new Map();
+    walkDocColors((h) => { if (/^#[0-9a-f]{6}$/.test(h)) count.set(h, (count.get(h) || 0) + 1); });
+    const list = [...count.entries()].filter(([h]) => { const { l, s } = hexLum(h); return s > 0.12 && l > 0.06 && l < 0.97; }).sort((a, b) => b[1] - a[1]).map(([h]) => h);
+    const slots = [null, null, null, null, null];
+    for (const h of list) {
+      const { l } = hexLum(h);
+      if (l < 0.22 && !slots[3]) slots[3] = h;
+      else if (l > 0.86 && !slots[4]) slots[4] = h;
+      else { const i = [0, 1, 2].find((k) => !slots[k]); if (i !== undefined) slots[i] = h; }
+      if (slots.every(Boolean)) break;
+    }
+    return slots;
+  }
+
+  function currentColors() {
+    const s = state.doc.scheme;
+    return s && Array.isArray(s.c) && s.c.length === 5 ? s.c.slice() : detectSchemeColors();
+  }
+
+  function applyColorScheme(name, colors) {
+    if (state.editing) finishEditing();
+    const from = currentColors();
+    const map = new Map();
+    from.forEach((c, i) => { if (c && c.toLowerCase() !== colors[i]) map.set(c.toLowerCase(), colors[i]); });
+    checkpoint();
+    let n = 0;
+    walkDocColors((h) => { const r = map.get(h); if (r) { n++; return r; } return undefined; });
+    state.doc.scheme = { ...(state.doc.scheme || {}), colors: name, c: colors.slice() };
+    renderAll();
+    status(`Farbschema „${name}“ angewendet (${n} Farbstellen geändert).`);
+  }
+
+  // Text runs of every text box and table cell: [{ fam, size, len }].
+  function walkDocFonts(fn) {
+    const pages = state.doc.pages.concat(state.doc.masters || [], state.doc.master ? [state.doc.master] : []);
+    const re = /style="([^"]*)"([^>]*)>([^<]*)/g;
+    const conv = (html) => html.replace(re, (m0, st, rest, txt) => {
+      const fm = /font-family:\s*([^;]+)/.exec(st);
+      if (!fm) return m0;
+      const fam = fm[1].split(',')[0].replace(/&quot;|["']/g, '').trim();
+      const sm = /font-size:\s*([\d.]+)pt/.exec(st);
+      const r = fn(fam, sm ? +sm[1] : 11, txt.replace(/&[a-z]+;/g, ' ').length);
+      if (!r) return m0;
+      return `style="${st.replace(/font-family:\s*([^;]+)/, `font-family:'${r}'`)}"${rest}>${txt}`;
+    });
+    for (const p of pages) for (const o of p.objects) {
+      if (o.type === 'text' && o.html) o.html = conv(o.html);
+      if (o.type === 'table' && Array.isArray(o.cells)) for (const row of o.cells) for (const c of row || []) if (c && c.html) c.html = conv(c.html);
+    }
+  }
+
+  function detectSchemeFonts() {
+    const use = new Map();
+    walkDocFonts((fam, size, len) => {
+      const u = use.get(fam) || { len: 0, big: 0, max: 0 };
+      u.len += Math.max(len, 1); if (size >= HEAD_PT) u.big += Math.max(len, 1); u.max = Math.max(u.max, size);
+      use.set(fam, u);
+    });
+    if (!use.size) return { head: null, body: null };
+    const list = [...use.entries()];
+    const body = list.slice().sort((a, b) => (b[1].len - b[1].big) - (a[1].len - a[1].big))[0][0];
+    const heads = list.filter(([f, u]) => f !== body && u.big > 0).sort((a, b) => b[1].big - a[1].big);
+    return { head: heads.length ? heads[0][0] : body, body };
+  }
+
+  function applyFontScheme(name, head, bodyFont) {
+    if (state.editing) finishEditing();
+    const s = state.doc.scheme;
+    const from = s && s.f && s.f.body ? s.f : detectSchemeFonts();
+    checkpoint();
+    let n = 0;
+    if (from.body || from.head) {
+      walkDocFonts((fam, size) => {
+        let r = null;
+        if (from.head === from.body) { if (fam === from.body) r = size >= HEAD_PT ? head : bodyFont; }
+        else if (fam === from.head) r = head;
+        else if (fam === from.body) r = bodyFont;
+        if (r && r !== fam) { n++; return r; }
+        return null;
+      });
+    }
+    state.doc.scheme = { ...(state.doc.scheme || {}), fonts: name, f: { head, body: bodyFont } };
+    collectFonts();
+    renderAll();
+    status(`Schriftschema „${name}“ angewendet (${head} / ${bodyFont}, ${n} Textstellen geändert).`);
+  }
+
+  function schemeMenu(btn, kind) {
+    let m = $('#scheme-menu');
+    if (m) m.remove();
+    m = el('div', null, document.body);
+    m.id = 'scheme-menu';
+    const cur = state.doc.scheme || {};
+    if (kind === 'color') {
+      for (const [name, cs] of COLOR_SCHEMES) {
+        const b = el('button', cur.colors === name ? 'on' : '', m);
+        b.innerHTML = `<span class="sw">${cs.map((c) => `<i style="background:${c}"></i>`).join('')}</span>${escHtml(name)}`;
+        b.addEventListener('click', () => { m.remove(); applyColorScheme(name, cs); });
+      }
+    } else {
+      for (const [name, h, bf] of FONT_SCHEMES) {
+        const b = el('button', cur.fonts === name ? 'on' : '', m);
+        b.innerHTML = `<b style="font-family:'${h}';font-size:16px">${escHtml(h)}</b><span style="font-family:'${bf}'">${escHtml(bf)} · ${escHtml(name)}</span>`;
+        b.addEventListener('click', () => { m.remove(); applyFontScheme(name, h, bf); });
+      }
+    }
+    const r = btn.getBoundingClientRect();
+    m.style.left = Math.min(r.left, window.innerWidth - 260) + 'px';
+    m.style.top = r.bottom + 2 + 'px';
+    setTimeout(() => document.addEventListener('mousedown', function off(e) {
+      if (e.target.closest('#scheme-menu')) return;
+      m.remove(); document.removeEventListener('mousedown', off, true);
+    }, true));
+  }
+
+  function updateSchemeSwatches() {
+    const cs = state.doc && state.doc.scheme && Array.isArray(state.doc.scheme.c) ? state.doc.scheme.c : DEFAULT_SCHEME;
+    $$('.sch-sw').forEach((b, i) => {
+      b.style.setProperty('--c', cs[i] || '#ffffff');
+      b.title = `${SCHEME_SLOTS[i]} ${cs[i] || ''} – Klick: Füllung (im Text: Schriftfarbe), Umschalt+Klick: Linie`;
+    });
+  }
+
+  // ===== wiring =====
+
+  function initPublishing() {
+    Object.assign(commands, {
+      'design-check': openDesignCheck,
+      'pdf-press': () => exportPdfQuality('press'),
+      'pdf-email': () => exportPdfQuality('email'),
+      'blocks-gallery': () => blocksGallery(),
+      'blocks-save': saveBlockDialog,
+      'insert-calendar': insertCalendar,
+      'merge-catalog': catalogDialog,
+      'merge-addrlist': addressListDialog,
+      'scheme-colors': () => schemeMenu($('[data-cmd="scheme-colors"]'), 'color'),
+      'scheme-fonts': () => schemeMenu($('[data-cmd="scheme-fonts"]'), 'font'),
+    });
+    $$('.sch-sw').forEach((b) => b.addEventListener('click', (e) => {
+      const cs = state.doc && state.doc.scheme && Array.isArray(state.doc.scheme.c) ? state.doc.scheme.c : DEFAULT_SCHEME;
+      const c = cs[+b.dataset.i];
+      if (!c) return;
+      if (state.editing) exec('foreColor', c);
+      else if (!selObjs().length) status('Bitte zuerst ein Objekt markieren.');
+      else applyColor(e.shiftKey ? 'line' : 'fill', c);
+    }));
+    // Re-run hooks whenever the canvas is drawn again.
+    const canvas = $('#canvas');
+    if (canvas && window.MutationObserver) {
+      new MutationObserver(() => {
+        drawCatalogOverlay();
+        updateSchemeSwatches();
+        if (dc.open && dc.auto) { clearTimeout(dc.timer); dc.timer = setTimeout(dcRun, 700); }
+      }).observe(canvas, { childList: true });
+    }
+    updateSchemeSwatches();
+    window.pubPublishing = { designCheck, renderPressSheets, renderPdfOutput, downscalePrintImages, prepareCatalogPrint, catalogDialog, addressListDialog, applyColorScheme, applyFontScheme, detectSchemeColors, detectSchemeFonts, BUILTIN_BLOCKS, insertBlock, blocksGallery, loadUserBlocks, saveBlockDialog, COLOR_SCHEMES, FONT_SCHEMES, toCsv, calendarTable };
+  }
+  // ---------- end of publishing ----------
 
   // ---------- wiring ----------
 
@@ -7082,6 +8390,7 @@
     initEffects();
     initTextFlow();
     initTextFormatting();
+    initPublishing();
 
     window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();

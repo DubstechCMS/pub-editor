@@ -363,3 +363,73 @@ body.hide-guides .page.interactive .obj.text.chain-next::before { display: none;
 .tf-marks i.pm { transform: none; }
 #print-root .tf-marks, .page:not(.interactive) .tf-marks { display: none !important; }
 @media print { .tf-marks { display: none !important; } }
+/* publishing (1.6): Designprüfung, Druckerei-PDF, Bausteine, Katalog, Adressliste, Schemas */
+#dialog.wide { max-width: 880px; }
+#dc-host { position: fixed; left: -30000px; top: 0; visibility: hidden; pointer-events: none; }
+#dc-panel { position: fixed; right: 24px; top: 168px; z-index: 70; width: 340px; max-height: calc(100vh - 220px); display: flex; flex-direction: column; background: #fff; border: 1px solid #bbb; border-top: 3px solid var(--accent); box-shadow: 0 6px 20px rgba(0,0,0,.25); padding: 8px 12px 10px; }
+#dc-panel[hidden] { display: none; }
+#dc-panel .dc-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+#dc-panel .dc-head button { background: none; border: 0; font-size: 18px; line-height: 1; cursor: pointer; padding: 0 4px; }
+#dc-panel .dc-bar { display: flex; align-items: center; gap: 10px; }
+#dc-panel .dc-bar button { padding: 4px 10px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+#dc-sum { color: #555; font-size: 11px; margin: 6px 0; }
+#dc-sum .dc-ok { color: #2e7d32; font-size: 12px; }
+#dc-list { overflow-y: auto; flex: 1; }
+.dc-item { display: flex; gap: 6px; align-items: flex-start; padding: 5px 2px; border-top: 1px solid #eee; }
+.dc-item .dc-ic { width: 16px; flex: none; text-align: center; }
+.dc-item.error .dc-ic { color: #c00000; }
+.dc-item.warn .dc-ic { color: #c77700; }
+.dc-item.info .dc-ic { color: #2b7bd6; }
+.dc-item .dc-text { flex: 1; line-height: 1.35; }
+.dc-item .dc-text small { display: block; color: #888; }
+.dc-item button { flex: none; padding: 2px 6px; border: 1px solid #aaa; background: #fff; cursor: pointer; font-size: 11px; }
+.press-info { position: absolute; font: 6pt Arial, 'Liberation Sans', sans-serif; color: #000; white-space: nowrap; }
+.bl-tabs { display: flex; gap: 4px; margin-bottom: 8px; flex-wrap: wrap; }
+.bl-tabs button, .al-bar button, .cat-dlg button { font: inherit; padding: 3px 10px; border: 1px solid #aaa; background: #fff; cursor: pointer; }
+.bl-tabs button.on { background: var(--accent-light); border-color: var(--accent); }
+.bl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 10px; max-height: 430px; overflow-y: auto; padding: 2px; }
+.bl-card { position: relative; border: 1px solid var(--border); background: #fafafa; cursor: pointer; display: flex; flex-direction: column; }
+.bl-card:hover { border-color: var(--accent); background: var(--accent-light); }
+.bl-th { height: 108px; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #fff; border-bottom: 1px solid #eee; }
+.bl-th .page { box-shadow: 0 0 0 1px #eee; pointer-events: none; }
+.bl-name { padding: 4px 6px; line-height: 1.25; }
+.bl-name small { display: block; color: #777; }
+.bl-del { position: absolute; right: 2px; top: 2px; width: 20px; height: 20px; padding: 0; line-height: 1; border: 1px solid #bbb; background: #fff; cursor: pointer; }
+.bl-del:hover { color: #c00000; border-color: #c00000; }
+#dialog .body .al-name input { width: 260px; }
+.al-wrap { max-height: 360px; overflow: auto; border: 1px solid #ccc; margin: 6px 0; }
+.al-table { border-collapse: collapse; }
+.al-table th, .al-table td { border: 1px solid #ddd; padding: 0; position: relative; }
+.al-table th { background: #f0f3f7; }
+.al-table textarea { font: inherit; width: 106px; border: 0; padding: 3px 5px; resize: none; display: block; background: transparent; overflow: hidden; white-space: nowrap; }
+.al-table th textarea { font-weight: 600; padding-right: 18px; }
+.al-table textarea:focus { outline: 2px solid var(--sel); outline-offset: -2px; background: #fff; }
+.al-table .al-x { position: absolute; right: 1px; top: 2px; border: 0; background: none; color: #999; cursor: pointer; padding: 0 3px; }
+.al-table .al-x:hover { color: #c00000; }
+.al-table td.al-rx { border: 0; width: 22px; }
+.al-bar { display: flex; gap: 6px; align-items: center; }
+.cat-dlg { display: flex; gap: 16px; }
+.cat-form { width: 400px; }
+#dialog .body .cat-form input[type=number] { width: 64px; }
+#dialog .body .cat-form label > span { display: inline-flex; gap: 4px; align-items: center; }
+.cat-prev { width: 320px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+#cg-view { width: 310px; height: 390px; display: flex; align-items: center; justify-content: center; background: #e9e9e9; }
+#cg-view .page { box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+.cat-nav { display: flex; gap: 8px; align-items: center; }
+.catalog-cell { position: absolute; overflow: hidden; }
+.catalog-marks { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+#print-root .catalog-cell .page { box-shadow: none; }
+.cat-overlay { position: absolute; left: 0; top: 0; pointer-events: none; }
+.cat-overlay .cat-cell { position: absolute; border: 1px dashed rgba(215, 94, 214, .55); }
+.cat-overlay .cat-cell.first { border: 1.5px dashed #b03ab0; background: rgba(215, 94, 214, .05); }
+.cat-overlay .cat-cell.first::before { content: attr(data-label); position: absolute; left: 0; top: -14px; font: 10px sans-serif; color: #b03ab0; white-space: nowrap; }
+#print-root .cat-overlay { display: none; }
+#scheme-menu { position: fixed; z-index: 90; background: #fff; border: 1px solid #bbb; box-shadow: 0 6px 20px rgba(0,0,0,.25); padding: 4px; display: grid; grid-template-columns: 1fr 1fr; gap: 2px; max-height: 70vh; overflow-y: auto; }
+#scheme-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; background: none; border: 1px solid transparent; padding: 5px 8px; cursor: pointer; text-align: left; min-width: 150px; }
+#scheme-menu button:hover { background: var(--accent-hover); border-color: #a9c1dc; }
+#scheme-menu button.on { background: var(--accent-light); border-color: #8fb0d4; }
+#scheme-menu .sw { display: flex; }
+#scheme-menu .sw i { width: 22px; height: 16px; display: block; }
+#ribbon .sch-col .row { gap: 3px; }
+#ribbon button.sch-sw { width: 18px; height: 18px; min-height: 18px; padding: 0; border: 1px solid #999; background: var(--c, #fff); }
+#ribbon button.sch-sw:hover { background: var(--c, #fff); border-color: #000; }

@@ -207,6 +207,16 @@
         </div>
         <label>WordArt</label>
       </div>
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="blocks-gallery" title="Fertige Bausteine einfügen: Kopfzeilen, Logos, Kalender, Adressblock, Coupon und eigene"><i class="ic ic-blocks"></i><span>Bausteine</span></button>
+          <div class="col">
+            <button data-cmd="insert-calendar" title="Monatskalender als Tabelle einfügen"><i class="ic ic-calendar"></i><span class="cl">Kalender</span></button>
+            <button data-cmd="blocks-save" title="Markierte Objekte als eigenen Baustein speichern"><i class="ic ic-blocksave"></i><span class="cl">Als Baustein speichern</span></button>
+          </div>
+        </div>
+        <label>Bausteine</label>
+      </div>
     </div>
 
     <div class="panel" data-panel="format">
@@ -426,6 +436,17 @@
       </div>
       <div class="group">
         <div class="row">
+          <button class="big" data-cmd="scheme-colors" title="Farbschema: die fünf Farben des Dokuments gemeinsam austauschen"><i class="ic ic-scheme"></i><span>Farben</span></button>
+          <button class="big" data-cmd="scheme-fonts" title="Schriftschema: Überschriften- und Textschrift gemeinsam austauschen"><i class="ic ic-fontscheme"></i><span>Schriften</span></button>
+          <div class="col sch-col">
+            <div class="row"><button class="sch-sw" data-i="0"></button><button class="sch-sw" data-i="1"></button><button class="sch-sw" data-i="2"></button></div>
+            <div class="row"><button class="sch-sw" data-i="3"></button><button class="sch-sw" data-i="4"></button></div>
+          </div>
+        </div>
+        <label>Schemas</label>
+      </div>
+      <div class="group">
+        <div class="row">
           <button class="big" data-cmd="layout-guides" title="Ränder, Spalten und Zeilen als Führungslinien einstellen"><i class="ic ic-grid"></i><span>Führungs-<br>linien</span></button>
           <div class="col">
             <label class="check"><input type="checkbox" id="show-guides" checked> Führungslinien anzeigen</label>
@@ -474,6 +495,13 @@
       </div>
       <div class="group">
         <div class="row">
+          <button class="big" data-cmd="merge-addrlist" title="Adressliste anlegen oder bearbeiten und als Datenquelle verwenden"><i class="ic ic-addrlist"></i><span>Adressliste<br>bearbeiten</span></button>
+          <button class="big" data-cmd="merge-catalog" title="Katalog: mehrere Datensätze pro Bogen, z. B. Namensschilder oder Etiketten"><i class="ic ic-catalog"></i><span>Katalog</span></button>
+        </div>
+        <label>Liste und Katalog</label>
+      </div>
+      <div class="group">
+        <div class="row">
           <button class="big" data-cmd="merge-pdf"><i class="ic ic-pdf"></i><span>Seriendruck<br>als PDF</span></button>
           <button class="big" data-cmd="merge-print"><i class="ic ic-print"></i><span>Seriendruck<br>drucken</span></button>
         </div>
@@ -496,6 +524,12 @@
         </div>
         <label>Anzeigen</label>
       </div>
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="design-check" title="Dokument auf Probleme prüfen: Überlauf, Ränder, Bildauflösung, Schriften"><i class="ic ic-check"></i><span>Design-<br>prüfung</span></button>
+        </div>
+        <label>Prüfen</label>
+      </div>
     </div>
   </section>
 
@@ -507,6 +541,9 @@
       <button data-cmd="save">Speichern</button>
       <button data-cmd="save-as">Speichern unter</button>
       <button data-cmd="export-pdf">Als PDF speichern</button>
+      <button data-cmd="pdf-press">Für Druckerei speichern</button>
+      <button data-cmd="pdf-email">PDF für E-Mail</button>
+      <button data-cmd="design-check">Designprüfung</button>
       <button data-cmd="print">Drucken</button>
       <button data-cmd="tf-doc-props">Eigenschaften</button>
       <button data-cmd="batch-convert">Mehrere .pub umwandeln</button>
@@ -525,7 +562,9 @@
       <div class="cards">
         <button data-cmd="open" class="card"><i class="ic ic-open"></i><b>Öffnen</b><span>.pub- oder .pbe-Datei</span></button>
         <button data-cmd="new" class="card"><i class="ic ic-page"></i><b>Leere Seite</b><span>A4 hoch</span></button>
-        <button data-cmd="export-pdf" class="card"><i class="ic ic-pdf"></i><b>Als PDF speichern</b><span>für Druckerei oder E-Mail</span></button>
+        <button data-cmd="export-pdf" class="card"><i class="ic ic-pdf"></i><b>Als PDF speichern</b><span>Seiten wie im Editor</span></button>
+        <button data-cmd="pdf-press" class="card"><i class="ic ic-printshop"></i><b>Für Druckerei</b><span>PDF mit Beschnitt und Schnittmarken</span></button>
+        <button data-cmd="design-check" class="card"><i class="ic ic-check"></i><b>Designprüfung</b><span>Probleme vor dem Druck finden</span></button>
         <button data-cmd="batch-convert" class="card"><i class="ic ic-pages"></i><b>Mehrere .pub umwandeln</b><span>ganzen Ordner auf einmal</span></button>
       </div>
     </main>
