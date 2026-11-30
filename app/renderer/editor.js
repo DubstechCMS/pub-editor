@@ -183,6 +183,7 @@
     } else if (o.type === 'table') {
       renderTable(d, o);
     }
+    applyEffects(d, o);
     if (o.type !== 'shape' && o.stroke && o.stroke !== 'none' && o.strokeWidth) {
       const svg = document.createElementNS(SVGNS, 'svg');
       svg.setAttribute('class', 'border');
@@ -900,6 +901,7 @@
   }
 
   function startEditing(o, ev) {
+    if (wordArtEditHook(o)) return;
     const d = objEl(o.id);
     if (!d) return;
     state.selected = o.id;
@@ -1142,7 +1144,7 @@
         const x0 = dd.start.x - x, y0 = dd.start.y - y, x1 = pt.x - x, y1 = pt.y - y;
         o = { id: freshId(), type: 'shape', x, y, w: Math.max(w, 0.5), h: Math.max(h, 0.5), vw: Math.max(w, 0.5), vh: Math.max(h, 0.5), d: `M${x0},${y0} L${x1},${y1}`, fill: 'none', stroke: '#000000', strokeWidth: 1 };
       } else if (SHAPES[dd.tool]) {
-        o = { id: freshId(), type: 'shape', x, y, w, h, vw: w, vh: h, d: SHAPES[dd.tool].d(w, h), fill: '#dce6f1', stroke: '#2d4a6b', strokeWidth: 1 };
+        o = { id: freshId(), type: 'shape', x, y, w, h, vw: w, vh: h, d: SHAPES[dd.tool].d(w, h), fill: SHAPES[dd.tool].open ? 'none' : '#dce6f1', stroke: '#2d4a6b', strokeWidth: 1 };
       } else if (dd.tool === 'ellipse') {
         o = { id: freshId(), type: 'shape', x, y, w, h, vw: w, vh: h, d: `M0,${h / 2} A${w / 2},${h / 2} 0 1 0 ${w},${h / 2} A${w / 2},${h / 2} 0 1 0 0,${h / 2} Z`, fill: '#dce6f1', stroke: '#2d4a6b', strokeWidth: 1 };
       } else {
@@ -1226,6 +1228,7 @@
   }
 
   function updateRibbonState() {
+    effectsSync();
     syncAutofitUi();
     const f = currentFontSize();
     if (!f) return;
@@ -1870,7 +1873,7 @@
       const close = (i) => { bd.hidden = true; window.removeEventListener('keydown', onKey, true); resolve(i); };
       const onKey = (e) => {
         if (e.key === 'Escape') { e.stopPropagation(); close(buttons.length - 1); }
-        if (e.key === 'Enter' && e.target.tagName !== 'SELECT') { e.stopPropagation(); e.preventDefault(); close(0); }
+        if (e.key === 'Enter' && e.target.tagName !== 'SELECT' && e.target.tagName !== 'TEXTAREA') { e.stopPropagation(); e.preventDefault(); close(0); }
       };
       buttons.forEach((b, i) => {
         const btn = el('button', i === 0 ? 'primary' : '', bar);
@@ -2505,7 +2508,7 @@
   }
 
   function objKindName(o) {
-    return o.type === 'text' ? 'Textfeld' : o.type === 'image' ? 'Bild' : o.type === 'table' ? 'Tabelle' : 'Form';
+    return o.type === 'text' ? (o.wordart ? 'WordArt' : 'Textfeld') : o.type === 'image' ? 'Bild' : o.type === 'table' ? 'Tabelle' : 'Form';
   }
 
   async function formatObjectDialog() {
@@ -2540,6 +2543,7 @@
         <div class="fmt-row"><label>Vertikal <select id="f-valign"><option value="top">oben</option><option value="middle">mittig</option><option value="bottom">unten</option></select></label></div>
         <div class="fmt-row"><label>Automatisch anpassen <select id="f-autofit">${AUTOFIT.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select></label></div>`;
     }
+    body += effectsDialogHtml(sel);
     body += '</div>' + (one ? '' : `<div class="hint">${sel.length} Objekte markiert: nur geänderte Felder werden übernommen.</div>`);
     const touched = new Set();
     const r = await dialog(one ? objKindName(o) + ' formatieren' : 'Objekte formatieren', body, ['OK', 'Abbrechen'], (b) => {
@@ -2553,6 +2557,7 @@
         if (e.target.id === 'f-h') { $('#f-w', b).value = (+e.target.value * ratio).toFixed(2); touched.add('f-w'); }
       });
       if ($('#f-fill', b)) $('#f-fill', b).addEventListener('input', () => { $('#f-nofill', b).checked = false; touched.add('f-nofill'); });
+      effectsDialogOpen(b);
     });
     if (r !== 0 || !touched.size) return;
     const val = (id) => +$('#' + id).value;
@@ -2582,6 +2587,7 @@
       }
       if (touched.has('f-dash')) x.dash = $('#f-dash').value;
     }
+    effectsDialogApply(sel, touched);
     if (text) {
       const np = [...pad];
       for (const [id, i] of [['f-pt', 0], ['f-pr', 1], ['f-pb', 2], ['f-pl', 3]]) if (touched.has(id)) np[i] = Math.max(0, pt(id));
@@ -2676,6 +2682,7 @@
       { label: 'In den Hintergrund', run: () => reorder(false) },
       ...groupMenuItems(),
       ...tableMenuItems(),
+      ...effectsMenuItems(),
       '-',
       { label: one ? objKindName(one) + ' formatieren …' : 'Objekte formatieren …', run: formatObjectDialog },
     ];
@@ -4392,6 +4399,800 @@
   }
   // ---------- end of groups and tables ----------
 
+  // ---------- effects (1.5) ----------
+  // WordArt text shapes, shadows, fill effects and more AutoShapes.
+  // Model (all optional, old documents load unchanged):
+  //   o.shadow = { x, y, blur, color, opacity }   offsets/blur in pt, opacity 0..1
+  //   o.fillFx = { type: 'solid'|'linear'|'radial', color2, angle, transp, stops? }
+  //              extends o.fill (first colour); angle in degrees, 0 = left → right,
+  //              90 = top → bottom; transp 0..1; stops [[offset 0..1, color, opacity]]
+  //   text objects with o.wordart = { shape, fill, fill2, stroke, strokeWidth, fit }
+  //   are WordArt. With fit or any shape other than 'plain-text' the text is
+  //   drawn as SVG that fills the frame; otherwise it stays editable HTML.
+
+  // --- AutoShapes ---
+  const f2 = (n) => +(+n).toFixed(2);
+  // subs: [[closed, [[x, y], …]], …] in fractions of the box
+  function fracPath(w, h, subs) {
+    return subs.map(([closed, pts]) => pts.map(([x, y], i) => `${i ? 'L' : 'M'}${f2(x * w)},${f2(y * h)}`).join(' ') + (closed ? ' Z' : '')).join(' ');
+  }
+  const poly = (pts) => (w, h) => fracPath(w, h, [[true, pts]]);
+  function starPts(n, inner, jitter) {
+    const pts = [];
+    for (let i = 0; i < n * 2; i++) {
+      const j = jitter ? jitter[i % jitter.length] : [0, 1];
+      const a = -Math.PI / 2 + (i + j[0]) * Math.PI / n;
+      const r = (i % 2 ? inner : 1) * j[1];
+      pts.push([0.5 + Math.cos(a) * r / 2, 0.5 + Math.sin(a) * r / 2]);
+    }
+    return pts;
+  }
+  const star = (n, inner, jitter) => poly(starPts(n, inner, jitter));
+  const mirX = (pts) => pts.map(([x, y]) => [1 - x, y]);
+  const mirY = (pts) => pts.map(([x, y]) => [x, 1 - y]);
+  const swapXY = (pts) => pts.map(([x, y]) => [y, x]);
+  const ARROW_R = [[0, 0.3], [0.6, 0.3], [0.6, 0], [1, 0.5], [0.6, 1], [0.6, 0.7], [0, 0.7]];
+  const ARROW_LR = [[0, 0.5], [0.25, 0], [0.25, 0.3], [0.75, 0.3], [0.75, 0], [1, 0.5], [0.75, 1], [0.75, 0.7], [0.25, 0.7], [0.25, 1]];
+  const ARROW_4 = [[0.5, 0], [0.72, 0.2], [0.6, 0.2], [0.6, 0.4], [0.8, 0.4], [0.8, 0.28], [1, 0.5], [0.8, 0.72], [0.8, 0.6], [0.6, 0.6], [0.6, 0.8], [0.72, 0.8],
+    [0.5, 1], [0.28, 0.8], [0.4, 0.8], [0.4, 0.6], [0.2, 0.6], [0.2, 0.72], [0, 0.5], [0.2, 0.28], [0.2, 0.4], [0.4, 0.4], [0.4, 0.2], [0.28, 0.2]];
+  const RIBBON_DOWN = [[true, [[0, 0], [0.25, 0], [0.25, 0.25], [0.75, 0.25], [0.75, 0], [1, 0], [0.9, 0.375], [1, 0.75], [0.82, 0.75], [0.82, 1], [0.18, 1], [0.18, 0.75], [0, 0.75], [0.1, 0.375]]],
+    [false, [[0.25, 0.25], [0.25, 0.85], [0.18, 0.75]]], [false, [[0.75, 0.25], [0.75, 0.85], [0.82, 0.75]]]];
+  const ellipseSub = (cx, cy, rx, ry, ccw) => (ccw
+    ? `M${f2(cx + rx)},${f2(cy)} A${f2(rx)} ${f2(ry)} 0 1 0 ${f2(cx - rx)},${f2(cy)} A${f2(rx)} ${f2(ry)} 0 1 0 ${f2(cx + rx)},${f2(cy)} Z`
+    : `M${f2(cx - rx)},${f2(cy)} A${f2(rx)} ${f2(ry)} 0 1 1 ${f2(cx + rx)},${f2(cy)} A${f2(rx)} ${f2(ry)} 0 1 1 ${f2(cx - rx)},${f2(cy)} Z`);
+  function cloudPath(w, h) {
+    const cx = w / 2, cy = h * 0.42, rx = w * 0.42, ry = h * 0.33, n = 10;
+    const pts = [];
+    for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2 + 0.2; pts.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]); }
+    let d = `M${f2(pts[0][0])},${f2(pts[0][1])}`;
+    for (let i = 1; i <= n; i++) {
+      const [x0, y0] = pts[i - 1], [x1, y1] = pts[i % n];
+      const r = Math.hypot(x1 - x0, y1 - y0) * 0.62;
+      d += ` A${f2(r)} ${f2(r)} 0 0 1 ${f2(x1)},${f2(y1)}`;
+    }
+    d += ' Z ' + ellipseSub(w * 0.22, h * 0.86, w * 0.05, h * 0.045) + ' ' + ellipseSub(w * 0.12, h * 0.96, w * 0.03, h * 0.03);
+    return d;
+  }
+  const EXPLODE1 = [[0, 1], [0.15, 1], [-0.2, 0.95], [0.1, 1.1], [0.25, 0.9], [-0.1, 1], [0.3, 1.05], [0, 0.85], [-0.25, 1], [0.1, 0.9], [0.2, 1.1], [-0.15, 0.95]];
+  const EXPLODE2 = [[0.3, 1], [-0.3, 0.8], [0.1, 1.15], [0.4, 0.7], [-0.2, 1], [0, 1.2], [0.3, 0.85], [-0.4, 1.05], [0.2, 0.75], [0.1, 1.1], [-0.3, 0.9], [0.4, 1], [0, 0.8], [-0.2, 1.15]];
+
+  const MORE_SHAPES = {
+    rtriangle: { name: 'Rechtwinkliges Dreieck', d: poly([[0, 0], [1, 1], [0, 1]]) },
+    parallelogram: { name: 'Parallelogramm', d: poly([[0.25, 0], [1, 0], [0.75, 1], [0, 1]]) },
+    trapezoid: { name: 'Trapez', d: poly([[0.2, 0], [0.8, 0], [1, 1], [0, 1]]) },
+    pentagon: { name: 'Fünfeck', d: poly([[0.5, 0], [1, 0.38], [0.81, 1], [0.19, 1], [0, 0.38]]) },
+    hexagon: { name: 'Sechseck', d: poly([[0.25, 0], [0.75, 0], [1, 0.5], [0.75, 1], [0.25, 1], [0, 0.5]]) },
+    octagon: { name: 'Achteck', d: poly([[0.29, 0], [0.71, 0], [1, 0.29], [1, 0.71], [0.71, 1], [0.29, 1], [0, 0.71], [0, 0.29]]) },
+    plus: { name: 'Kreuz', d: poly([[0.33, 0], [0.67, 0], [0.67, 0.33], [1, 0.33], [1, 0.67], [0.67, 0.67], [0.67, 1], [0.33, 1], [0.33, 0.67], [0, 0.67], [0, 0.33], [0.33, 0.33]]) },
+    frame: { name: 'Rahmen', d: (w, h) => { const t = Math.min(w, h) * 0.12; return `M0,0 L${f2(w)},0 L${f2(w)},${f2(h)} L0,${f2(h)} Z M${f2(t)},${f2(t)} L${f2(t)},${f2(h - t)} L${f2(w - t)},${f2(h - t)} L${f2(w - t)},${f2(t)} Z`; } },
+    donut: { name: 'Ring', d: (w, h) => ellipseSub(w / 2, h / 2, w / 2, h / 2) + ' ' + ellipseSub(w / 2, h / 2, w * 0.3, h * 0.3, true) },
+    can: { name: 'Zylinder', d: (w, h) => `M0,${f2(h * 0.15)} A${f2(w / 2)} ${f2(h * 0.15)} 0 0 1 ${f2(w)},${f2(h * 0.15)} L${f2(w)},${f2(h * 0.85)} A${f2(w / 2)} ${f2(h * 0.15)} 0 0 1 0,${f2(h * 0.85)} Z M0,${f2(h * 0.15)} A${f2(w / 2)} ${f2(h * 0.15)} 0 0 0 ${f2(w)},${f2(h * 0.15)}` },
+    cube: { name: 'Würfel', d: (w, h) => fracPath(w, h, [[true, [[0, 0.25], [0.25, 0], [1, 0], [1, 0.75], [0.75, 1], [0, 1]]], [false, [[0, 0.25], [0.75, 0.25], [0.75, 1]]], [false, [[0.75, 0.25], [1, 0]]]]) },
+    moon: { name: 'Mond', d: (w, h) => `M${f2(w * 0.75)},0 A${f2(w * 0.75)} ${f2(h / 2)} 0 1 0 ${f2(w * 0.75)},${f2(h)} A${f2(w * 0.5)} ${f2(h / 2)} 0 0 1 ${f2(w * 0.75)},0 Z` },
+    lightning: { name: 'Blitz', d: poly([[0.38, 0], [0.62, 0.3], [0.52, 0.36], [0.82, 0.62], [0.72, 0.68], [1, 1], [0.5, 0.76], [0.6, 0.7], [0.22, 0.47], [0.34, 0.4], [0, 0.14]]) },
+    // stars and banners
+    star4: { name: 'Stern mit 4 Zacken', d: star(4, 0.38) },
+    star6: { name: 'Stern mit 6 Zacken', d: star(6, 0.55) },
+    star8: { name: 'Stern mit 8 Zacken', d: star(8, 0.6) },
+    star16: { name: 'Stern mit 16 Zacken', d: star(16, 0.72) },
+    star24: { name: 'Stern mit 24 Zacken', d: star(24, 0.78) },
+    star32: { name: 'Stern mit 32 Zacken', d: star(32, 0.82) },
+    seal: { name: 'Siegel', d: star(20, 0.88) },
+    explosion1: { name: 'Explosion 1', d: star(12, 0.55, EXPLODE1) },
+    explosion2: { name: 'Explosion 2', d: star(14, 0.5, EXPLODE2) },
+    ribbondown: { name: 'Band nach unten', d: (w, h) => fracPath(w, h, RIBBON_DOWN) },
+    ribbonup: { name: 'Band nach oben', d: (w, h) => fracPath(w, h, RIBBON_DOWN.map(([c, p]) => [c, mirY(p)])) },
+    wavebanner: { name: 'Welle', d: (w, h) => `M0,${f2(h * 0.2)} C${f2(w * 0.3)},${f2(-h * 0.08)} ${f2(w * 0.7)},${f2(h * 0.48)} ${f2(w)},${f2(h * 0.2)} L${f2(w)},${f2(h * 0.8)} C${f2(w * 0.7)},${f2(h * 1.08)} ${f2(w * 0.3)},${f2(h * 0.52)} 0,${f2(h * 0.8)} Z` },
+    doublewave: { name: 'Doppelwelle', d: (w, h) => `M0,${f2(h * 0.18)} Q${f2(w * 0.125)},${f2(-h * 0.02)} ${f2(w * 0.25)},${f2(h * 0.18)} T${f2(w * 0.5)},${f2(h * 0.18)} T${f2(w * 0.75)},${f2(h * 0.18)} T${f2(w)},${f2(h * 0.18)} L${f2(w)},${f2(h * 0.82)} Q${f2(w * 0.875)},${f2(h * 1.02)} ${f2(w * 0.75)},${f2(h * 0.82)} T${f2(w * 0.5)},${f2(h * 0.82)} T${f2(w * 0.25)},${f2(h * 0.82)} T0,${f2(h * 0.82)} Z` },
+    // block arrows
+    arrowl: { name: 'Pfeil nach links', d: poly(mirX(ARROW_R)) },
+    arrowu: { name: 'Pfeil nach oben', d: poly(mirY(swapXY(ARROW_R))) },
+    arrowd: { name: 'Pfeil nach unten', d: poly(swapXY(ARROW_R)) },
+    arrowlr: { name: 'Doppelpfeil links-rechts', d: poly(ARROW_LR) },
+    arrowud: { name: 'Doppelpfeil oben-unten', d: poly(swapXY(ARROW_LR)) },
+    arrow4: { name: 'Pfeil in vier Richtungen', d: poly(ARROW_4) },
+    notched: { name: 'Eingekerbter Pfeil', d: poly([...ARROW_R, [0.15, 0.5]]) },
+    pentarrow: { name: 'Richtungspfeil', d: poly([[0, 0], [0.75, 0], [1, 0.5], [0.75, 1], [0, 1]]) },
+    chevron: { name: 'Winkelpfeil', d: poly([[0, 0], [0.7, 0], [1, 0.5], [0.7, 1], [0, 1], [0.3, 0.5]]) },
+    // callouts
+    roundcallout: { name: 'Abgerundete Legende', d: (w, h) => { const b = h * 0.75, r = Math.min(w, b) * 0.15; return `M${f2(r)},0 L${f2(w - r)},0 Q${f2(w)},0 ${f2(w)},${f2(r)} L${f2(w)},${f2(b - r)} Q${f2(w)},${f2(b)} ${f2(w - r)},${f2(b)} L${f2(w * 0.42)},${f2(b)} L${f2(w * 0.2)},${f2(h)} L${f2(w * 0.26)},${f2(b)} L${f2(r)},${f2(b)} Q0,${f2(b)} 0,${f2(b - r)} L0,${f2(r)} Q0,0 ${f2(r)},0 Z`; } },
+    ovalcallout: { name: 'Ovale Legende', d: (w, h) => { const cx = w / 2, cy = h * 0.4, rx = w / 2, ry = h * 0.4; const p = (a) => `${f2(cx + rx * Math.cos(a * Math.PI / 180))},${f2(cy + ry * Math.sin(a * Math.PI / 180))}`; return `M${p(105)} L${f2(w * 0.15)},${f2(h)} L${p(130)} A${f2(rx)} ${f2(ry)} 0 1 1 ${p(105)} Z`; } },
+    cloudcallout: { name: 'Wolkenlegende', d: cloudPath },
+    // brackets (open paths, drawn without fill)
+    lbracket: { name: 'Eckige Klammer links', open: true, d: (w, h) => `M${f2(w)},0 Q0,0 0,${f2(Math.min(h * 0.08, w))} L0,${f2(h - Math.min(h * 0.08, w))} Q0,${f2(h)} ${f2(w)},${f2(h)}` },
+    rbracket: { name: 'Eckige Klammer rechts', open: true, d: (w, h) => `M0,0 Q${f2(w)},0 ${f2(w)},${f2(Math.min(h * 0.08, w))} L${f2(w)},${f2(h - Math.min(h * 0.08, w))} Q${f2(w)},${f2(h)} 0,${f2(h)}` },
+    lbrace: { name: 'Geschweifte Klammer links', open: true, d: (w, h) => `M${f2(w)},0 Q${f2(w / 2)},0 ${f2(w / 2)},${f2(h * 0.1)} L${f2(w / 2)},${f2(h * 0.4)} Q${f2(w / 2)},${f2(h / 2)} 0,${f2(h / 2)} Q${f2(w / 2)},${f2(h / 2)} ${f2(w / 2)},${f2(h * 0.6)} L${f2(w / 2)},${f2(h * 0.9)} Q${f2(w / 2)},${f2(h)} ${f2(w)},${f2(h)}` },
+    rbrace: { name: 'Geschweifte Klammer rechts', open: true, d: (w, h) => `M0,0 Q${f2(w / 2)},0 ${f2(w / 2)},${f2(h * 0.1)} L${f2(w / 2)},${f2(h * 0.4)} Q${f2(w / 2)},${f2(h / 2)} ${f2(w)},${f2(h / 2)} Q${f2(w / 2)},${f2(h / 2)} ${f2(w / 2)},${f2(h * 0.6)} L${f2(w / 2)},${f2(h * 0.9)} Q${f2(w / 2)},${f2(h)} 0,${f2(h)}` },
+    dbracket: { name: 'Doppelte Klammer', open: true, d: (w, h) => { const r = Math.min(w * 0.1, h * 0.1); return `M${f2(r)},0 Q0,0 0,${f2(r)} L0,${f2(h - r)} Q0,${f2(h)} ${f2(r)},${f2(h)} M${f2(w - r)},0 Q${f2(w)},0 ${f2(w)},${f2(r)} L${f2(w)},${f2(h - r)} Q${f2(w)},${f2(h)} ${f2(w - r)},${f2(h)}`; } },
+    // flowchart
+    fcprocess: { name: 'Flussdiagramm: Prozess', d: poly([[0, 0], [1, 0], [1, 1], [0, 1]]) },
+    fcalt: { name: 'Flussdiagramm: Alternativer Prozess', d: (w, h) => SHAPES.round.d(w, h) },
+    fcdecision: { name: 'Flussdiagramm: Verzweigung', d: poly([[0.5, 0], [1, 0.5], [0.5, 1], [0, 0.5]]) },
+    fcdata: { name: 'Flussdiagramm: Daten', d: poly([[0.2, 0], [1, 0], [0.8, 1], [0, 1]]) },
+    fcpredef: { name: 'Flussdiagramm: Vordefinierter Prozess', d: (w, h) => fracPath(w, h, [[true, [[0, 0], [1, 0], [1, 1], [0, 1]]], [false, [[0.12, 0], [0.12, 1]]], [false, [[0.88, 0], [0.88, 1]]]]) },
+    fcdocument: { name: 'Flussdiagramm: Dokument', d: (w, h) => `M0,0 L${f2(w)},0 L${f2(w)},${f2(h * 0.82)} Q${f2(w * 0.75)},${f2(h * 0.66)} ${f2(w * 0.5)},${f2(h * 0.84)} Q${f2(w * 0.25)},${f2(h * 1.02)} 0,${f2(h * 0.86)} Z` },
+    fcterminator: { name: 'Flussdiagramm: Grenzstelle', d: (w, h) => { const rx = Math.min(w / 2, h / 2), ry = h / 2; return `M${f2(rx)},0 L${f2(w - rx)},0 A${f2(rx)} ${f2(ry)} 0 0 1 ${f2(w - rx)},${f2(h)} L${f2(rx)},${f2(h)} A${f2(rx)} ${f2(ry)} 0 0 1 ${f2(rx)},0 Z`; } },
+    fcprep: { name: 'Flussdiagramm: Vorbereitung', d: poly([[0.2, 0], [0.8, 0], [1, 0.5], [0.8, 1], [0.2, 1], [0, 0.5]]) },
+    fcmanualin: { name: 'Flussdiagramm: Manuelle Eingabe', d: poly([[0, 0.25], [1, 0], [1, 1], [0, 1]]) },
+    fcmanualop: { name: 'Flussdiagramm: Manuelle Verarbeitung', d: poly([[0, 0], [1, 0], [0.8, 1], [0.2, 1]]) },
+    fcconnector: { name: 'Flussdiagramm: Verbindungsstelle', d: (w, h) => ellipseSub(w / 2, h / 2, w / 2, h / 2) },
+    fcoffpage: { name: 'Flussdiagramm: Verbindungsstelle zu einer anderen Seite', d: poly([[0, 0], [1, 0], [1, 0.8], [0.5, 1], [0, 0.8]]) },
+    fccard: { name: 'Flussdiagramm: Karte', d: poly([[0.2, 0], [1, 0], [1, 1], [0, 1], [0, 0.2]]) },
+    fctape: { name: 'Flussdiagramm: Lochstreifen', d: (w, h) => `M0,${f2(h * 0.1)} Q${f2(w * 0.25)},${f2(-h * 0.1)} ${f2(w * 0.5)},${f2(h * 0.1)} Q${f2(w * 0.75)},${f2(h * 0.3)} ${f2(w)},${f2(h * 0.1)} L${f2(w)},${f2(h * 0.9)} Q${f2(w * 0.75)},${f2(h * 0.7)} ${f2(w * 0.5)},${f2(h * 0.9)} Q${f2(w * 0.25)},${f2(h * 1.1)} 0,${f2(h * 0.9)} Z` },
+    fcmerge: { name: 'Flussdiagramm: Zusammenführen', d: poly([[0, 0], [1, 0], [0.5, 1]]) },
+    fcextract: { name: 'Flussdiagramm: Auszug', d: poly([[0.5, 0], [1, 1], [0, 1]]) },
+    fcdelay: { name: 'Flussdiagramm: Verzögerung', d: (w, h) => `M0,0 L${f2(w / 2)},0 A${f2(w / 2)} ${f2(h / 2)} 0 0 1 ${f2(w / 2)},${f2(h)} L0,${f2(h)} Z` },
+    fcdisk: { name: 'Flussdiagramm: Magnetplattenspeicher', d: (w, h) => MORE_SHAPES.can.d(w, h) },
+  };
+
+  const SHAPE_CATS = [
+    ['Standardformen', ['rect', 'round', 'ellipse', 'triangle', 'rtriangle', 'diamond', 'parallelogram', 'trapezoid', 'pentagon', 'hexagon', 'octagon', 'plus', 'frame', 'donut', 'can', 'cube', 'heart', 'moon', 'lightning']],
+    ['Blockpfeile', ['arrow', 'arrowl', 'arrowu', 'arrowd', 'arrowlr', 'arrowud', 'arrow4', 'notched', 'pentarrow', 'chevron']],
+    ['Sterne und Banner', ['star4', 'star', 'star6', 'star8', 'star16', 'star24', 'star32', 'seal', 'explosion1', 'explosion2', 'ribbonup', 'ribbondown', 'wavebanner', 'doublewave']],
+    ['Legenden', ['bubble', 'roundcallout', 'ovalcallout', 'cloudcallout']],
+    ['Klammern', ['lbracket', 'rbracket', 'lbrace', 'rbrace', 'dbracket']],
+    ['Flussdiagramm', ['fcprocess', 'fcalt', 'fcdecision', 'fcdata', 'fcpredef', 'fcdocument', 'fcterminator', 'fcprep', 'fcmanualin', 'fcmanualop', 'fcconnector', 'fcoffpage', 'fccard', 'fctape', 'fcmerge', 'fcextract', 'fcdelay', 'fcdisk']],
+  ];
+
+  // Shape gallery for "Formen" (insert) and "AutoForm ändern" (change).
+  function fxShapeMenu(btn, change) {
+    $$('#shape-menu, #fx-shape-menu').forEach((m) => { m.hidden = true; });
+    let m = $('#fx-shape-menu');
+    if (!m) {
+      m = el('div', null, document.body); m.id = 'fx-shape-menu';
+      document.addEventListener('mousedown', (e) => { if (!e.target.closest('#fx-shape-menu') && !e.target.closest('[data-cmd="shapes-menu"], [data-cmd="fx-change-shape"]')) m.hidden = true; });
+    }
+    m.innerHTML = '';
+    el('div', 'fx-menu-title', m).textContent = change ? 'AutoForm ändern' : 'Formen einfügen';
+    for (const [cat, keys] of SHAPE_CATS) {
+      el('div', 'fx-menu-cat', m).textContent = cat;
+      const grid = el('div', 'fx-menu-grid', m);
+      for (const k of keys) {
+        const v = SHAPES[k];
+        if (!v) continue;
+        const b = el('button', null, grid);
+        b.title = v.name;
+        b.dataset.shape = k;
+        b.innerHTML = `<svg viewBox="-2 -2 28 28" width="24" height="24"><path d="${v.d(24, 24)}" fill="${v.open ? 'none' : '#dce6f1'}" stroke="#2d4a6b" stroke-width="1.4"/></svg>`;
+        b.addEventListener('click', () => { m.hidden = true; if (change) changeShape(k); else setTool(k); });
+      }
+    }
+    if (!change) {
+      const grid = el('div', 'fx-menu-grid', m);
+      const lb = el('button', null, grid);
+      lb.title = 'Linie';
+      lb.innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24"><path d="M3 21L21 3" stroke="#2d4a6b" stroke-width="2"/></svg>';
+      lb.addEventListener('click', () => { m.hidden = true; setTool('line'); });
+    }
+    m.hidden = false;
+    const r = btn.getBoundingClientRect();
+    m.style.left = Math.max(4, Math.min(r.left, innerWidth - m.offsetWidth - 4)) + 'px';
+    m.style.top = r.bottom + 2 + 'px';
+  }
+
+  // "AutoForm ändern": new outline, same box, colours, line and effects.
+  function changeShape(k) {
+    const sel = selObjs().filter((o) => o.type === 'shape');
+    if (!sel.length) { status('Bitte zuerst eine Form markieren.'); return; }
+    checkpoint();
+    for (const o of sel) {
+      o.vw = o.w; o.vh = o.h;
+      o.d = SHAPES[k].d(o.w, o.h);
+      o.shape = k;
+      if (SHAPES[k].open) o.fill = 'none';
+      else if (!o.fill || o.fill === 'none') o.fill = '#dce6f1';
+    }
+    renderCanvas(); renderThumbs();
+  }
+
+  // --- rendering hooks (called from renderObj) ---
+  let fxSeq = 0;
+  function fxRgba(c, a) {
+    const h = toHex(c, '#000000');
+    return `rgba(${parseInt(h.slice(1, 3), 16)},${parseInt(h.slice(3, 5), 16)},${parseInt(h.slice(5, 7), 16)},${f2(a)})`;
+  }
+
+  function applyEffects(d, o) {
+    if (o.type === 'text' && o.wordart && waSvgMode(o)) renderWordArt(d, o);
+    if (o.fillFx) applyFillFx(d, o);
+    const sh = o.shadow || legacyWaShadow(o);
+    if (sh) d.style.filter = shadowFilter(sh);
+  }
+
+  function shadowFilter(s) {
+    const op = s.opacity === undefined ? 0.5 : s.opacity;
+    return `drop-shadow(${f2((s.x || 0) * PX)}px ${f2((s.y || 0) * PX)}px ${f2((s.blur || 0) * PX)}px ${fxRgba(s.color || '#000000', op)})`;
+  }
+
+  // Documents from 1.4 kept the WordArt shadow inside the text styles; drawn
+  // as SVG the text needs it as a real shadow.
+  function legacyWaShadow(o) {
+    const wa = o.type === 'text' && o.wordart;
+    if (!wa || !wa.shadow || !waSvgMode(o)) return null;
+    return { x: wa.shadowDx || 2, y: wa.shadowDy || 2, blur: 0, color: wa.shadow, opacity: 1 };
+  }
+
+  function fxStops(c1, fx) {
+    const a = 1 - (fx.transp || 0);
+    const list = fx.stops && fx.stops.length > 1 ? fx.stops : [[0, c1, 1], [1, fx.color2 || '#ffffff', 1]];
+    return list.map(([off, c, op]) => [off, c, (op === undefined ? 1 : op) * a]);
+  }
+
+  function svgGradient(svg, c1, fx) {
+    let defs = $(':scope > defs', svg);
+    if (!defs) { defs = document.createElementNS(SVGNS, 'defs'); svg.insertBefore(defs, svg.firstChild); }
+    const id = 'fxg' + (++fxSeq);
+    const g = document.createElementNS(SVGNS, fx.type === 'radial' ? 'radialGradient' : 'linearGradient');
+    g.id = id;
+    if (fx.type === 'radial') { g.setAttribute('cx', '0.5'); g.setAttribute('cy', '0.5'); g.setAttribute('r', '0.6'); } else {
+      const a = (fx.angle || 0) * Math.PI / 180;
+      g.setAttribute('x1', f2(0.5 - Math.cos(a) / 2)); g.setAttribute('y1', f2(0.5 - Math.sin(a) / 2));
+      g.setAttribute('x2', f2(0.5 + Math.cos(a) / 2)); g.setAttribute('y2', f2(0.5 + Math.sin(a) / 2));
+    }
+    for (const [off, c, op] of fxStops(c1, fx)) {
+      const s = document.createElementNS(SVGNS, 'stop');
+      s.setAttribute('offset', off); s.setAttribute('stop-color', toHex(c, '#ffffff')); s.setAttribute('stop-opacity', f2(op));
+      g.appendChild(s);
+    }
+    defs.appendChild(g);
+    return id;
+  }
+
+  function cssFill(c1, fx) {
+    const stops = fxStops(c1, fx).map(([off, c, op]) => `${fxRgba(c, op)} ${f2(off * 100)}%`).join(', ');
+    if (fx.type === 'linear') return `linear-gradient(${f2((fx.angle || 0) + 90)}deg, ${stops})`;
+    if (fx.type === 'radial') return `radial-gradient(ellipse at center, ${stops})`;
+    return fxRgba(c1, 1 - (fx.transp || 0));
+  }
+
+  function applyFillFx(d, o) {
+    const fx = o.fillFx;
+    if (!o.fill || o.fill === 'none') return;
+    if (o.type === 'shape') {
+      const svg = $(':scope > svg:not(.border)', d), path = svg && $('path', svg);
+      if (!path) return;
+      if (fx.type === 'linear' || fx.type === 'radial') path.setAttribute('fill', `url(#${svgGradient(svg, o.fill, fx)})`);
+      else if (fx.transp) path.setAttribute('fill-opacity', f2(1 - fx.transp));
+    } else if (o.type === 'text') {
+      d.style.background = cssFill(o.fill, fx);
+    }
+  }
+
+  // --- WordArt ---
+  const WA_SHAPES = [
+    ['plain-text', 'Normal'], ['arch-up-curve', 'Bogen nach oben'], ['arch-down-curve', 'Bogen nach unten'], ['circle-curve', 'Kreis'],
+    ['wave1', 'Welle'], ['wave2', 'Welle (umgekehrt)'], ['wave3', 'Doppelwelle'], ['slant-up', 'Aufsteigend'], ['slant-down', 'Absteigend'],
+    ['cascade-up', 'Stark aufsteigend'], ['cascade-down', 'Stark absteigend'], ['inflate', 'Aufblasen'], ['deflate', 'Stauchen'],
+    ['inflate-top', 'Oben aufblasen'], ['inflate-bottom', 'Unten aufblasen'], ['deflate-top', 'Oben stauchen'], ['deflate-bottom', 'Unten stauchen'],
+    ['curve-up', 'Nach oben gewölbt'], ['curve-down', 'Nach unten gewölbt'], ['can-up', 'Zylinder oben'], ['can-down', 'Zylinder unten'],
+    ['triangle', 'Dreieck'], ['triangle-inverted', 'Dreieck umgekehrt'], ['chevron', 'Winkel nach oben'], ['chevron-inverted', 'Winkel nach unten'],
+    ['fade-right', 'Nach rechts verjüngen'], ['fade-left', 'Nach links verjüngen'], ['fade-up', 'Perspektive nach oben'], ['fade-down', 'Perspektive nach unten'],
+  ];
+  // Names libmspub reports that are drawn like one of the shapes above.
+  const WA_ALIAS = {
+    'arch-up-pour': 'arch-up-curve', 'arch-down-pour': 'arch-down-curve', 'circle-pour': 'circle-curve', 'button-curve': 'circle-curve',
+    'button-pour': 'circle-curve', 'ring-inside': 'circle-curve', 'ring-outside': 'circle-curve', wave4: 'wave3', stop: 'plain-text',
+    'deflate-inflate': 'deflate', 'deflate-inflate-deflate': 'wave3',
+  };
+  const PI = Math.PI;
+  // Envelope: u (0..1 along the line) → [top, bottom] as fractions of the height.
+  const WA_ENV = {
+    'plain-text': () => [0, 1],
+    'slant-up': (u) => [0.35 * (1 - u), 1 - 0.35 * u],
+    'slant-down': (u) => [0.35 * u, 1 - 0.35 * (1 - u)],
+    'cascade-up': (u) => [0.55 * (1 - u), 1 - 0.55 * u],
+    'cascade-down': (u) => [0.55 * u, 1 - 0.55 * (1 - u)],
+    wave1: (u) => { const t = 0.13 * Math.sin(2 * PI * u); return [0.13 + t, 0.87 + t]; },
+    wave2: (u) => { const t = -0.13 * Math.sin(2 * PI * u); return [0.13 + t, 0.87 + t]; },
+    wave3: (u) => { const t = 0.11 * Math.sin(4 * PI * u); return [0.11 + t, 0.89 + t]; },
+    inflate: (u) => { const k = 0.32 * (1 - Math.sin(PI * u)); return [k, 1 - k]; },
+    deflate: (u) => { const k = 0.3 * Math.sin(PI * u); return [k, 1 - k]; },
+    'inflate-top': (u) => [0.45 * (1 - Math.sin(PI * u)), 1],
+    'inflate-bottom': (u) => [0, 1 - 0.45 * (1 - Math.sin(PI * u))],
+    'deflate-top': (u) => [0.45 * Math.sin(PI * u), 1],
+    'deflate-bottom': (u) => [0, 1 - 0.45 * Math.sin(PI * u)],
+    'curve-up': (u) => { const k = 0.3 * (2 * u - 1) ** 2; return [k, 0.7 + k]; },
+    'curve-down': (u) => { const k = 0.3 * (1 - (2 * u - 1) ** 2); return [k, 0.7 + k]; },
+    'can-up': (u) => { const k = 0.22 * Math.sin(PI * u); return [0.22 - k, 1 - k]; },
+    'can-down': (u) => { const k = 0.22 * Math.sin(PI * u); return [k, 0.78 + k]; },
+    triangle: (u) => [0.6 * Math.abs(2 * u - 1), 1],
+    'triangle-inverted': (u) => [0, 1 - 0.6 * Math.abs(2 * u - 1)],
+    chevron: (u) => { const k = 0.3 * Math.abs(2 * u - 1); return [k, 0.7 + k]; },
+    'chevron-inverted': (u) => { const k = 0.3 * (1 - Math.abs(2 * u - 1)); return [k, 0.7 + k]; },
+    'fade-right': (u) => [0.3 * u, 1 - 0.3 * u],
+    'fade-left': (u) => [0.3 * (1 - u), 1 - 0.3 * (1 - u)],
+    'fade-up': () => [0, 1],
+    'fade-down': () => [0, 1],
+  };
+  // Perspective shapes: horizontal position at the top edge for a glyph at u.
+  const WA_LEAN = { 'fade-up': (u) => 0.5 + (u - 0.5) * 0.7, 'fade-down': (u) => u };
+  const WA_LEAN_BOTTOM = { 'fade-up': (u) => u, 'fade-down': (u) => 0.5 + (u - 0.5) * 0.7 };
+  const WA_ARCS = ['arch-up-curve', 'arch-down-curve', 'circle-curve'];
+
+  function waShape(o) { const s = (o.wordart && o.wordart.shape) || 'plain-text'; return WA_ALIAS[s] || (WA_ENV[s] || WA_ARCS.includes(s) ? s : 'plain-text'); }
+  function waSvgMode(o) { return !!(o.wordart && (o.wordart.fit || waShape(o) !== 'plain-text')); }
+
+  // Text lines and font of a WordArt object, read from its HTML.
+  function waInfo(o) {
+    const t = document.createElement('div');
+    t.innerHTML = o.html || '';
+    $$('.list-marker', t).forEach((x) => x.remove());
+    $$('br', t).forEach((b) => b.replaceWith('\n'));
+    const ps = $$('p', t);
+    const lines = (ps.length ? ps.map((p) => p.textContent) : [t.textContent]).join('\n').split('\n')
+      .map((s) => s.replace(/\t/g, ' ').replace(/\s+$/, '')).filter((s) => s.trim());
+    const all = [t, ...$$('*', t)];
+    const fe = all.find((e) => e.style && e.style.fontFamily);
+    const family = fe ? fe.style.fontFamily.split(',')[0].replace(/["']/g, '').trim() : 'Arial';
+    const bold = all.some((e) => /^(B|STRONG)$/.test(e.tagName) || (e.style && /bold|[6-9]00/.test(e.style.fontWeight)));
+    const italic = all.some((e) => /^(I|EM)$/.test(e.tagName) || (e.style && /italic|oblique/.test(e.style.fontStyle)));
+    return { lines, family, bold, italic };
+  }
+
+  let waCtx = null;
+  function waMeasure(info, line) {
+    if (!waCtx) waCtx = document.createElement('canvas').getContext('2d');
+    waCtx.font = `${info.italic ? 'italic ' : ''}${info.bold ? 'bold ' : ''}100px "${info.family}", Arial, sans-serif`;
+    const chars = [...line];
+    const adv = chars.map((ch) => waCtx.measureText(ch).width);
+    const m = waCtx.measureText(line);
+    const total = adv.reduce((a, b) => a + b, 0) || 1;
+    let asc = m.actualBoundingBoxAscent, desc = m.actualBoundingBoxDescent;
+    if (!(asc > 0)) asc = 72;
+    if (!(desc >= 0)) desc = 0;
+    return { chars, adv, total, asc, desc: Math.max(desc, 1) };
+  }
+
+  const xmlEsc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+  // Glyph placements for one WordArt: [{ ch, tf, scale }] in px of the frame.
+  function waLayout(o, info, W, H) {
+    const shape = waShape(o);
+    const out = [];
+    if (WA_ARCS.includes(shape)) {
+      const m = waMeasure(info, info.lines.join('  '));
+      const gh = m.asc + m.desc;
+      const maxG = Math.min(W, H) * (shape === 'circle-curve' ? 0.22 : 0.38);
+      let s = maxG / gh, ell = null, path = null;
+      const build = (g) => {
+        if (shape === 'arch-up-curve') return { cx: W / 2, cy: H - g * 0.2, rx: Math.max(W / 2 - g * 0.8, 1), ry: Math.max(H - g * 1.05, 1), t0: PI, t1: 0 };
+        if (shape === 'arch-down-curve') return { cx: W / 2, cy: g * 0.2, rx: Math.max(W / 2 - g * 0.2, 1), ry: Math.max(H - g * 0.45, 1), t0: PI, t1: 2 * PI };
+        return { cx: W / 2, cy: H / 2, rx: Math.max(W / 2 - g * 0.8, 1), ry: Math.max(H / 2 - g * 0.8, 1), t0: 1.5 * PI, t1: -0.5 * PI };
+      };
+      for (let it = 0; it < 4; it++) {
+        ell = build(gh * s);
+        path = [];
+        let len = 0, prev = null;
+        for (let i = 0; i <= 360; i++) {
+          const t = ell.t0 + (ell.t1 - ell.t0) * i / 360;
+          const p = [ell.cx + ell.rx * Math.cos(t), ell.cy - ell.ry * Math.sin(t)];
+          if (prev) len += Math.hypot(p[0] - prev[0], p[1] - prev[1]);
+          path.push([p[0], p[1], len]); prev = p;
+        }
+        s = Math.min(len / m.total, maxG / gh);
+      }
+      const L = path[path.length - 1][2];
+      let acc = (L - m.total * s) / 2;
+      const at = (dist) => {
+        let i = 1;
+        while (i < path.length - 1 && path[i][2] < dist) i++;
+        const a = path[i - 1], b = path[i];
+        const f = b[2] > a[2] ? (dist - a[2]) / (b[2] - a[2]) : 0;
+        return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / PI];
+      };
+      m.chars.forEach((ch, k) => {
+        const c = acc + m.adv[k] * s / 2;
+        acc += m.adv[k] * s;
+        if (!ch.trim()) return;
+        const [x, y, deg] = at(Math.max(0, Math.min(L, c)));
+        out.push({ ch, tf: `translate(${f2(x)} ${f2(y)}) rotate(${f2(deg)}) scale(${+s.toFixed(4)})`, scale: s });
+      });
+      return out;
+    }
+    const env = WA_ENV[shape] || WA_ENV['plain-text'];
+    const n = info.lines.length;
+    info.lines.forEach((line, li) => {
+      const m = waMeasure(info, line);
+      const sx = W / m.total;
+      const band = (u) => {
+        const [t, b] = env(Math.max(0, Math.min(1, u)));
+        const gap = n > 1 ? 0.06 : 0;
+        const t0 = t + (b - t) * (li / n), t1 = t + (b - t) * ((li + 1) / n);
+        return [t0 + (t1 - t0) * gap / 2, t1 - (t1 - t0) * gap / 2];
+      };
+      let acc = 0;
+      m.chars.forEach((ch, k) => {
+        const u = (acc + m.adv[k] / 2) / m.total;
+        acc += m.adv[k];
+        if (!ch.trim()) return;
+        const [t, b] = band(u);
+        const bandH = (b - t) * H;
+        const sy = bandH / (m.asc + m.desc);
+        const base = t * H + m.asc * sy;
+        const du = 0.01;
+        const mid = (v) => { const [a, c] = band(v); return (a + c) / 2 * H; };
+        const skewY = Math.atan((mid(u + du) - mid(u - du)) / (2 * du * W)) * 180 / PI;
+        let x = u * W, skewX = 0, gx = sx;
+        if (WA_LEAN[shape]) {
+          // perspective: glyphs lean towards the narrow edge and get narrower
+          const xt = WA_LEAN[shape](u) * W, xb = WA_LEAN_BOTTOM[shape](u) * W;
+          x = xb;
+          skewX = Math.atan(-(xt - xb) / (m.asc * sy)) * 180 / PI;
+          gx = sx * 0.85;
+        }
+        out.push({ ch, tf: `translate(${f2(x)} ${f2(base)}) skewY(${f2(skewY)}) skewX(${f2(skewX)}) scale(${+gx.toFixed(4)} ${+sy.toFixed(4)})`, scale: Math.sqrt(Math.abs(gx * sy)) });
+      });
+    });
+    return out;
+  }
+
+  function waSvgMarkup(o, W, H) {
+    const wa = o.wordart;
+    const info = waInfo(o);
+    const glyphs = info.lines.length ? waLayout(o, info, W, H) : [];
+    const sw = wa.stroke && wa.stroke !== 'none' && wa.strokeWidth ? wa.strokeWidth * PX : 0;
+    let defs = '', fill = toHex(wa.fill, '#000000');
+    if (wa.fill === 'none') fill = 'none';
+    else if (wa.fill2) {
+      const id = 'wag' + (++fxSeq);
+      defs = `<defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${fill}"/><stop offset="1" stop-color="${toHex(wa.fill2, '#ffffff')}"/></linearGradient></defs>`;
+      fill = `url(#${id})`;
+    }
+    const font = `font-family="${xmlEsc(`'${info.family}', Arial, sans-serif`)}" font-size="100"${info.bold ? ' font-weight="bold"' : ''}${info.italic ? ' font-style="italic"' : ''}`;
+    const paint = `fill="${fill}"${sw ? ` stroke="${toHex(wa.stroke, '#000000')}" stroke-linejoin="round"` : ''}`;
+    const texts = glyphs.map((g) => `<text text-anchor="middle" transform="${g.tf}"${sw ? ` stroke-width="${f2(sw / (g.scale || 1))}"` : ''}>${xmlEsc(g.ch)}</text>`).join('');
+    return `${defs}<g ${font} ${paint}>${texts}</g>`;
+  }
+
+  function renderWordArt(d, o) {
+    const c = $(':scope > .content', d);
+    if (c) c.style.display = 'none';
+    d.classList.add('wordart-svg');
+    const svg = document.createElementNS(SVGNS, 'svg');
+    svg.setAttribute('class', 'wordart');
+    const W = Math.max(o.w, 1) * PX, H = Math.max(o.h, 1) * PX;
+    svg.setAttribute('viewBox', `0 0 ${f2(W)} ${f2(H)}`);
+    svg.setAttribute('preserveAspectRatio', 'none');
+    svg.innerHTML = waSvgMarkup(o, W, H);
+    d.insertBefore(svg, d.firstChild);
+  }
+
+  // Re-measure after fonts arrive (first render may have used a fallback).
+  function refreshWordArt() {
+    if (!state.doc || state.editing) return;
+    let any = false;
+    for (const d of $$('.obj.wordart-svg')) {
+      const o = findObj(d.dataset.id);
+      const svg = $(':scope > svg.wordart', d);
+      if (!o || !svg || !waSvgMode(o)) continue;
+      const W = Math.max(o.w, 1) * PX, H = Math.max(o.h, 1) * PX;
+      svg.innerHTML = waSvgMarkup(o, W, H);
+      any = true;
+    }
+    return any;
+  }
+
+  // Keep the text styles of a WordArt in line with its colours, so that the
+  // editable (plain) form shows the same fill and outline.
+  function waRestyleHtml(o) {
+    const wa = o.wordart;
+    const t = document.createElement('div');
+    t.innerHTML = o.html || '';
+    for (const e of $$('span, p', t)) {
+      if (e.tagName === 'SPAN' || !$('span', e)) {
+        if (wa.fill && wa.fill !== 'none') e.style.color = wa.fill;
+        if (wa.stroke && wa.strokeWidth) { e.style.setProperty('-webkit-text-stroke', `${f2(wa.strokeWidth)}pt ${wa.stroke}`); e.style.setProperty('paint-order', 'stroke fill'); } else { e.style.removeProperty('-webkit-text-stroke'); e.style.removeProperty('paint-order'); }
+        e.style.removeProperty('text-shadow');
+      }
+    }
+    o.html = t.innerHTML;
+  }
+
+  function waSelected() {
+    const o = state.selected && findObj(state.selected);
+    return o && o.type === 'text' && o.wordart && selObjs().length === 1 ? o : null;
+  }
+
+  function waHtml(lines, info) {
+    const st = `font-family:'${String(info.family).replace(/['"<>;]/g, '')}'${info.bold ? ';font-weight:bold' : ''}${info.italic ? ';font-style:italic' : ''}`;
+    return lines.map((l) => `<p><span style="${st}">${escHtml(l) || '<br>'}</span></p>`).join('');
+  }
+
+  const WA_WIDTHS = [['0', 'Keine'], ['0.5', '½ pt'], ['0.75', '¾ pt'], ['1', '1 pt'], ['1.5', '1½ pt'], ['2.25', '2¼ pt'], ['3', '3 pt'], ['4.5', '4½ pt']];
+
+  // WordArt dialog: insert a new WordArt (o null) or edit text and look.
+  async function wordArtDialog(o) {
+    if (state.editing) finishEditing();
+    const wa = o ? o.wordart : { shape: 'arch-up-curve', fill: '#1f4e79', stroke: '#9dc3e6', strokeWidth: 0.75, fit: true };
+    const info = o ? waInfo(o) : { lines: ['Ihr Text hier'], family: 'Arial Black', bold: false, italic: false };
+    const fonts = $('#font-family').innerHTML;
+    const opt = (list, v) => list.map(([k, n]) => `<option value="${k}"${String(k) === String(v) ? ' selected' : ''}>${n}</option>`).join('');
+    const body = `<div class="fmt wa-dlg">
+      <label>Text <textarea id="wa-text" rows="3">${escHtml(info.lines.join('\n'))}</textarea></label>
+      <div class="fmt-row"><label>Schriftart <select id="wa-font">${fonts}</select></label></div>
+      <div class="fmt-row"><label class="check"><input id="wa-bold" type="checkbox"${info.bold ? ' checked' : ''}> Fett</label><label class="check"><input id="wa-italic" type="checkbox"${info.italic ? ' checked' : ''}> Kursiv</label></div>
+      <div class="fmt-row"><label>Form <select id="wa-shape-d">${opt(WA_SHAPES, waShape({ wordart: wa }))}</select></label></div>
+      <h3>Füllung und Kontur</h3>
+      <div class="fmt-row"><label>Füllfarbe <input id="wa-fill-d" type="color" value="${toHex(wa.fill, '#000000')}"></label>
+        <label class="check"><input id="wa-grad" type="checkbox"${wa.fill2 ? ' checked' : ''}> Verlauf</label><input id="wa-fill2-d" type="color" value="${toHex(wa.fill2, '#ffcc00')}"></div>
+      <div class="fmt-row"><label>Kontur <input id="wa-stroke-d" type="color" value="${toHex(wa.stroke, '#000000')}"></label>
+        <label>Stärke <select id="wa-sw-d">${opt(WA_WIDTHS, wa.stroke && wa.strokeWidth ? wa.strokeWidth : 0)}</select></label></div>
+      <div class="wa-preview" id="wa-preview"></div></div>`;
+    const read = () => {
+      const lines = $('#wa-text').value.split('\n').map((s) => s.replace(/\s+$/, '')).filter((s) => s.trim());
+      const inf = { family: $('#wa-font').value || 'Arial', bold: $('#wa-bold').checked, italic: $('#wa-italic').checked };
+      const sw = +$('#wa-sw-d').value;
+      const nwa = { ...wa, shape: $('#wa-shape-d').value, fill: $('#wa-fill-d').value, fit: true };
+      if ($('#wa-grad').checked) nwa.fill2 = $('#wa-fill2-d').value; else delete nwa.fill2;
+      if (sw) { nwa.stroke = $('#wa-stroke-d').value; nwa.strokeWidth = sw; } else { delete nwa.stroke; delete nwa.strokeWidth; }
+      delete nwa.shadow; delete nwa.shadowDx; delete nwa.shadowDy;
+      return { lines, inf, nwa };
+    };
+    // The dialog body element is reused: listeners stay after closing.
+    const preview = () => {
+      const pv = $('#wa-preview');
+      if (!pv || !$('#wa-text')) return;
+      const { lines, inf, nwa } = read();
+      const W = 320, H = 110;
+      const tmp = { type: 'text', w: W / PX, h: H / PX, html: waHtml(lines, inf), wordart: nwa };
+      pv.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" preserveAspectRatio="none">${waSvgMarkup(tmp, W, H)}</svg>`;
+    };
+    const r = await dialog(o ? 'WordArt-Text bearbeiten' : 'WordArt einfügen', body, ['OK', 'Abbrechen'], (b) => {
+      const fs = $('#wa-font', b);
+      if (![...fs.options].some((x) => x.value === info.family)) fs.add(new Option(info.family, info.family), 0);
+      fs.value = info.family;
+      b.addEventListener('input', preview); b.addEventListener('change', preview);
+      $('#wa-fill2-d', b).addEventListener('input', () => { $('#wa-grad', b).checked = true; });
+      $('#wa-stroke-d', b).addEventListener('input', () => { if (+$('#wa-sw-d', b).value === 0) $('#wa-sw-d', b).value = '0.75'; });
+      preview();
+    });
+    if (r !== 0) return;
+    const { lines, inf, nwa } = read();
+    if (!lines.length) { status('Der WordArt-Text ist leer.'); return; }
+    checkpoint();
+    if (!o) {
+      const pg = curPage();
+      const w = Math.min(320, pg.w * 0.6), h = waShape({ wordart: nwa }) === 'circle-curve' ? w : 100;
+      o = { id: freshId(), type: 'text', x: (pg.w - w) / 2, y: (pg.h - h) / 3, w, h, pad: [0, 0, 0, 0], valign: 'middle', html: '', wordart: nwa };
+      pg.objects.push(o);
+    } else {
+      o.wordart = nwa;
+      if (o.shadow === undefined && wa.shadow) o.shadow = { x: wa.shadowDx || 2, y: wa.shadowDy || 2, blur: 0, color: wa.shadow, opacity: 1 };
+    }
+    o.html = waHtml(lines, inf);
+    waRestyleHtml(o);
+    state.selected = o.id; state.extra = [];
+    renderCanvas(); renderThumbs();
+    if (!$('#wordart-tab').hidden) $('#wordart-tab').click();
+  }
+
+  // Called from startEditing(): WordArt drawn as SVG is edited in the dialog.
+  function wordArtEditHook(o) {
+    if (!o || o.type !== 'text' || !waSvgMode(o)) return false;
+    wordArtDialog(o);
+    return true;
+  }
+
+  function waSet(fn) {
+    const o = waSelected();
+    if (!o) { status('Bitte zuerst ein WordArt-Objekt markieren.'); return; }
+    if (state.editing) finishEditing();
+    checkpoint();
+    fn(o.wordart, o);
+    waRestyleHtml(o);
+    renderCanvas(); renderThumbs();
+  }
+
+  // --- shadows ---
+  const SHADOW_PRESETS = [
+    ['none', 'Kein Schatten', null],
+    ['br', 'Schlagschatten unten rechts', { x: 3, y: 3, blur: 0, color: '#000000', opacity: 0.5 }],
+    ['bl', 'Schlagschatten unten links', { x: -3, y: 3, blur: 0, color: '#000000', opacity: 0.5 }],
+    ['tr', 'Schlagschatten oben rechts', { x: 3, y: -3, blur: 0, color: '#000000', opacity: 0.5 }],
+    ['tl', 'Schlagschatten oben links', { x: -3, y: -3, blur: 0, color: '#000000', opacity: 0.5 }],
+    ['soft', 'Weicher Schatten unten rechts', { x: 3, y: 3, blur: 5, color: '#000000', opacity: 0.45 }],
+    ['below', 'Weicher Schatten unten', { x: 0, y: 4, blur: 4, color: '#000000', opacity: 0.4 }],
+    ['glow', 'Weicher Schatten ringsum', { x: 0, y: 0, blur: 6, color: '#000000', opacity: 0.55 }],
+    ['far', 'Weiter Schatten unten rechts', { x: 6, y: 6, blur: 2, color: '#000000', opacity: 0.35 }],
+  ];
+
+  function shadowSelectHtml() {
+    return '<option value="">Schatten …</option>' + SHADOW_PRESETS.map(([k, n]) => `<option value="${k}">${n}</option>`).join('') + '<option value="more">Schattenoptionen …</option>';
+  }
+
+  function applyShadowPreset(k) {
+    if (k === 'more') { formatObjectDialog(); return; }
+    const sel = selObjs();
+    if (!sel.length) { status('Bitte zuerst ein Objekt auswählen.'); return; }
+    if (state.editing) finishEditing();
+    const p = SHADOW_PRESETS.find((x) => x[0] === k);
+    if (!p) return;
+    checkpoint();
+    for (const o of sel) {
+      if (p[2]) o.shadow = { ...p[2] }; else delete o.shadow;
+      if (o.wordart) { delete o.wordart.shadow; if (!p[2]) waRestyleHtml(o); }
+    }
+    renderCanvas(); renderThumbs();
+  }
+
+  // --- object format dialog: shadow and fill effect sections ---
+  function effectsDialogHtml(sel) {
+    const o = sel[0];
+    const sh = o.shadow || legacyWaShadow(o) || null;
+    const dist = sh ? Math.hypot(sh.x || 0, sh.y || 0) : 3;
+    const ang = sh ? Math.round(Math.atan2(sh.y || 0, sh.x || 0) * 180 / PI) : 45;
+    const num = (id, label, val, step, extra = '') => `<label>${label} <input id="${id}" type="number" step="${step}" value="${val}"${extra}></label>`;
+    let h = `<h3>Schatten</h3><div class="fmt-row"><label>Schatten <select id="fx-sh-on"><option value="0">Kein Schatten</option><option value="1"${sh ? ' selected' : ''}>Schatten anzeigen</option></select></label>
+      <label>Farbe <input id="fx-sh-color" type="color" value="${toHex(sh && sh.color, '#000000')}"></label></div>
+      <div class="fmt-row">${num('fx-sh-dist', 'Abstand (pt)', f2(dist), '0.5', ' min="0"')}${num('fx-sh-angle', 'Winkel (°)', ang, '5')}</div>
+      <div class="fmt-row">${num('fx-sh-blur', 'Weichzeichnen (pt)', f2(sh ? sh.blur || 0 : 0), '0.5', ' min="0"')}${num('fx-sh-transp', 'Transparenz (%)', Math.round((1 - (sh ? (sh.opacity === undefined ? 0.5 : sh.opacity) : 0.5)) * 100), '5', ' min="0" max="100"')}</div>`;
+    const fillable = sel.filter((x) => x.type === 'shape' || (x.type === 'text' && !x.wordart));
+    if (fillable.length) {
+      const f = fillable[0].fillFx || {};
+      h += `<h3>Fülleffekt</h3><div class="fmt-row"><label>Art <select id="fx-fill-type"><option value="solid">Einfarbig</option><option value="linear"${f.type === 'linear' ? ' selected' : ''}>Linearer Farbverlauf</option><option value="radial"${f.type === 'radial' ? ' selected' : ''}>Radialer Farbverlauf</option></select></label>
+        <label>Farbe 2 <input id="fx-fill-c2" type="color" value="${toHex(f.color2 || (f.stops && f.stops[f.stops.length - 1][1]), '#ffffff')}"></label></div>
+        <div class="fmt-row">${num('fx-fill-angle', 'Winkel (°)', f.angle === undefined ? 90 : f.angle, '15')}${num('fx-fill-transp', 'Transparenz (%)', Math.round((f.transp || 0) * 100), '5', ' min="0" max="100"')}</div>`;
+    }
+    return h;
+  }
+
+  function effectsDialogOpen(b) {
+    // Changing any shadow value switches the shadow on.
+    for (const id of ['fx-sh-color', 'fx-sh-dist', 'fx-sh-angle', 'fx-sh-blur', 'fx-sh-transp']) {
+      const e = $('#' + id, b);
+      if (e) e.addEventListener('input', () => { $('#fx-sh-on', b).value = '1'; });
+    }
+    for (const id of ['fx-fill-c2', 'fx-fill-angle']) {
+      const e = $('#' + id, b);
+      if (e) e.addEventListener('input', () => { if ($('#fx-fill-type', b).value === 'solid') $('#fx-fill-type', b).value = 'linear'; });
+    }
+  }
+
+  // Apply the touched shadow / fill effect fields (checkpoint() already done).
+  function effectsDialogApply(sel, touched) {
+    const any = (ids) => ids.some((id) => touched.has(id));
+    const v = (id) => +$('#' + id).value || 0;
+    if (any(['fx-sh-on', 'fx-sh-color', 'fx-sh-dist', 'fx-sh-angle', 'fx-sh-blur', 'fx-sh-transp'])) {
+      const on = $('#fx-sh-on').value === '1';
+      const a = v('fx-sh-angle') * PI / 180, dist = Math.max(0, v('fx-sh-dist'));
+      const sh = { x: f2(Math.cos(a) * dist), y: f2(Math.sin(a) * dist), blur: Math.max(0, v('fx-sh-blur')), color: $('#fx-sh-color').value, opacity: f2(1 - Math.min(100, Math.max(0, v('fx-sh-transp'))) / 100) };
+      for (const o of sel) {
+        if (on) o.shadow = { ...sh }; else delete o.shadow;
+        if (o.wordart) { delete o.wordart.shadow; waRestyleHtml(o); }
+      }
+    }
+    if ($('#fx-fill-type') && any(['fx-fill-type', 'fx-fill-c2', 'fx-fill-angle', 'fx-fill-transp'])) {
+      const type = $('#fx-fill-type').value;
+      const transp = Math.min(100, Math.max(0, v('fx-fill-transp'))) / 100;
+      for (const o of sel) {
+        if (!(o.type === 'shape' || (o.type === 'text' && !o.wordart))) continue;
+        if (type === 'solid' && !transp) { delete o.fillFx; continue; }
+        if (!o.fill || o.fill === 'none') o.fill = ($('#f-fill') && $('#f-fill').value) || '#ffffff';
+        o.fillFx = { type, color2: $('#fx-fill-c2').value, angle: v('fx-fill-angle'), transp: f2(transp) };
+      }
+    }
+  }
+
+  // "Fülleffekte …" in the ribbon: the fill part of the format dialog on its own.
+  async function fillEffectsDialog() {
+    const sel = selObjs().filter((x) => x.type === 'shape' || (x.type === 'text' && !x.wordart));
+    if (!sel.length) { status('Fülleffekte gibt es für Formen und Textfelder.'); return; }
+    if (state.editing) finishEditing();
+    const o = sel[0];
+    const body = `<div class="fmt"><div class="fmt-row"><label>Farbe 1 <input id="f-fill" type="color" value="${toHex(o.fill, '#dce6f1')}"></label></div>${effectsDialogHtml(sel).replace(/^[\s\S]*?(?=<h3>Fülleffekt)/, '')}<div class="fx-fill-preview" id="fx-fill-preview"></div></div>`;
+    const touched = new Set();
+    const pv = () => {
+      const p = $('#fx-fill-preview');
+      if (!p || !$('#fx-fill-type')) return;
+      const fx = { type: $('#fx-fill-type').value, color2: $('#fx-fill-c2').value, angle: +$('#fx-fill-angle').value || 0, transp: (+$('#fx-fill-transp').value || 0) / 100 };
+      p.style.background = cssFill($('#f-fill').value, fx);
+    };
+    const r = await dialog('Fülleffekte', body, ['OK', 'Abbrechen'], (b) => {
+      effectsDialogOpen(b);
+      const mark = (e) => { if (e.target.id) touched.add(e.target.id); pv(); };
+      b.addEventListener('input', mark); b.addEventListener('change', mark);
+      pv();
+    });
+    if (r !== 0 || !touched.size) return;
+    checkpoint();
+    if (touched.has('f-fill')) for (const x of sel) x.fill = $('#f-fill').value;
+    touched.add('fx-fill-type');
+    effectsDialogApply(sel, touched);
+    renderCanvas(); renderThumbs();
+  }
+
+  function effectsMenuItems() {
+    const sel = selObjs();
+    const one = sel.length === 1 ? sel[0] : null;
+    return [
+      '-',
+      one && one.type === 'text' && one.wordart && { label: 'WordArt-Text bearbeiten …', run: () => wordArtDialog(one) },
+      sel.length && sel.every((o) => o.type === 'shape') && { label: 'AutoForm ändern …', run: () => { const r = $('#selection').getBoundingClientRect(); fxShapeMenu({ getBoundingClientRect: () => ({ left: r.left, bottom: r.top + 10 }) }, true); } },
+      sel.length && sel.some((o) => o.type === 'shape' || o.type === 'text') && { label: 'Fülleffekte …', run: fillEffectsDialog },
+      sel.length && { label: sel.some((o) => o.shadow) ? 'Schatten entfernen' : 'Schatten hinzufügen', run: () => applyShadowPreset(sel.some((o) => o.shadow) ? 'none' : 'br') },
+    ];
+  }
+
+  // Called from updateRibbonState(): WordArt tab and its controls.
+  function effectsSync() {
+    const tab = $('#wordart-tab');
+    if (!tab) return;
+    const o = waSelected();
+    tab.hidden = !o;
+    if (!o && tab.classList.contains('active')) { const home = $('#ribbon-tabs .tab[data-tab="home"]'); if (home) home.click(); }
+    if (!o) return;
+    const wa = o.wordart;
+    const sh = $('#wa-shape');
+    if (sh) sh.value = waShape(o);
+    if ($('#wa-fill')) $('#wa-fill').value = toHex(wa.fill, '#000000');
+    if ($('#wa-fill2')) $('#wa-fill2').value = toHex(wa.fill2, '#ffcc00');
+    if ($('#wa-stroke')) $('#wa-stroke').value = toHex(wa.stroke, '#000000');
+    if ($('#wa-sw')) $('#wa-sw').value = String(wa.stroke && wa.strokeWidth ? wa.strokeWidth : 0);
+  }
+
+  function initEffects() {
+    for (const [k, v] of Object.entries(MORE_SHAPES)) if (!SHAPES[k]) SHAPES[k] = v;
+    Object.assign(commands, {
+      'shapes-menu': () => fxShapeMenu($('.panel.active [data-cmd="shapes-menu"]') || $('[data-cmd="shapes-menu"]'), false),
+      'fx-change-shape': () => fxShapeMenu($('.panel.active [data-cmd="fx-change-shape"]') || $('[data-cmd="fx-change-shape"]'), true),
+      'fx-fill-effects': fillEffectsDialog,
+      'insert-wordart': () => wordArtDialog(null),
+      'wa-edit': () => { const o = waSelected(); if (o) wordArtDialog(o); },
+      'wa-no-gradient': () => waSet((wa) => { delete wa.fill2; }),
+      'wa-tab-shadow-off': () => applyShadowPreset('none'),
+    });
+    $$('select.fx-shadow').forEach((s) => {
+      s.innerHTML = shadowSelectHtml();
+      s.addEventListener('change', () => { const v = s.value; s.value = ''; if (v) applyShadowPreset(v); });
+    });
+    const sh = $('#wa-shape');
+    if (sh) {
+      sh.innerHTML = WA_SHAPES.map(([k, n]) => `<option value="${k}">${n}</option>`).join('');
+      sh.addEventListener('change', () => waSet((wa) => { wa.shape = sh.value; if (sh.value === 'plain-text') wa.fit = true; }));
+    }
+    const on = (id, ev, fn) => { const e = $('#' + id); if (e) e.addEventListener(ev, fn); };
+    on('wa-fill', 'change', (e) => waSet((wa) => { wa.fill = e.target.value; }));
+    on('wa-fill2', 'change', (e) => waSet((wa) => { wa.fill2 = e.target.value; }));
+    on('wa-stroke', 'change', (e) => waSet((wa) => { wa.stroke = e.target.value; if (!wa.strokeWidth) wa.strokeWidth = 0.75; }));
+    on('wa-sw', 'change', (e) => waSet((wa) => { const v = +e.target.value; if (v) { wa.strokeWidth = v; if (!wa.stroke) wa.stroke = $('#wa-stroke').value; } else { delete wa.stroke; delete wa.strokeWidth; } }));
+    // Font, bold, italic and font colour from the Start tab also reach WordArt
+    // that is drawn as SVG (its text cannot be selected there).
+    document.addEventListener('change', (e) => {
+      const o = waSelected();
+      if (!o || !waSvgMode(o) || state.editing) return;
+      if (e.target.id === 'font-family' || e.target.id === 'font-size') {
+        e.stopImmediatePropagation();
+        if (e.target.id === 'font-size') return;
+        const inf = waInfo(o);
+        checkpoint();
+        o.html = waHtml(inf.lines, { ...inf, family: e.target.value });
+        waRestyleHtml(o);
+        renderCanvas(); renderThumbs();
+      }
+    }, true);
+    document.addEventListener('input', (e) => {
+      if (e.target.id !== 'font-color') return;
+      const o = waSelected();
+      if (!o || !waSvgMode(o) || state.editing) return;
+      e.stopImmediatePropagation();
+      waSet((wa) => { wa.fill = e.target.value; });
+    }, true);
+    for (const k of ['bold', 'italic']) {
+      const orig = commands[k];
+      commands[k] = () => {
+        const o = waSelected();
+        if (!o || !waSvgMode(o) || state.editing) return orig();
+        const inf = waInfo(o);
+        checkpoint();
+        o.html = waHtml(inf.lines, { ...inf, [k]: !inf[k] });
+        waRestyleHtml(o);
+        renderCanvas(); renderThumbs();
+      };
+    }
+    if (document.fonts) document.fonts.addEventListener('loadingdone', () => { if (refreshWordArt()) renderThumbs(); });
+  }
+  // ---------- end of effects ----------
+
   // ---------- wiring ----------
 
   function init() {
@@ -4458,6 +5259,7 @@
     initExtras();
     initSeitenentwurf();
     initGroupsTables();
+    initEffects();
 
     window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();

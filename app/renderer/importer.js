@@ -208,8 +208,30 @@
     return l1 && l1 <= w * 1.5 ? 'dot' : 'dash';
   }
 
-  // Publisher WordArt (pub:wordart* properties from our libmspub): outline and
-  // shadow as text CSS. Gradient fills are kept as data only (fill2).
+  // Shadow and gradient fill of a shape style (effects, 1.5): o.shadow and
+  // o.fillFx as the editor draws them.
+  function shadowOf(st) {
+    if (st['draw:shadow'] !== 'visible') return null;
+    const op = st['draw:shadow-opacity'] !== undefined ? parseFloat(st['draw:shadow-opacity']) / 100 : 1;
+    return { x: len(st['draw:shadow-offset-x']), y: len(st['draw:shadow-offset-y']), blur: 0, color: st['draw:shadow-color'] || '#808080', opacity: isNaN(op) ? 1 : op };
+  }
+  function gradientOf(st) {
+    const stops = (st['svg:linearGradient'] || []).map((s) => [parseFloat(s['svg:offset']) / 100 || 0, s['svg:stop-color'] || '#ffffff',
+      s['svg:stop-opacity'] !== undefined ? parseFloat(s['svg:stop-opacity']) / 100 : 1]);
+    if (st['draw:fill'] !== 'gradient' || !stops.length) return null;
+    const fx = { type: st['libmspub:shade'] === 'center' || st['libmspub:shade'] === 'shape' ? 'radial' : 'linear',
+      color2: stops[stops.length - 1][1], angle: (((90 - (parseFloat(st['draw:angle']) || 0)) % 360) + 360) % 360 };
+    if (stops.length > 2) fx.stops = stops;
+    return { fill: stops[0][1], fillFx: fx };
+  }
+  function effectsOf(st, closed) {
+    const sh = shadowOf(st);
+    const g = closed !== false ? gradientOf(st) : null;
+    return { ...(g || {}), ...(sh ? { shadow: sh } : {}) };
+  }
+
+  // Publisher WordArt (pub:wordart* properties from our libmspub): outline as
+  // text CSS, the shadow as o.shadow. Gradient fills are drawn by the editor (fill2).
   function wordArtOf(p) {
     if (!p['pub:wordart']) return null;
     const wa = { shape: p['pub:wordart'], fill: p['pub:wordart-fill'] || '#000000' };
@@ -225,7 +247,6 @@
   function wordArtCss(wa) {
     const css = [];
     if (wa.stroke && wa.strokeWidth) css.push(`-webkit-text-stroke:${wa.strokeWidth.toFixed(2)}pt ${wa.stroke};paint-order:stroke fill`);
-    if (wa.shadow) css.push(`text-shadow:${wa.shadowDx.toFixed(2)}pt ${wa.shadowDy.toFixed(2)}pt 0 ${wa.shadow}`);
     return css.join(';');
   }
 
@@ -302,10 +323,12 @@
               id: id(), type: 'image', x: r.bbox.x, y: r.bbox.y, w: r.bbox.w, h: r.bbox.h,
               src: `data:${style['librevenge:mime-type'] || 'image/png'};base64,${style['draw:fill-image']}`,
               rot: ((360 - rot) % 360),
+              ...effectsOf(style, false),
             });
             break;
           }
-          const fill = style['draw:fill'] === 'solid' && closed ? (style['draw:fill-color'] || '#ffffff') : 'none';
+          const fx = effectsOf(style, closed);
+          const fill = style['draw:fill'] === 'solid' && closed ? (style['draw:fill-color'] || '#ffffff') : (fx.fill || 'none');
           const stroke = style['draw:stroke'] === 'none' ? 'none' : (style['svg:stroke-color'] || '#000000');
           if (fill === 'none' && stroke === 'none') break;
           push({
@@ -314,6 +337,7 @@
             fill, stroke, strokeWidth: stroke === 'none' ? 0 : len(style['svg:stroke-width'], 0.75) || 0.75,
             opacity: style['draw:opacity'] ? parseFloat(style['draw:opacity']) / 100 : 1,
             ...(stroke !== 'none' && dashOf(style) ? { dash: dashOf(style) } : {}),
+            ...(fx.fillFx ? { fillFx: fx.fillFx } : {}), ...(fx.shadow ? { shadow: fx.shadow } : {}),
           });
           break;
         }
@@ -328,6 +352,7 @@
             stroke: style['draw:stroke'] === 'none' ? 'none' : (style['svg:stroke-color'] || '#000000'),
             strokeWidth: len(style['svg:stroke-width'], 0.75) || 0.75, opacity: 1,
             ...(dashOf(style) ? { dash: dashOf(style) } : {}),
+            ...effectsOf(style),
           });
           break;
         }
@@ -346,7 +371,10 @@
             text.cols = parseInt(p['fo:column-count'], 10);
             text.colGap = len(p['fo:column-gap'], 5.67);
           }
-          if (wordArtOf(p)) text.wordart = wordArtOf(p);
+          if (wordArtOf(p)) {
+            const wa = text.wordart = wordArtOf(p);
+            if (wa.shadow) { text.shadow = { x: wa.shadowDx, y: wa.shadowDy, blur: 0, color: wa.shadow, opacity: 1 }; delete wa.shadow; delete wa.shadowDx; delete wa.shadowDy; }
+          }
           break;
         case 'endText':
           if (text) push(text);
