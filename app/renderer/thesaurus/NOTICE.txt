@@ -1,0 +1,12 @@
+openthesaurus.txt: German synonym data from OpenThesaurus
+(https://www.openthesaurus.de), Copyright (C) 2003-2014 Daniel Naber.
+Text export generated 2015-03-23, taken unchanged from the npm package
+"germansynonyms" 2.0.4.
+
+Licence: GNU Lesser General Public License, version 2.1 or (at your option)
+any later version; the text of version 2.1 is in COPYING.LGPL-2.1.txt.
+
+Publitor reads this file at run time only ("Überprüfen > Thesaurus"). You may
+replace it with a newer OpenThesaurus text export in the same format (one
+synonym group per line, words separated by ";", lines starting with "#" are
+comments).

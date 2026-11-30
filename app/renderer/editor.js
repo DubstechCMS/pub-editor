@@ -554,6 +554,7 @@
     p.id = 'current-page';
     canvas.appendChild(p);
     lvSpreadCanvas(canvas, p);
+    polMasterPair(canvas, p); // 1.8: two-page master halves side by side
     const sel = el('div', null, p); sel.id = 'selection'; sel.hidden = true;
     for (const h of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) { const hd = el('div', 'h', sel); hd.dataset.h = h; }
     el('div', 'rot', sel).title = 'Drehen (Umschalt: in 15°-Schritten)';
@@ -565,6 +566,7 @@
     $('#master-btn').classList.toggle('on', !!state.editMaster);
     layoutFlow(p, previewRecord());
     layoutTabs(p);
+    polBaselineApply(canvas); // 1.8
     markOverflow(p);
     updateSelection();
     updateMergeUi();
@@ -745,7 +747,7 @@
   }
 
   async function offerRecovery() {
-    if (!api) return;
+    if (!api || polSecondWindow()) return; // 1.8: the first window offers recovery
     const list = await api.recoveryList().catch(() => []);
     for (const m of list) {
       const when = new Date(m.time).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
@@ -783,6 +785,7 @@
     collectFonts();
     renderAll();
     requestAnimationFrame(zoomToPage);
+    polDocLoaded(); // 1.8
   }
 
   function loadResult(r) {
@@ -798,6 +801,7 @@
 
   async function openFile() {
     hideBackstage();
+    if (polOpenInNewWindow({ dialog: true })) return; // 1.8: new window
     if (!(await confirmUnsaved())) return;
     if (api) {
       try { loadResult(await api.openFile()); } catch (e) { status('Öffnen fehlgeschlagen: ' + e.message); }
@@ -888,6 +892,7 @@
     root.style.display = 'block';
     flowFix(root);
     layoutTabs(root);
+    polBaselineApply(root); // 1.8
     clipOverflowAll(root);
     root.style.display = '';
     return first;
@@ -1933,8 +1938,9 @@
 
   async function newFromTemplate(key) {
     hideBackstage();
-    if (!(await confirmUnsaved())) return;
     const t = window.PubTemplates && window.PubTemplates[key];
+    if (t && polOpenInNewWindow(() => ({ doc: { json: JSON.stringify(t.make()), name: t.name + '.pbe' } }))) return; // 1.8
+    if (!(await confirmUnsaved())) return;
     if (!t) return;
     loadDoc(t.make(), t.name + '.pbe', null);
   }
@@ -2008,7 +2014,7 @@
   }
 
   const commands = {
-    new: async () => { hideBackstage(); if (await confirmUnsaved()) loadDoc(newDoc(), 'Unbenannt.pbe', null); },
+    new: async () => { hideBackstage(); if (polOpenInNewWindow({})) return; if (await confirmUnsaved()) loadDoc(newDoc(), 'Unbenannt.pbe', null); },
     open: openFile,
     save: () => save(false),
     'save-as': () => save(true),
@@ -2379,6 +2385,7 @@
       b.innerHTML = `<b>${escHtml(name)}</b><span>${escHtml(p)}</span>`;
       b.addEventListener('click', async () => {
         hideBackstage();
+        if (polOpenInNewWindow({ path: p })) return; // 1.8
         if (!(await confirmUnsaved())) return;
         try { loadResult(await api.openPath(p)); } catch (e) { status('Öffnen fehlgeschlagen: ' + e.message); }
       });
@@ -2429,6 +2436,7 @@
 
   // Keep a text box's size or text in line with its "automatisch anpassen" setting.
   function applyAutofit(o) {
+    if (o && o.type === 'shape') return polShapeAutofit(o); // 1.8
     if (!o || o.type !== 'text' || !o.autofit || o.autofit === 'none' || isChained(o)) return false;
     const d = objEl(o.id);
     if (!d) return false;
@@ -2448,7 +2456,7 @@
   }
 
   function setAutofit(mode) {
-    const o = selectedText();
+    const o = selectedText() || polShapeSel(); // 1.8: shapes too
     if (!o) { status('Bitte ein Textfeld auswählen.'); return; }
     if (state.editing) finishEditing();
     checkpoint();
@@ -2534,6 +2542,7 @@
       d.classList.toggle('overflow', over);
       d.title = over ? 'Der Text passt nicht in das Textfeld. Feld vergrößern oder „Text automatisch anpassen“ wählen.' : '';
     }
+    polShapeOverflow(root); // 1.8
   }
 
   // Put a plain-text version of copied objects on the system clipboard, so the
@@ -2541,6 +2550,7 @@
   function shareClipboard(sel) {
     state.clipText = null;
     const text = sel.filter((o) => o.type === 'text').map((o) => parseHtml(o.html).content.textContent.replace(/\u200b/g, '')).join('\n') || 'Publitor-Objekte';
+    if (polClipShare(sel, text)) return; // 1.8: also for other windows
     try {
       if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => { state.clipText = text; }, () => {});
     } catch (_) { /* clipboard not available */ }
@@ -2551,6 +2561,7 @@
   function onPaste(e) {
     if (!state.doc || state.editing || (e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]'))) return;
     if (!$('#dialog-backdrop').hidden) return;
+    if (polPaste(e)) return; // 1.8: objects from other windows
     const cd = e.clipboardData;
     const items = cd ? [...cd.items] : [];
     const img = items.find((i) => i.kind === 'file' && i.type.startsWith('image/'));
@@ -2587,7 +2598,7 @@
     for (const o of selObjs()) if (o.type === 'text') markOverflow(objEl(o.id));
     const s = $('#autofit');
     if (!s) return;
-    const o = selectedText();
+    const o = selectedText() || polShapeSel(); // 1.8
     s.disabled = !o;
     s.value = (o && o.autofit) || 'none';
   }
@@ -2997,6 +3008,7 @@
       ...effectsMenuItems(),
       ...flowMenuItems(),
       ...obMenuItems(),
+      ...polObjMenuItems(one),
       '-',
       { label: one ? objKindName(one) + ' formatieren …' : 'Objekte formatieren …', run: formatObjectDialog },
     ];
@@ -3169,14 +3181,15 @@
     if (window.CSS && CSS.highlights) CSS.highlights.delete('pub-find');
   }
 
-  function showMatch(pi, o, m) {
+  function showMatch(pi, o, m, cell) {
     if (state.editMaster) toggleMaster();
     if (pi !== state.page) gotoPage(pi);
     select(o.id);
-    state.find = { id: o.id, s: m.s, e: m.e };
+    state.find = { id: o.id, s: m.s, e: m.e, cell: cell || null };
     const d = objEl(o.id);
     if (!d) return;
-    const r = rangeAt(textIndex($('.content', d)), m.s, m.e);
+    const fc = polFindContent(d, cell); // 1.8: table cells, shapes
+    const r = fc && rangeAt(textIndex(fc), m.s, m.e);
     if (r && window.CSS && CSS.highlights && window.Highlight) CSS.highlights.set('pub-find', new Highlight(r));
     const rect = (r || d).getBoundingClientRect(), wr = $('#canvas-wrap').getBoundingClientRect();
     if (rect.top < wr.top || rect.bottom > wr.bottom || rect.left < wr.left || rect.right > wr.right) d.scrollIntoView({ block: 'center', inline: 'nearest' });
@@ -3188,18 +3201,18 @@
     const fo = findOpts();
     if (!fo.q) { $('#fp-find').focus(); return false; }
     if (state.editing) finishEditing();
-    const list = [];
-    state.doc.pages.forEach((p, pi) => p.objects.forEach((o) => { if (o.type === 'text') list.push({ pi, o }); }));
+    const list = polFindTargets(true); // 1.8: text boxes, table cells, shapes
     const cur = state.find && findObj(state.find.id) ? state.find : null;
-    let start = list.findIndex((x) => x.o.id === (cur ? cur.id : state.selected) && x.pi === state.page);
+    let start = list.findIndex((x) => x.o.id === (cur ? cur.id : state.selected) && x.pi === state.page && (!cur || polSameCell(x.cell, cur.cell)));
     let from = cur && start >= 0 && list[start].o.id === cur.id ? cur.e : 0;
     if (start < 0) { start = Math.max(0, list.findIndex((x) => x.pi >= state.page)); from = 0; }
     for (let k = 0; k <= list.length && list.length; k++) {
-      const { pi, o } = list[(start + k) % list.length];
-      const ms = matchesInHtml(o.html, fo);
+      const t = list[(start + k) % list.length];
+      const { pi, o } = t;
+      const ms = matchesInHtml(polFindHtml(t), fo);
       const m = k === 0 ? ms.find((x) => x.s >= from) : k === list.length ? ms.find((x) => x.s < from) : ms[0];
       if (m) {
-        showMatch(pi, o, m);
+        showMatch(pi, o, m, t.cell);
         findMsg(start + k >= list.length ? 'Am Ende angekommen, weiter am Anfang gesucht.' : '');
         return true;
       }
@@ -3214,10 +3227,11 @@
     const fo = findOpts();
     const cur = state.find;
     const o = cur && findObj(cur.id);
-    if (o && matchesInHtml(o.html, fo).some((m) => m.s === cur.s && m.e === cur.e)) {
+    const t = o && { o, cell: cur.cell || null };
+    if (o && (!t.cell || (o.cells && o.cells[t.cell[0]] && o.cells[t.cell[0]][t.cell[1]])) && typeof polFindHtml(t) === 'string' && matchesInHtml(polFindHtml(t), fo).some((m) => m.s === cur.s && m.e === cur.e)) {
       checkpoint();
       const repl = $('#fp-repl').value;
-      o.html = replaceInHtml(o.html, [cur], repl);
+      polFindSetHtml(t, replaceInHtml(polFindHtml(t), [cur], repl));
       cur.e = cur.s + repl.length;
       renderCanvas();
       applyAutofit(o);
@@ -3232,21 +3246,21 @@
     if (state.editing) finishEditing();
     const repl = $('#fp-repl').value;
     const todo = [];
-    for (const p of allPages()) for (const o of p.objects) {
-      if (o.type !== 'text') continue;
-      const ms = matchesInHtml(o.html, fo);
-      if (ms.length) todo.push([o, ms]);
+    for (const t of polFindTargets(false)) { // 1.8: table cells and shapes too
+      const ms = matchesInHtml(polFindHtml(t), fo);
+      if (ms.length) todo.push([t.o, ms, t]);
     }
     const n = todo.reduce((s, t) => s + t[1].length, 0);
     if (!n) { findMsg(`„${fo.q}“ wurde nicht gefunden.`); return; }
     checkpoint();
-    for (const [o, ms] of todo) o.html = replaceInHtml(o.html, ms, repl);
+    for (const [, ms, t] of todo) polFindSetHtml(t, replaceInHtml(polFindHtml(t), ms, repl));
     state.find = null;
     clearFindHighlight();
     renderCanvas();
-    for (const [o] of todo) applyAutofit(o);
+    for (const [o] of new Map(todo.map((x) => [x[0], x])).values()) applyAutofit(o);
     renderThumbs(true);
-    findMsg(`${n} ${n === 1 ? 'Stelle' : 'Stellen'} in ${todo.length} ${todo.length === 1 ? 'Textfeld' : 'Textfeldern'} ersetzt.`);
+    const nb = new Set(todo.map((x) => x[0])).size;
+    findMsg(`${n} ${n === 1 ? 'Stelle' : 'Stellen'} in ${nb} ${nb === 1 ? 'Objekt' : 'Objekten'} ersetzt.`);
     status(`${n}× ersetzt.`);
   }
 
@@ -3306,7 +3320,7 @@
     }, true);
     wrap.addEventListener('input', () => {
       const o = state.editing && findObj(state.editing);
-      if (o && o.autofit === 'grow') growBox(o, objEl(o.id));
+      if (o && o.autofit === 'grow') applyAutofit(o); // 1.8: shapes grow too
       if (o) markOverflow(objEl(o.id));
     });
     document.addEventListener('paste', onPaste);
@@ -3491,6 +3505,7 @@
     };
     lg.xs.slice(1, -1).forEach((v) => line('x', v));
     lg.ys.slice(1, -1).forEach((v) => line('y', v));
+    polBaselineGuides(inner, page); // 1.8
   }
 
   async function layoutGuidesDialog() {
@@ -3521,6 +3536,7 @@
       cols: Math.min(24, Math.max(1, Math.round(v('lg-cols')) || 1)), rows: Math.min(24, Math.max(1, Math.round(v('lg-rows')) || 1)),
       colGap: cmToPt(v('lg-cg')), rowGap: cmToPt(v('lg-rg')) };
     checkpoint();
+    if (state.doc.layout && state.doc.layout.baseline) nl.baseline = state.doc.layout.baseline; // 1.8
     state.doc.layout = nl;
     $('#show-guides').checked = true; document.body.classList.remove('hide-guides');
     renderCanvas();
@@ -7698,6 +7714,7 @@
     root.style.display = 'block';
     flowFix(root);
     layoutTabs(root);
+    polBaselineApply(root); // 1.8
     clipOverflowAll(root);
     root.style.display = '';
     return size;
@@ -8175,6 +8192,7 @@
     root.style.display = 'block';
     flowFix(root);
     layoutTabs(root);
+    polBaselineApply(root); // 1.8
     clipOverflowAll(root);
     root.style.display = '';
     return S;
@@ -9160,7 +9178,7 @@
   }
 
   // Factor for the page width when zooming to fit (two pages side by side).
-  function lvViewPages() { return lvFacingIndex() >= 0 ? 2 : 1; }
+  function lvViewPages() { return lvFacingIndex() >= 0 || polPairShown() ? 2 : 1; }
 
   // Hook in renderCanvas(), right after the current page was added.
   function lvSpreadCanvas(canvas, p) {
@@ -9209,11 +9227,7 @@
       const fp = ev.button === 0 && ev.target.closest('.lv-facing');
       if (!fp) return;
       ev.preventDefault(); ev.stopPropagation();
-      const x = ev.clientX, y = ev.clientY;
-      gotoPage(+fp.dataset.page);
-      const t = document.elementFromPoint(x, y);
-      const od = t && t.closest('#current-page .obj:not(.from-master)');
-      if (od) select(od.dataset.id);
+      polFacingDown(fp, ev); // 1.8: switch and go on with the same press
     }, true);
     window.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'g') { e.preventDefault(); lvGotoDialog(); }
@@ -9648,6 +9662,7 @@
     if (o.locked) d.classList.add('ob-locked');
     if (o.type === 'shape' && obShapeText(o)) { d.classList.add('ob-has-text'); obRenderShapeText(d, o); }
     if (o.type === 'image') obDecorateImage(d, o);
+    polDecorateObj(d, o); // 1.8
   }
 
   async function obPickImage() {
@@ -10508,6 +10523,7 @@
       });
       b.addEventListener('click', async () => {
         hideBackstage();
+        if (polOpenInNewWindow(async () => ({ doc: { json: JSON.stringify(await pgLoadUserTemplate(t.id)), name: t.name + '.pbe' } }))) return; // 1.8
         if (!(await confirmUnsaved())) return;
         try { loadDoc(await pgLoadUserTemplate(t.id), t.name + '.pbe', null); status(`Neues Dokument aus Vorlage „${t.name}“.`); } catch (e) { status('Vorlage konnte nicht geöffnet werden: ' + e.message); }
       });
@@ -10618,6 +10634,614 @@
   }
   // ---------- end of pages and templates ----------
 
+  // ---------- polish (1.8) ----------
+  // Several windows, objects between windows, editing on the facing page,
+  // two-page masters side by side, baseline grid, autofit and overflow for
+  // text in shapes, find in table cells and shapes, the "Überprüfen" tab
+  // (spelling, design check, thesaurus, word count).
+  // Model (all optional; old documents load unchanged):
+  //   doc.layout.baseline = { step: pt, offset: pt from the top margin, hide? }
+  //   o.baseline   true: the text box lines snap to the baseline grid
+  //   o.autofit    also on shapes with text ('shrink' | 'grow' | 'best')
+  //   doc.proof = { spell: false (default on), lang: 'de-DE' | 'en-US' }
+
+  const polSecondWindow = () => /[?&]w=2\b/.test(location.search);
+
+  // --- several windows ---
+
+  // An empty, untouched document: Neu/Öffnen may replace it in this window.
+  function polIsPristine() {
+    if (!state.doc || state.dirty || state.path || state.undo.length) return false;
+    const d = state.doc;
+    return d.pages.length === 1 && !d.pages[0].objects.length && !(d.master && d.master.objects.length) && !(d.masters || []).some((m) => m && m.objects && m.objects.length);
+  }
+
+  // Hook for Neu/Öffnen: true when the request went to a new window.
+  // req: { dialog: true } | { path } | { doc: { json, name } } | {} or a
+  // (possibly async) function returning one of these.
+  function polOpenInNewWindow(req) {
+    if (!api || !api.winOpen || polIsPristine()) return false;
+    hideBackstage();
+    Promise.resolve(typeof req === 'function' ? req() : req)
+      .then((r) => r && api.winOpen(r))
+      .catch((e) => status('Öffnen fehlgeschlagen: ' + e.message));
+    return true;
+  }
+
+  async function polWindowsMenu(ev) {
+    if (!api || !api.winList) { status('Mehrere Fenster gibt es nur im installierten Programm.'); return; }
+    const { list, self } = await api.winList();
+    const b = ev && ev.target && ev.target.closest ? ev.target.closest('button') : null;
+    const r = (b || $('#ribbon')).getBoundingClientRect();
+    const items = list.map((w, i) => ({ label: `${i + 1}  ${(w.title || 'Publitor').replace(/ – Publitor$/, '')}${w.id === self ? '  ✓' : ''}`, run: () => api.winFocus(w.id) }));
+    items.push('-', { label: 'Neues Fenster', key: 'Strg+N', run: () => api.winOpen({}) });
+    showContextMenu(r.left, r.bottom, items);
+  }
+
+  async function polNextWindow(step) {
+    if (!api || !api.winList) return;
+    const { list, self } = await api.winList();
+    if (list.length < 2) return;
+    const i = list.findIndex((w) => w.id === self);
+    api.winFocus(list[(i + step + list.length) % list.length].id);
+  }
+
+  // --- objects between windows (clipboard) ---
+
+  // Every asset key used anywhere inside the objects.
+  function polAssetKeys(objs) {
+    const keys = new Set();
+    const walk = (v) => {
+      if (!v || typeof v !== 'object') return;
+      if (Array.isArray(v)) { v.forEach(walk); return; }
+      for (const [k, x] of Object.entries(v)) { if (k === 'asset' && typeof x === 'string') keys.add(x); else walk(x); }
+    };
+    walk(objs);
+    return keys;
+  }
+
+  // Hook in shareClipboard(): the objects go to the system clipboard (via
+  // the main process) so that another window can paste them.
+  function polClipShare(sel, text) {
+    if (!api || !api.clipWrite || !state.clipboard) return false;
+    const objs = JSON.parse(state.clipboard);
+    const assets = {};
+    for (const k of polAssetKeys(objs)) if (state.doc.assets && state.doc.assets[k] !== undefined) assets[k] = state.doc.assets[k];
+    const json = JSON.stringify({ publitor: 1, doc: state.docId, objs, assets });
+    state.polClipJson = json;
+    api.clipWrite(json, text).then(() => { state.clipText = text; }, () => {});
+    return true;
+  }
+
+  // Objects copied in another window (or another document) become this
+  // window's clipboard; their pictures are added to this document.
+  function polTakeClip(json) {
+    let p;
+    try { p = JSON.parse(json); } catch (_) { return false; }
+    if (!p || p.publitor !== 1 || !Array.isArray(p.objs)) return false;
+    if (json === state.polClipJson && state.clipboard) return true; // our own copy
+    // 1.8: pictures are stored by content id, so the same picture gets the
+    // same key in every window (keys from older copies are mapped).
+    const map = {};
+    for (const [k, src] of Object.entries(p.assets || {})) {
+      if (typeof src !== 'string' || !src) continue;
+      const key = storeAsset(src);
+      if (key !== k) map[k] = key;
+    }
+    const fix = (v) => {
+      if (!v || typeof v !== 'object') return;
+      if (Array.isArray(v)) { v.forEach(fix); return; }
+      for (const [k, x] of Object.entries(v)) { if (k === 'asset' && typeof x === 'string') { if (map[x]) v[k] = map[x]; } else fix(x); }
+    };
+    fix(p.objs);
+    state.clipboard = JSON.stringify(p.objs);
+    state.polClipJson = json;
+    // pasted into another document: keep the position on the first paste
+    state.pasteCount = p.doc === state.docId ? 0 : -1;
+    return true;
+  }
+
+  // Hook in onPaste(): ask the main process for objects first. The event's
+  // data is captured now; without objects the normal paste runs with it.
+  function polPaste(e) {
+    if (e.polReplay || !api || !api.clipRead) return false;
+    e.preventDefault();
+    const cd = e.clipboardData;
+    const items = cd ? [...cd.items].map((i) => ({ kind: i.kind, type: i.type, file: i.kind === 'file' ? i.getAsFile() : null })) : [];
+    const text = cd ? cd.getData('text/plain') : '';
+    const target = e.target;
+    api.clipRead().then((json) => {
+      const img = items.some((i) => i.kind === 'file' && i.type.startsWith('image/'));
+      if (json && !img && polTakeClip(json)) { pasteObj(); return; }
+      onPaste({
+        polReplay: true, target, preventDefault() {},
+        clipboardData: { items: items.map((i) => ({ kind: i.kind, type: i.type, getAsFile: () => i.file })), getData: (t) => (t === 'text/plain' ? text : '') },
+      });
+    }, () => {});
+    return true;
+  }
+
+  async function polPasteCommand(orig) {
+    if (state.editing || !api || !api.clipRead) { orig(); return; }
+    const json = await api.clipRead().catch(() => null);
+    if (json && polTakeClip(json)) pasteObj(); else orig();
+  }
+
+  // --- two-page view: edit on the facing page; two-page masters side by side ---
+
+  // Hook in the facing page's mousedown: switch to that page (or master
+  // half) and hand the same mouse press to it, so a drag or a click on an
+  // object works right away.
+  function polFacingDown(fp, ev) {
+    const x = ev.clientX, y = ev.clientY;
+    if (fp.dataset.polLeft !== undefined) pgEditMaster(state.pgEdit ? state.pgEdit.id : 'A', fp.dataset.polLeft === '1');
+    else gotoPage(+fp.dataset.page);
+    const t = document.elementFromPoint(x, y);
+    if (!t || !t.closest('#current-page')) return;
+    t.dispatchEvent(new MouseEvent('mousedown', {
+      bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, screenX: ev.screenX, screenY: ev.screenY,
+      button: 0, buttons: 1, detail: ev.detail, shiftKey: ev.shiftKey, ctrlKey: ev.ctrlKey, altKey: ev.altKey, metaKey: ev.metaKey,
+    }));
+  }
+
+  // The other half of the two-page master being edited (null if none).
+  function polMasterPartner() {
+    if (!state.editMaster || !state.doc || !state.pgEdit) return null;
+    const right = pgMasterById(state.pgEdit.id);
+    if (!right || !right.twoPage) return null;
+    const left = pgLeftOf(state.pgEdit.id);
+    if (!left) return null;
+    return state.pgEdit.left ? { page: right, left: false } : { page: left, left: true };
+  }
+
+  function polPairShown() { return !!polMasterPartner(); }
+
+  // Hook in renderCanvas(), after lvSpreadCanvas().
+  function polMasterPair(canvas, p) {
+    const pr = polMasterPartner();
+    if (!pr) return;
+    const cur = curPage();
+    pr.page.w = cur.w; pr.page.h = cur.h;
+    const fp = renderPage(pr.page, state.zoom, false);
+    fp.classList.add('lv-facing', 'pol-master-facing');
+    fp.dataset.polLeft = pr.left ? '1' : '0';
+    fp.title = (pr.left ? 'Linke' : 'Rechte') + ' Masterseite (hier klicken, um sie zu bearbeiten)';
+    canvas.classList.add('lv-spread');
+    const row = el('div', 'lv-spread-row');
+    canvas.insertBefore(row, p);
+    if (pr.left) row.append(fp, p); else row.append(p, fp);
+    layoutTabs(fp);
+  }
+
+  // --- baseline grid ---
+
+  function polBaseline() {
+    const b = state.doc && state.doc.layout && state.doc.layout.baseline;
+    return b && +b.step > 0 ? { step: +b.step, offset: +b.offset || 0, hide: !!b.hide } : null;
+  }
+
+  // Hook in renderLayoutGuides(): the grid lines inside the margins.
+  function polBaselineGuides(inner, page) {
+    const b = polBaseline();
+    if (!b || b.hide) return;
+    const L = docLayout();
+    const top = L.m[0] + b.offset;
+    const g = el('div', 'pol-baseline', inner);
+    const h = page.h - L.m[2] - top;
+    if (h <= 0) return;
+    Object.assign(g.style, {
+      left: L.m[3] * PX + 'px', top: (top - 0.5) * PX + 'px', width: Math.max(1, page.w - L.m[1] - L.m[3]) * PX + 'px', height: (h + 1) * PX + 'px',
+      backgroundSize: `100% ${b.step * PX}px`,
+    });
+  }
+
+  // Hook in renderObj(): text boxes that snap to the grid get whole-step line heights.
+  function polDecorateObj(d, o) {
+    if (o.type === 'text' && o.baseline) {
+      const b = polBaseline();
+      if (b) { d.classList.add('pol-bl'); d.style.setProperty('--pol-bl', (b.step * PX).toFixed(3) + 'px'); }
+    }
+  }
+
+  // Move each paragraph's first baseline down onto the next grid line (with
+  // extra space above it). Runs after layout, on screen and in print.
+  function polBaselineApply(root) {
+    const b = polBaseline();
+    if (!root || !b) return;
+    const L = docLayout();
+    const origin = L.m[0] + b.offset;
+    for (const d of $$('.obj.text.pol-bl', root)) {
+      const old = $(':scope > style.pol-bl-adj', d);
+      if (old) old.remove();
+      const c = $(':scope > .content', d);
+      const inner = d.parentElement;
+      if (!c || !inner || /rotate|matrix/.test(d.style.transform || '') || d.classList.contains('editing')) continue;
+      const ir = inner.getBoundingClientRect();
+      const scale = d.offsetWidth ? d.getBoundingClientRect().width / d.offsetWidth : 0;
+      if (!scale) continue;
+      const st = el('style', 'pol-bl-adj', d);
+      const sel = `.obj[data-id="${CSS.escape(d.dataset.id)}"] > .content > `;
+      const kids = [...c.children];
+      const base = kids.map((p) => parseFloat(getComputedStyle(p).paddingTop) || 0);
+      let rules = '';
+      kids.forEach((p, k) => {
+        if (p.tagName !== 'P' && p.tagName !== 'DIV') return;
+        const probe = document.createElement('span');
+        probe.style.cssText = 'display:inline-block;width:0;height:0;margin:0;padding:0';
+        p.insertBefore(probe, p.firstChild);
+        const y = (probe.getBoundingClientRect().bottom - ir.top) / scale / PX;
+        probe.remove();
+        const rel = (y - origin) / b.step;
+        const delta = (Math.ceil(rel - 0.02) - rel) * b.step;
+        if (delta < 0.05) return;
+        rules += `${sel}*:nth-child(${k + 1}) { padding-top: ${(base[k] + delta * PX).toFixed(2)}px !important; }\n`;
+        st.textContent = rules;
+      });
+      if (!rules) st.remove();
+    }
+  }
+
+  async function polBaselineDialog() {
+    const b = polBaseline() || { step: 12, offset: 0 };
+    const sel = polTextTargets();
+    const r = await dialog('Grundlinienraster', `<div class="fmt">
+      <div class="fmt-row"><label>Abstand (pt) <input id="pol-bl-step" type="number" min="2" max="144" step="0.5" value="${b.step}"></label>
+      <label>Versatz (pt) <input id="pol-bl-off" type="number" min="0" max="144" step="0.5" value="${b.offset}"></label></div>
+      <label class="check"><input type="checkbox" id="pol-bl-show"${b.hide ? '' : ' checked'} style="width:auto"> Grundlinien anzeigen</label>
+      <label class="check"><input type="checkbox" id="pol-bl-on"${polBaseline() || sel.length ? ' checked' : ''} style="width:auto"> Grundlinienraster verwenden</label>
+      ${sel.length ? `<label class="check"><input type="checkbox" id="pol-bl-box"${sel.every((o) => o.baseline) ? ' checked' : ''} style="width:auto"> Markierte Textfelder am Raster ausrichten</label>` : ''}
+      </div><div class="hint">Der Versatz zählt vom oberen Seitenrand. Textfelder mit „An Grundlinienraster ausrichten“ (hier oder im Kontextmenü des Textfelds) setzen ihre Zeilen auf diese Linien. Grundlinien werden nicht gedruckt.</div>`, ['OK', 'Abbrechen']);
+    if (r !== 0) return;
+    const step = Math.min(144, Math.max(2, +$('#pol-bl-step').value || 12));
+    const offset = Math.min(144, Math.max(0, +$('#pol-bl-off').value || 0));
+    checkpoint();
+    const lay = state.doc.layout = state.doc.layout || {};
+    if ($('#pol-bl-on').checked) {
+      lay.baseline = { step, offset };
+      if (!$('#pol-bl-show').checked) lay.baseline.hide = true;
+      $('#show-guides').checked = true; document.body.classList.remove('hide-guides');
+    } else delete lay.baseline;
+    if (!Object.keys(lay).length) delete state.doc.layout;
+    const bx = $('#pol-bl-box');
+    if (bx) for (const o of sel) { if (bx.checked) o.baseline = true; else delete o.baseline; }
+    renderCanvas(); renderThumbs();
+    status(lay.baseline ? `Grundlinienraster: ${step} pt.` : 'Kein Grundlinienraster.');
+  }
+
+  function polTextTargets() {
+    const sel = selObjs().filter((o) => o.type === 'text');
+    return sel;
+  }
+
+  function polToggleBaseline() {
+    const list = polTextTargets();
+    if (!list.length) { status('Bitte ein Textfeld auswählen.'); return; }
+    if (state.editing) finishEditing();
+    const on = !list.every((o) => o.baseline);
+    checkpoint();
+    for (const o of list) { if (on) o.baseline = true; else delete o.baseline; }
+    if (on && !polBaseline()) {
+      const lay = state.doc.layout = state.doc.layout || {};
+      lay.baseline = { step: 12, offset: 0 };
+    }
+    renderCanvas(); renderThumbs();
+    polSyncUi();
+    status(on ? 'Text am Grundlinienraster ausgerichtet.' : 'Text nicht mehr am Grundlinienraster ausgerichtet.');
+  }
+
+  function polObjMenuItems(one) {
+    if (!one || one.type !== 'text') return [];
+    return [{ label: (one.baseline ? '✓ ' : '') + 'An Grundlinienraster ausrichten', run: polToggleBaseline }];
+  }
+
+  // --- text in shapes: autofit and overflow ---
+
+  function polShapeSel() {
+    const o = state.selected && findObj(state.selected);
+    return o && o.type === 'shape' && obShapeText(o) ? o : null;
+  }
+
+  // Hook in applyAutofit() for shapes.
+  function polShapeAutofit(o) {
+    if (!o || !obShapeText(o) || !o.autofit || o.autofit === 'none') return false;
+    const d = objEl(o.id);
+    const w = d && $('.ob-stext', d), c = w && $('.content', w);
+    if (!c) return false;
+    const pad = o.pad || [3.6, 3.6, 3.6, 3.6];
+    const ins = obTextInset(o);
+    const frac = Math.max(0.1, 1 - ins[0] - ins[2]);
+    if (o.autofit === 'grow') {
+      const h = Math.max((c.scrollHeight / PX + pad[0] + pad[2]) / frac, 12);
+      if (Math.abs(h - o.h) < 0.25) return false;
+      o.h = h;
+      placeObj(d, o);
+      updateSelection();
+      return true;
+    }
+    const avail = (o.h * frac - pad[0] - pad[2]) * PX;
+    if (o.autofit === 'shrink' && c.scrollHeight <= avail + 0.5) return false;
+    const blocks = $$(':scope > *', c).filter((e) => !e.style.fontSize);
+    const sized = [...blocks, ...$$('[style*="font-size"]', c)];
+    const base = sized.map((e) => parseFloat(getComputedStyle(e).fontSize));
+    const apply = (f) => { sized.forEach((e, i) => { e.style.fontSize = (base[i] * f / PX).toFixed(2) + 'pt'; }); };
+    let lo = 0.1, hi = o.autofit === 'shrink' ? 1 : 5;
+    for (let i = 0; i < 18; i++) {
+      const mid = (lo + hi) / 2;
+      apply(mid);
+      if (c.scrollHeight <= avail) lo = mid; else hi = mid;
+    }
+    apply(lo);
+    layoutTabs(d);
+    o.html = placeholderHtml(c);
+    return true;
+  }
+
+  // Hook at the end of markOverflow(): shapes whose text does not fit.
+  function polShapeOverflow(root) {
+    if (!root) return;
+    const list = root.matches && root.matches('.obj.shape') ? [root] : $$('.obj.shape.ob-has-text', root);
+    for (const d of list) {
+      const w = $('.ob-stext', d), c = w && $('.content', w);
+      if (!c) { d.classList.remove('overflow'); continue; }
+      const cs = getComputedStyle(w);
+      const lim = w.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) + 2;
+      const over = c.scrollHeight > lim && lastBaseline(c) > lim;
+      d.classList.toggle('overflow', over);
+      d.title = over ? 'Der Text passt nicht in die Form. Form vergrößern oder „Text automatisch anpassen“ wählen.' : '';
+    }
+  }
+
+  // --- find and replace: text boxes, table cells and shapes ---
+
+  // Every searchable text: { pi, o, cell: [r, c] | null }. pi is the page
+  // index (-1 on masters); pagesOnly leaves out the masters.
+  function polFindTargets(pagesOnly) {
+    const out = [];
+    const add = (p, pi) => {
+      for (const o of p.objects) {
+        if (o.type === 'text' && typeof o.html === 'string') out.push({ pi, o, cell: null });
+        else if (o.type === 'shape' && typeof o.html === 'string') out.push({ pi, o, cell: null });
+        else if (o.type === 'table' && Array.isArray(o.cells)) {
+          o.cells.forEach((row, r) => (row || []).forEach((cell, c) => { if (cell && !cell.m && typeof cell.html === 'string') out.push({ pi, o, cell: [r, c] }); }));
+        }
+      }
+    };
+    state.doc.pages.forEach((p, pi) => add(p, pi));
+    if (!pagesOnly) for (const p of allPages()) if (!state.doc.pages.includes(p)) add(p, -1);
+    return out;
+  }
+
+  function polFindHtml(t) { return t.cell ? t.o.cells[t.cell[0]][t.cell[1]].html : t.o.html; }
+  function polFindSetHtml(t, html) { if (t.cell) t.o.cells[t.cell[0]][t.cell[1]].html = html; else t.o.html = html; }
+  function polSameCell(a, b) { return (!a && !b) || (a && b && a[0] === b[0] && a[1] === b[1]); }
+
+  // The element holding the text of a find target.
+  function polFindContent(d, cell) {
+    if (cell) return $(`.cell[data-r="${cell[0]}"][data-c="${cell[1]}"] .content`, d) || $('.content', d);
+    return $('.content', d);
+  }
+
+  // --- spelling, thesaurus, word count ---
+
+  function polSpellApply() {
+    const pr = (state.doc && state.doc.proof) || {};
+    const on = pr.spell !== false;
+    const lang = pr.lang || 'de-DE';
+    const cv = $('#canvas');
+    if (cv) { cv.spellcheck = on; cv.lang = lang.slice(0, 2); }
+    $$('[data-cmd="pol-spell"]').forEach((b) => b.classList.toggle('on', on));
+    const ls = $('#pol-spell-lang');
+    if (ls) ls.value = lang;
+    if (api && api.spellSet) api.spellSet(lang).catch(() => {});
+  }
+
+  function polSetProof(key, val) {
+    const pr = state.doc.proof = { ...(state.doc.proof || {}) };
+    pr[key] = val;
+    if (pr.spell !== false) delete pr.spell;
+    if (pr.lang === 'de-DE') delete pr.lang;
+    if (!Object.keys(pr).length) delete state.doc.proof;
+    state.dirty = true;
+    updateTitle();
+    polSpellApply();
+    // existing marks go away once a box is edited again
+    if (state.editing) { const c = $('.content', objEl(state.editing)); if (c) { c.blur(); c.focus(); } }
+  }
+
+  function polToggleSpell() {
+    const on = !(state.doc.proof && state.doc.proof.spell === false);
+    polSetProof('spell', !on);
+    status(on ? 'Rechtschreibprüfung für dieses Dokument ausgeschaltet.' : 'Rechtschreibprüfung eingeschaltet (rot unterstrichene Wörter: Rechtsklick für Vorschläge).');
+  }
+
+  // Thesaurus: OpenThesaurus text export (LGPL, thesaurus/NOTICE.txt), loaded on first use.
+  let polThes = null;
+  async function polThesLoad() {
+    if (polThes) return polThes;
+    let text = null;
+    if (api && api.thesaurusLoad) text = await api.thesaurusLoad().catch(() => null);
+    else text = await fetch('thesaurus/openthesaurus.txt').then((r) => (r.ok ? r.text() : null)).catch(() => null);
+    if (!text) return null;
+    const sets = [], index = new Map();
+    for (const line of text.split(/\r?\n/)) {
+      if (!line || line[0] === '#') continue;
+      const words = line.split(';').map((w) => w.trim()).filter(Boolean);
+      if (words.length < 2) continue;
+      const n = sets.push(words) - 1;
+      for (const w of words) {
+        const k = polThesKey(w);
+        if (!k) continue;
+        const l = index.get(k);
+        if (l) { if (l[l.length - 1] !== n) l.push(n); } else index.set(k, [n]);
+      }
+    }
+    polThes = { sets, index };
+    return polThes;
+  }
+
+  // Look-up key: without notes in brackets like "(ugs.)", lower case.
+  function polThesKey(w) { return w.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(); }
+
+  function polThesLookup(th, word) {
+    const k = polThesKey(word);
+    let ids = th.index.get(k);
+    if (!ids && k.length > 4) {
+      // simple inflections: Häuser → (no), gehst → (no) … try common endings
+      for (const end of ['en', 'n', 'e', 's', 'es', 'er', 'em', 'st', 't']) {
+        if (k.endsWith(end) && th.index.get(k.slice(0, -end.length))) { ids = th.index.get(k.slice(0, -end.length)); break; }
+      }
+    }
+    return (ids || []).slice(0, 40).map((i) => th.sets[i]);
+  }
+
+  // The selected word, or the word at the caret, while text is edited.
+  function polWordAtCaret() {
+    if (!state.editing) return '';
+    const s = getSelection();
+    if (!s.rangeCount) return '';
+    if (!s.isCollapsed) return s.toString().trim();
+    try {
+      s.modify('move', 'backward', 'word');
+      s.modify('extend', 'forward', 'word');
+      let t = s.toString();
+      const trail = t.length - t.replace(/[\s.,;:!?)"“”»«]+$/, '').length;
+      for (let i = 0; i < trail; i++) s.modify('extend', 'backward', 'character');
+      t = s.toString().trim();
+      if (s.rangeCount) state.lastRange = s.getRangeAt(0).cloneRange();
+      return t;
+    } catch (_) { return ''; }
+  }
+
+  async function polThesaurusDialog() {
+    const word = polWordAtCaret();
+    const range = state.editing && state.lastRange ? state.lastRange.cloneRange() : null;
+    const editId = state.editing;
+    let chosen = null;
+    const r = await dialog('Thesaurus', `<div class="pol-thes">
+      <div class="fmt-row"><label>Suchen nach <input id="pol-th-q" type="text" value="${escHtml(word)}" spellcheck="false"></label><button type="button" id="pol-th-go">Nachschlagen</button></div>
+      <div id="pol-th-res" class="pol-th-res"><p class="hint">Daten werden geladen …</p></div>
+      <div class="hint">Klick auf ein Wort wählt es, Doppelklick schlägt es nach. Synonyme: OpenThesaurus.de (LGPL).</div></div>`,
+    [range ? 'Ersetzen' : 'Kopieren', 'Schließen'], (b) => {
+      const res = $('#pol-th-res', b);
+      const show = async () => {
+        const q = $('#pol-th-q', b).value.trim();
+        const th = await polThesLoad();
+        res.innerHTML = '';
+        if (!th) { res.innerHTML = '<p class="hint">Die Synonymdaten fehlen.</p>'; return; }
+        if (!q) { res.innerHTML = '<p class="hint">Bitte ein Wort eingeben.</p>'; return; }
+        const sets = polThesLookup(th, q);
+        if (!sets.length) { el('p', 'hint', res).textContent = `Keine Synonyme für „${q}“ gefunden.`; return; }
+        for (const set of sets) {
+          const row = el('div', 'pol-th-set', res);
+          for (const w of set) {
+            if (polThesKey(w) === polThesKey(q)) continue;
+            const bt = el('button', 'pol-th-w', row);
+            bt.type = 'button';
+            bt.textContent = w;
+            bt.addEventListener('click', () => { $$('.pol-th-w.on', res).forEach((x) => x.classList.remove('on')); bt.classList.add('on'); chosen = w.replace(/\s*\([^)]*\)\s*/g, ' ').trim(); });
+            bt.addEventListener('dblclick', () => { $('#pol-th-q', b).value = w.replace(/\s*\([^)]*\)\s*/g, ' ').trim(); chosen = null; show(); });
+          }
+        }
+      };
+      $('#pol-th-go', b).addEventListener('click', show);
+      $('#pol-th-q', b).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); show(); } });
+      show();
+    });
+    if (r !== 0 || !chosen) return;
+    if (range && editId && state.editing === editId) {
+      const c = $('.content', objEl(editId));
+      if (c && c.contains(range.startContainer)) {
+        c.focus();
+        const s = getSelection(); s.removeAllRanges(); s.addRange(range);
+        let w = chosen;
+        const old = range.toString();
+        if (old && old[0] === old[0].toUpperCase() && old[0] !== old[0].toLowerCase()) w = w[0].toUpperCase() + w.slice(1);
+        document.execCommand('insertText', false, w);
+        status(`„${old}“ durch „${w}“ ersetzt.`);
+        return;
+      }
+    }
+    try { await navigator.clipboard.writeText(chosen); status(`„${chosen}“ kopiert.`); } catch (_) { status(chosen); }
+  }
+
+  function polCountText(str) {
+    const words = (str.match(/[\p{L}\p{N}]+(?:[-'’.,][\p{L}\p{N}]+)*/gu) || []).length;
+    return { words, chars: str.replace(/[\r\n\u0001]/g, '').length, charsNoSpace: str.replace(/\s|\u0001/g, '').length };
+  }
+
+  async function polWordCount() {
+    if (state.editing) finishEditing();
+    const all = polFindTargets(true);
+    const sum = (list) => {
+      let w = 0, c = 0, cn = 0, paras = 0, boxes = new Set();
+      for (const t of list) {
+        const ix = textIndex(parseHtml(polFindHtml(t)).content);
+        const n = polCountText(ix.str.replace(/​/g, ''));
+        if (!n.chars) continue;
+        w += n.words; c += n.chars; cn += n.charsNoSpace;
+        paras += ix.str.split('\u0001').filter((x) => x.trim()).length;
+        boxes.add(t.o.id);
+      }
+      return { w, c, cn, paras, boxes: boxes.size };
+    };
+    const doc = sum(all);
+    const pg = sum(all.filter((t) => t.pi === state.page));
+    const selIds = new Set(selObjs().map((o) => o.id));
+    const sel = selIds.size ? sum(all.filter((t) => selIds.has(t.o.id))) : null;
+    const row = (name, k) => `<tr><td>${name}</td><td>${doc[k].toLocaleString('de-DE')}</td><td>${pg[k].toLocaleString('de-DE')}</td>${sel ? `<td>${sel[k].toLocaleString('de-DE')}</td>` : ''}</tr>`;
+    await dialog('Wörter zählen', `<table class="pol-wc"><tr><th></th><th>Dokument</th><th>Seite ${state.page + 1}</th>${sel ? '<th>Auswahl</th>' : ''}</tr>
+      ${row('Wörter', 'w')}${row('Zeichen (ohne Leerzeichen)', 'cn')}${row('Zeichen (mit Leerzeichen)', 'c')}${row('Absätze', 'paras')}${row('Textfelder, Formen, Tabellen', 'boxes')}</table>
+      <div class="hint">${state.doc.pages.length} ${state.doc.pages.length === 1 ? 'Seite' : 'Seiten'}. Gezählt wird der Text in Textfeldern, Tabellenzellen und Formen (ohne Masterseiten).</div>`, ['Schließen']);
+  }
+
+  // --- wiring ---
+
+  function polSyncUi() {
+    const list = state.doc ? polTextTargets() : [];
+    $$('[data-cmd="pol-baseline-box"]').forEach((b) => { b.classList.toggle('on', !!list.length && list.every((o) => o.baseline)); b.disabled = !list.length; });
+  }
+
+  // Hook at the end of loadDoc().
+  function polDocLoaded() {
+    polSpellApply();
+    polSyncUi();
+  }
+
+  function initPolish() {
+    Object.assign(window.pubEditor || {}, { isPristine: polIsPristine, openInNewWindow: polOpenInNewWindow });
+    const origPaste = commands.paste;
+    Object.assign(commands, {
+      'pol-windows': () => polWindowsMenu(window.event),
+      'pol-new-window': () => { if (api && api.winOpen) api.winOpen({}); else status('Mehrere Fenster gibt es nur im installierten Programm.'); },
+      'pol-baseline': polBaselineDialog,
+      'pol-baseline-box': polToggleBaseline,
+      'pol-spell': polToggleSpell,
+      'pol-thesaurus': polThesaurusDialog,
+      'pol-wordcount': polWordCount,
+      paste: () => polPasteCommand(origPaste),
+    });
+    SHORTCUTS.splice(SHORTCUTS.length - 1, 0, ['Strg+F6', 'Zum nächsten Fenster wechseln'], ['Umschalt+F7', 'Thesaurus (Synonyme)']);
+    const ls = $('#pol-spell-lang');
+    if (ls) ls.addEventListener('change', () => { polSetProof('lang', ls.value); status(`Sprache für die Rechtschreibprüfung: ${ls.options[ls.selectedIndex].text}.`); });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'F7' && e.shiftKey) { e.preventDefault(); polThesaurusDialog(); }
+      if (e.key === 'F6' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); polNextWindow(e.shiftKey ? -1 : 1); }
+    }, true);
+    document.addEventListener('selectionchange', () => { if (!state.editing) polSyncUi(); });
+    $('#canvas-wrap').addEventListener('mouseup', () => setTimeout(polSyncUi, 0));
+    if (api && api.onOpenDoc) {
+      api.onOpenDoc((d) => {
+        try { loadDoc(JSON.parse(d.json), d.name || 'Unbenannt.pbe', null); if (d.name) status(`Neues Dokument „${d.name.replace(/\.pbe$/i, '')}“.`); } catch (e) { status('Öffnen fehlgeschlagen: ' + e.message); }
+      });
+    }
+    // pick up objects copied in another window when this one gets the focus
+    window.addEventListener('focus', () => {
+      if (!api || !api.clipRead || !state.doc) return;
+      api.clipRead().then((json) => { if (json && json !== state.polClipJson) polTakeClip(json); }, () => {});
+    });
+  }
+  // ---------- end of polish ----------
+
   // ---------- wiring ----------
 
   function init() {
@@ -10691,6 +11315,7 @@
     initLinesView();
     initObjects();
     initPagesTemplates();
+    initPolish();
 
     window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();
@@ -10756,6 +11381,7 @@
       const f = e.dataTransfer.files[0];
       if (!f) return;
       if (/\.(pub|pbe)$/i.test(f.name) && api) {
+        if (polOpenInNewWindow({ path: api.pathForFile(f) })) return; // 1.8
         if (!(await confirmUnsaved())) return;
         try { loadResult(await api.openPath(api.pathForFile(f))); } catch (err) { status('Öffnen fehlgeschlagen: ' + err.message); }
       } else if (f.type.startsWith('image/')) {

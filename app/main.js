@@ -13,7 +13,6 @@ const PubAssets = require('./renderer/assets.js');
 // pubfont:// serves the bundled and downloaded Google Fonts (see fonts.js).
 fonts.registerScheme();
 
-let win;
 
 function pub2jsonPath() {
   const exe = process.platform === 'win32' ? 'pub2json.exe' : 'pub2json';
@@ -29,8 +28,19 @@ function pub2jsonPath() {
 // renderer/assets.js). The renderer sends its document without pictures when
 // saving; the file is put together here, off the editor's thread.
 const assetStore = new Map();
-function storeAssets(assets) {
-  for (const [id, data] of Object.entries(assets || {})) if (typeof data === 'string' && data) assetStore.set(id, data);
+// Pictures each window still needs (by webContents id); the store keeps the
+// union, so one window opening another document never drops another's pictures.
+const assetOwners = new Map();
+const ownerOf = (e) => (e && e.sender ? e.sender.id : 0);
+function storeAssets(assets, owner = 0) {
+  let set = assetOwners.get(owner);
+  if (!set) assetOwners.set(owner, set = new Set());
+  for (const [id, data] of Object.entries(assets || {})) if (typeof data === 'string' && data) { assetStore.set(id, data); set.add(id); }
+}
+function pruneAssetStore() {
+  const keep = new Set();
+  for (const set of assetOwners.values()) for (const id of set) keep.add(id);
+  for (const id of [...assetStore.keys()]) if (!keep.has(id)) assetStore.delete(id);
 }
 
 // Writes body (a document's JSON without "assets") plus the pictures ids
@@ -64,7 +74,7 @@ async function writeDoc(file, body, ids) {
 // the C runtime, which cannot handle every Unicode file name on Windows.
 // The JSON is read from the converter's output as it is written; pictures go
 // to the store once and the events refer to them by id.
-function convertPub(file) {
+function convertPub(file, owner) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pub-editor-'));
   const src = path.join(dir, 'in.pub');
   fs.copyFileSync(file, src);
@@ -81,7 +91,7 @@ function convertPub(file) {
         const buf = Buffer.concat(chunks);
         chunks.length = 0;
         const { events, assets } = PubAssets.normalizeEvents(JSON.parse(buf.toString('utf8')));
-        storeAssets(assets);
+        storeAssets(assets, owner);
         resolve({ events, assets });
       } catch (e) {
         reject(e instanceof SyntaxError ? new Error('Die Datei konnte nicht gelesen werden.') : e);
@@ -93,9 +103,9 @@ function convertPub(file) {
 }
 
 // A saved document with its pictures under content ids, pictures in the store.
-function readDocText(text) {
+function readDocText(text, owner) {
   const doc = PubAssets.normalizeDoc(JSON.parse(text));
-  storeAssets(doc.assets);
+  storeAssets(doc.assets, owner);
   return doc;
 }
 
@@ -110,15 +120,15 @@ function recentAdd(p) {
   try { fs.writeFileSync(recentFile(), JSON.stringify(list)); } catch (_) { /* not important */ }
 }
 
-async function loadPath(file) {
+async function loadPath(file, owner) {
   recentAdd(file);
   const ext = path.extname(file).toLowerCase();
   if (ext === '.pub') {
-    const { events, assets } = await convertPub(file);
+    const { events, assets } = await convertPub(file, owner);
     return { kind: 'pub', path: file, name: path.basename(file), events, assets };
   }
   const text = await fs.promises.readFile(file, 'utf8');
-  return { kind: 'doc', path: file, name: path.basename(file), doc: readDocText(text) };
+  return { kind: 'doc', path: file, name: path.basename(file), doc: readDocText(text, owner) };
 }
 
 function walkPubs(dir, recursive, out = []) {
@@ -130,17 +140,29 @@ function walkPubs(dir, recursive, out = []) {
   return out;
 }
 
-function createWindow() {
-  win = new BrowserWindow({
+// Several windows (1.8): one BrowserWindow per document. opts.file opens a
+// file after loading, opts.doc = { json, name } a new document (template).
+const windows = new Set();
+let firstWin = null;
+const winOf = (e) => (e && e.sender && BrowserWindow.fromWebContents(e.sender)) || BrowserWindow.getFocusedWindow() || firstWin;
+
+function createWindow(opts = {}) {
+  const first = !firstWin;
+  const focused = BrowserWindow.getFocusedWindow();
+  const pos = focused && !first ? focused.getPosition() : null;
+  const win = new BrowserWindow({
     width: 1400,
     height: 900,
+    ...(pos ? { x: pos[0] + 28, y: pos[1] + 28 } : {}),
     title: 'Publitor',
     backgroundColor: '#e9e9e9',
     icon: path.join(__dirname, 'renderer', 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), spellcheck: true },
   });
+  windows.add(win);
+  if (first) firstWin = win;
   // German spell checking in text boxes, with suggestions on right click.
-  try { win.webContents.session.setSpellCheckerLanguages(['de-DE']); } catch (e) { /* Windows uses the system languages */ }
+  try { if (first) win.webContents.session.setSpellCheckerLanguages(['de-DE']); } catch (e) { /* Windows uses the system languages */ }
   win.webContents.on('context-menu', (event, params) => {
     if (!params.isEditable) return;
     const items = [];
@@ -158,6 +180,7 @@ function createWindow() {
     items.push({ type: 'separator' }, { label: 'Schriftart …', click: run('tf-font-dialog') },
       { label: params.linkURL ? 'Link bearbeiten …' : 'Link einfügen …', accelerator: 'CmdOrCtrl+K', click: run('tf-link') });
     if (params.linkURL) items.push({ label: 'Link entfernen', click: run('tf-unlink') });
+    items.push({ type: 'separator' }, { label: 'Synonyme …', accelerator: 'Shift+F7', click: run('pol-thesaurus') });
     Menu.buildFromTemplate(items).popup({ window: win });
   });
   Menu.setApplicationMenu(null);
@@ -172,35 +195,108 @@ function createWindow() {
     try { ok = await win.webContents.executeJavaScript('window.pubEditor ? window.pubEditor.confirmUnsaved() : true'); } catch (_) { ok = true; }
     if (ok) { closing = true; win.close(); }
   });
-  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-  win.webContents.once('did-finish-load', () => setTimeout(() => updater.check(win, false), 3000));
-  const fileArg = process.argv.slice(1).find((a) => /\.(pub|pbe)$/i.test(a));
+  const wcId = win.webContents.id;
+  win.on('closed', () => {
+    windows.delete(win);
+    liveDocs.delete(wcId);
+    assetOwners.delete(wcId);
+    pruneAssetStore();
+    if (firstWin === win) firstWin = [...windows][0] || null;
+    broadcastWindows();
+  });
+  win.on('page-title-updated', () => setTimeout(broadcastWindows, 0));
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'), first ? {} : { query: { w: '2' } });
+  if (first) win.webContents.once('did-finish-load', () => setTimeout(() => updater.check(win, false), 3000));
+  const fileArg = opts.file || (first ? process.argv.slice(1).find((a) => /\.(pub|pbe)$/i.test(a)) : null);
   if (fileArg) win.webContents.once('did-finish-load', () => win.webContents.send('open-request', fileArg));
+  if (opts.doc) win.webContents.once('did-finish-load', () => win.webContents.send('open-doc', opts.doc));
+  win.webContents.once('did-finish-load', broadcastWindows);
+  return win;
 }
 
-ipcMain.handle('open-file', async () => {
-  const r = await dialog.showOpenDialog(win, {
-    properties: ['openFile'],
-    filters: [
-      { name: 'Alle unterstützten Dateien', extensions: ['pub', 'pbe'] },
-      { name: 'Publisher-Dateien', extensions: ['pub'] },
-      { name: 'Publitor-Dokumente', extensions: ['pbe'] },
-    ],
-  });
-  if (r.canceled || !r.filePaths.length) return null;
-  return loadPath(r.filePaths[0]);
+// Window list for "Ansicht > Fenster" (sent to every window when it changes).
+function windowList() {
+  return [...windows].filter((w) => !w.isDestroyed()).map((w) => ({ id: w.id, title: w.getTitle() }));
+}
+function broadcastWindows() {
+  const list = windowList();
+  for (const w of windows) if (!w.isDestroyed()) w.webContents.send('windows-changed', list);
+}
+ipcMain.handle('win-list', (e) => ({ list: windowList(), self: winOf(e) ? winOf(e).id : null }));
+ipcMain.handle('win-focus', (_e, id) => {
+  const w = BrowserWindow.fromId(id);
+  if (!w) return false;
+  if (w.isMinimized()) w.restore();
+  w.show(); w.focus();
+  return true;
+});
+// req: { dialog: true } | { path } | { doc: { json, name } } | {} (empty document)
+ipcMain.handle('win-open', async (e, req) => {
+  req = req || {};
+  let file = req.path || null;
+  if (req.dialog) {
+    const r = await dialog.showOpenDialog(winOf(e), { properties: ['openFile'], filters: OPEN_FILTERS });
+    if (r.canceled || !r.filePaths.length) return false;
+    file = r.filePaths[0];
+  }
+  createWindow(file ? { file } : req.doc ? { doc: req.doc } : {});
+  return true;
 });
 
-ipcMain.handle('open-path', (_e, p) => loadPath(p));
+// Objects copied in one window can be pasted in another: the JSON goes to
+// the system clipboard as HTML with a marker (plus plain text), and the
+// last copy is also kept here in case the HTML flavour gets lost.
+let lastClip = null;
+const CLIP_MARK = 'data-publitor-clip="';
+ipcMain.handle('clip-write', (_e, json, text) => {
+  lastClip = { json, text: text || '' };
+  const b64 = Buffer.from(json, 'utf8').toString('base64');
+  try { clipboard.write({ text: text || '', html: `<meta charset="utf-8"><span ${CLIP_MARK}${b64}"></span>` }); } catch (_) { clipboard.writeText(text || ''); }
+  return true;
+});
+ipcMain.handle('clip-read', () => {
+  try {
+    const html = clipboard.readHTML() || '';
+    const i = html.indexOf(CLIP_MARK);
+    if (i >= 0) {
+      const b64 = html.slice(i + CLIP_MARK.length, html.indexOf('"', i + CLIP_MARK.length));
+      return Buffer.from(b64, 'base64').toString('utf8');
+    }
+    if (lastClip && clipboard.readText() === lastClip.text && !clipboard.availableFormats().some((f) => f.startsWith('image/'))) return lastClip.json;
+  } catch (_) { /* clipboard not available */ }
+  return null;
+});
+// Spelling language of the document (the session is shared by all windows).
+ipcMain.handle('spell-set', (e, lang) => {
+  try { winOf(e).webContents.session.setSpellCheckerLanguages([lang || 'de-DE']); } catch (_) { /* Windows: system languages */ }
+  return true;
+});
+ipcMain.handle('thesaurus-load', () => {
+  try { return fs.readFileSync(path.join(__dirname, 'renderer', 'thesaurus', 'openthesaurus.txt'), 'utf8'); } catch (_) { return null; }
+});
+
+const OPEN_FILTERS = [
+  { name: 'Alle unterstützten Dateien', extensions: ['pub', 'pbe'] },
+  { name: 'Publisher-Dateien', extensions: ['pub'] },
+  { name: 'Publitor-Dokumente', extensions: ['pbe'] },
+];
+
+ipcMain.handle('open-file', async (e) => {
+  const r = await dialog.showOpenDialog(winOf(e), { properties: ['openFile'], filters: OPEN_FILTERS });
+  if (r.canceled || !r.filePaths.length) return null;
+  return loadPath(r.filePaths[0], ownerOf(e));
+});
+
+ipcMain.handle('open-path', (_e, p) => loadPath(p, ownerOf(_e)));
 
 ipcMain.handle('pick-folder', async (_e, title) => {
-  const r = await dialog.showOpenDialog(win, { title, properties: ['openDirectory', 'createDirectory'] });
+  const r = await dialog.showOpenDialog(winOf(_e), { title, properties: ['openDirectory', 'createDirectory'] });
   return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
 });
 
 ipcMain.handle('list-pubs', (_e, dir, recursive) => walkPubs(dir, recursive).sort());
 
-ipcMain.handle('convert-pub', (_e, file) => convertPub(file));
+ipcMain.handle('convert-pub', (_e, file) => convertPub(file, ownerOf(_e)));
 
 // Output path for a batch conversion: next to the source, or mirrored
 // below outDir relative to baseDir.
@@ -215,7 +311,7 @@ ipcMain.handle('batch-target', (_e, src, baseDir, outDir, ext) => {
 ipcMain.handle('write-text', (_e, file, data) => { fs.writeFileSync(file, data, 'utf8'); return true; });
 
 ipcMain.handle('pdf-to-file', async (_e, file, widthIn, heightIn) => {
-  const pdf = await win.webContents.printToPDF({
+  const pdf = await winOf(_e).webContents.printToPDF({
     printBackground: true, preferCSSPageSize: true,
     pageSize: { width: widthIn, height: heightIn }, margins: { marginType: 'none' },
   });
@@ -226,20 +322,20 @@ ipcMain.handle('pdf-to-file', async (_e, file, widthIn, heightIn) => {
 ipcMain.handle('show-folder', (_e, p) => shell.openPath(p));
 
 // Pictures the renderer added (inserted, pasted, from templates or blocks).
-ipcMain.handle('asset-put', (_e, list) => { storeAssets(list); return true; });
+ipcMain.handle('asset-put', (_e, list) => { storeAssets(list, ownerOf(_e)); return true; });
 // Keep only the pictures the renderer still uses (after opening another document).
 ipcMain.handle('asset-retain', (_e, ids) => {
-  const keep = new Set(ids || []);
-  for (const id of [...assetStore.keys()]) if (!keep.has(id)) assetStore.delete(id);
+  assetOwners.set(ownerOf(_e), new Set(ids || []));
+  pruneAssetStore();
   return assetStore.size;
 });
-async function askSavePath() {
-  const r = await dialog.showSaveDialog(win, { filters: [{ name: 'Publitor-Dokument', extensions: ['pbe'] }] });
+async function askSavePath(e) {
+  const r = await dialog.showSaveDialog(winOf(e), { filters: [{ name: 'Publitor-Dokument', extensions: ['pbe'] }] });
   return r.canceled || !r.filePath ? null : r.filePath;
 }
 // body: the document without pictures; ids: the pictures it uses.
 ipcMain.handle('save-doc', async (_e, body, ids, current) => {
-  const target = current || await askSavePath();
+  const target = current || await askSavePath(_e);
   if (!target) return null;
   const r = await writeDoc(target, body, ids);
   if (r.missing) return { missing: r.missing, path: target };
@@ -250,7 +346,7 @@ ipcMain.handle('save-doc', async (_e, body, ids, current) => {
 ipcMain.handle('save-file', async (_e, data, current) => {
   let target = current;
   if (!target) {
-    const r = await dialog.showSaveDialog(win, {
+    const r = await dialog.showSaveDialog(winOf(_e), {
       filters: [{ name: 'Publitor-Dokument', extensions: ['pbe'] }],
     });
     if (r.canceled || !r.filePath) return null;
@@ -261,8 +357,8 @@ ipcMain.handle('save-file', async (_e, data, current) => {
   return { path: target, name: path.basename(target) };
 });
 
-ipcMain.handle('pick-image', async () => {
-  const r = await dialog.showOpenDialog(win, {
+ipcMain.handle('pick-image', async (_e) => {
+  const r = await dialog.showOpenDialog(winOf(_e), {
     properties: ['openFile'],
     filters: [{ name: 'Bilder', extensions: ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'svg'] }],
   });
@@ -274,6 +370,7 @@ ipcMain.handle('pick-image', async () => {
 });
 
 ipcMain.handle('export-pdf', async (_e, { suggestedName, widthIn, heightIn }) => {
+  const win = winOf(_e);
   const r = await dialog.showSaveDialog(win, {
     defaultPath: suggestedName,
     filters: [{ name: 'PDF', extensions: ['pdf'] }],
@@ -289,12 +386,12 @@ ipcMain.handle('export-pdf', async (_e, { suggestedName, widthIn, heightIn }) =>
   return r.filePath;
 });
 
-ipcMain.handle('print', () => new Promise((resolve) => {
-  win.webContents.print({ printBackground: true }, (ok) => resolve(ok));
+ipcMain.handle('print', (_e) => new Promise((resolve) => {
+  winOf(_e).webContents.print({ printBackground: true }, (ok) => resolve(ok));
 }));
 
 ipcMain.handle('ask-save', async (_e, name) => {
-  const r = await dialog.showMessageBox(win, {
+  const r = await dialog.showMessageBox(winOf(_e), {
     type: 'question',
     buttons: ['Speichern', 'Nicht speichern', 'Abbrechen'],
     defaultId: 0,
@@ -307,8 +404,8 @@ ipcMain.handle('ask-save', async (_e, name) => {
 
 ipcMain.handle('list-fonts', () => data.listFonts());
 
-ipcMain.handle('load-data', async () => {
-  const r = await dialog.showOpenDialog(win, {
+ipcMain.handle('load-data', async (_e) => {
+  const r = await dialog.showOpenDialog(winOf(_e), {
     properties: ['openFile'],
     filters: [
       { name: 'Datenquellen', extensions: ['xlsx', 'csv', 'txt', 'mdb', 'accdb'] },
@@ -325,7 +422,11 @@ ipcMain.handle('recent-list', () => recentList());
 // again when the document is saved or closed on purpose.
 const recoveryDir = () => path.join(app.getPath('userData'), 'recovery');
 const safeId = (id) => String(id).replace(/[^a-z0-9_-]/gi, '');
+// Documents open in a window right now (webContents id -> doc id): their
+// copies are not offered for recovery by another window.
+const liveDocs = new Map();
 ipcMain.handle('recovery-write', (_e, id, meta, data) => {
+  liveDocs.set(_e.sender.id, safeId(id));
   fs.mkdirSync(recoveryDir(), { recursive: true });
   const base = path.join(recoveryDir(), safeId(id));
   fs.writeFileSync(base + '.tmp', data, 'utf8');
@@ -351,14 +452,14 @@ ipcMain.handle('recovery-list', () => {
     return fs.readdirSync(recoveryDir()).filter((f) => f.endsWith('.json')).map((f) => {
       const id = f.slice(0, -5);
       try { return { id, ...JSON.parse(fs.readFileSync(path.join(recoveryDir(), f), 'utf8')) }; } catch (_) { return null; }
-    }).filter((m) => m && fs.existsSync(path.join(recoveryDir(), m.id + '.pbe'))).sort((a, b) => b.time - a.time);
+    }).filter((m) => m && ![...liveDocs.values()].includes(m.id) && fs.existsSync(path.join(recoveryDir(), m.id + '.pbe'))).sort((a, b) => b.time - a.time);
   } catch (_) { return []; }
 });
 ipcMain.handle('recovery-load', (_e, id) => fs.readFileSync(path.join(recoveryDir(), safeId(id) + '.pbe'), 'utf8'));
-ipcMain.handle('recovery-load-doc', async (_e, id) => readDocText(await fs.promises.readFile(path.join(recoveryDir(), safeId(id) + '.pbe'), 'utf8')));
-ipcMain.handle('check-updates', () => updater.check(win, true));
+ipcMain.handle('recovery-load-doc', async (_e, id) => readDocText(await fs.promises.readFile(path.join(recoveryDir(), safeId(id) + '.pbe'), 'utf8'), ownerOf(_e)));
+ipcMain.handle('check-updates', (_e) => updater.check(winOf(_e), true));
 
-ipcMain.on('set-title', (_e, t) => win && win.setTitle(t));
+ipcMain.on('set-title', (_e, t) => { const w = winOf(_e); if (w) w.setTitle(t); });
 
 // Publishing (1.6): building blocks are kept per computer in userData;
 // text files (address lists as CSV) are saved through a save dialog.
@@ -373,7 +474,7 @@ ipcMain.handle('blocks-save', (_e, list) => {
   return true;
 });
 ipcMain.handle('save-text-as', async (_e, suggestedName, data, filterName, ext) => {
-  const r = await dialog.showSaveDialog(win, { defaultPath: suggestedName, filters: [{ name: filterName || ext, extensions: [ext] }] });
+  const r = await dialog.showSaveDialog(winOf(_e), { defaultPath: suggestedName, filters: [{ name: filterName || ext, extensions: [ext] }] });
   if (r.canceled || !r.filePath) return null;
   fs.writeFileSync(r.filePath, data, 'utf8');
   return r.filePath;
@@ -409,16 +510,26 @@ ipcMain.handle('tpl-delete', (_e, id) => { try { fs.unlinkSync(tplFile(id)); ret
 // Keep the settings folder from before the rename (recent files, backups).
 app.setPath('userData', path.join(app.getPath('appData'), 'pub-editor'));
 
-// One window only: opening another file hands it to the running program.
+// One program: opening another file hands it to the running program, which
+// shows it in an unused window or a new one.
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', (_e, argv) => {
-    if (!win) return;
-    if (win.isMinimized()) win.restore();
-    win.focus();
+  app.on('second-instance', async (_e, argv) => {
     const f = argv.slice(1).find((a) => /\.(pub|pbe)$/i.test(a));
-    if (f) win.webContents.send('open-request', f);
+    let target = null;
+    for (const w of windows) {
+      if (w.isDestroyed()) continue;
+      let pristine = false;
+      try { pristine = await w.webContents.executeJavaScript('window.pubEditor && window.pubEditor.isPristine ? window.pubEditor.isPristine() : false'); } catch (_) { /* busy */ }
+      if (pristine) { target = w; break; }
+    }
+    if (!target && f) { createWindow({ file: f }); return; }
+    target = target || firstWin;
+    if (!target) { createWindow(f ? { file: f } : {}); return; }
+    if (target.isMinimized()) target.restore();
+    target.focus();
+    if (f) target.webContents.send('open-request', f);
   });
   app.whenReady().then(() => { fonts.setupProtocol(); createWindow(); });
 }

@@ -561,3 +561,25 @@ body.hide-guides .page.interactive .obj.text.chain-next::before { display: none;
 #dialog .body label.pg-check input { width: auto; }
 #dialog .body #pg-ar input { width: 60px; }
 #dialog .body .pg-hf-fields button { padding: 2px 8px; border: 1px solid #aaa; background: #fff; cursor: pointer; }
+
+/* ---- polish (1.8): baseline grid, shape text overflow, facing pages, thesaurus, word count ---- */
+.page .pol-baseline { position: absolute; pointer-events: none; background-image: linear-gradient(to bottom, rgba(150, 110, 200, .55) 0, rgba(150, 110, 200, .55) 1px, transparent 1px); background-repeat: repeat-y; }
+body.hide-guides .page .pol-baseline, #print-root .pol-baseline { display: none; }
+.obj.text.pol-bl > .content p { line-height: var(--pol-bl) !important; }
+.obj.text.pol-bl > .content p * { line-height: round(up, 1.2em, var(--pol-bl)) !important; }
+.page.interactive .obj.shape.overflow::after { content: '…'; position: absolute; right: -1px; bottom: -13px; height: 12px; line-height: 8px; padding: 0 4px; font: bold 12px sans-serif; color: #c00000; background: #fff; border: 1px solid #c00000; pointer-events: none; }
+#canvas .page.lv-facing { cursor: default; }
+#canvas .page.pol-master-facing { opacity: .92; }
+#ribbon select#pol-spell-lang { width: 160px; }
+#dialog .body .pol-thes { min-width: 420px; }
+#dialog .body .pol-thes .fmt-row { display: flex; gap: 8px; align-items: center; }
+#dialog .body .pol-thes #pol-th-go { font: inherit; padding: 3px 10px; border: 1px solid #aaa; background: #fff; cursor: pointer; }
+#dialog .body .pol-th-res { max-height: 300px; overflow-y: auto; border: 1px solid #ccc; background: #fff; padding: 4px; margin: 6px 0; }
+#dialog .body .pol-th-set { display: flex; flex-wrap: wrap; gap: 3px; padding: 4px 2px; border-bottom: 1px solid #eee; }
+#dialog .body .pol-th-set:last-child { border-bottom: 0; }
+#dialog .body .pol-th-w { font: inherit; padding: 1px 6px; border: 1px solid #d6d6d6; background: #f7f7f7; cursor: pointer; border-radius: 2px; }
+#dialog .body .pol-th-w:hover { border-color: #8fb0d4; }
+#dialog .body .pol-th-w.on { background: var(--accent-light); border-color: var(--accent); }
+#dialog .body table.pol-wc { border-collapse: collapse; margin-bottom: 6px; }
+#dialog .body table.pol-wc th, #dialog .body table.pol-wc td { padding: 3px 10px; text-align: right; border-bottom: 1px solid #e3e3e3; }
+#dialog .body table.pol-wc td:first-child, #dialog .body table.pol-wc th:first-child { text-align: left; }
