@@ -69,6 +69,7 @@ struct ShapeInfo
   std::vector<libmspub::Vertex> m_clipPath;
   boost::optional<int> m_pictureBrightness;
   boost::optional<int> m_pictureContrast;
+  boost::optional<unsigned> m_lineStyle; // OfficeArt lineStyle 0x01CD: 1 double, 2 thick-thin, 3 thin-thick, 4 triple
   ShapeInfo() : m_type(), m_cropType(), m_imgIndex(), m_borderImgIndex(),
     m_coordinates(), m_lines(), m_pageSeqNum(),
     m_textId(), m_adjustValuesByIndex(), m_adjustValues(),
@@ -77,7 +78,7 @@ struct ShapeInfo
     m_lineBackColor(), m_dash(), m_tableInfo(), m_tableBorderLines(), m_tableCellFills(),
     m_numColumns(),
     m_columnSpacing(0), m_beginArrow(), m_endArrow(),
-    m_verticalAlign(), m_pictureRecolor(), m_shadow(), m_innerRotation(), m_clipPath(), m_pictureBrightness(), m_pictureContrast()
+    m_verticalAlign(), m_pictureRecolor(), m_shadow(), m_innerRotation(), m_clipPath(), m_pictureBrightness(), m_pictureContrast(), m_lineStyle()
   {
   }
   std::shared_ptr<const CustomShape> getCustomShape() const

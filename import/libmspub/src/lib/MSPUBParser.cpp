@@ -2159,6 +2159,11 @@ void MSPUBParser::parseEscherShape(librevenge::RVNGInputStream *input, const Esc
                                        ptr_top ? *ptr_top : DEFAULT_MARGIN,
                                        ptr_right ? *ptr_right : DEFAULT_MARGIN,
                                        ptr_bottom ? *ptr_bottom : DEFAULT_MARGIN);
+          unsigned *ptr_lineStyle = getIfExists(foptValues.m_scalarValues, FIELDID_LINE_STYLE);
+          if (!ptr_lineStyle && bool(maybe_tertiaryFoptValues))
+            ptr_lineStyle = getIfExists(maybe_tertiaryFoptValues.get(), FIELDID_LINE_STYLE);
+          if (ptr_lineStyle && *ptr_lineStyle)
+            m_collector->setShapeLineStyle(*shapeSeqNum, *ptr_lineStyle);
           unsigned *ptr_lineDashing = getIfExists(foptValues.m_scalarValues, FIELDID_LINE_DASHING);
           unsigned *ptr_lineEndcapStyle = getIfExists(foptValues.m_scalarValues, FIELDID_LINE_ENDCAP_STYLE);
           DotStyle dotStyle = RECT_DOT;

@@ -253,6 +253,7 @@ body.editing-master #master-banner { display: block; }
 .ic-find { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='6.5' cy='6.5' r='4.5' fill='none' stroke='black' stroke-width='1.8'/%3E%3Cpath d='M10 10l4.5 4.5' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E"); }
 .ic-replace { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 5h10M9 2l3 3-3 3M14 11H4M7 8l-3 3 3 3' fill='none' stroke='black' stroke-width='1.6'/%3E%3C/svg%3E"); }
 /* text that does not fit its box (screen only) */
+.obj.text.editing > .content { clip-path: none !important; }
 .page.interactive .obj.text.overflow::after { content: '…'; position: absolute; right: -1px; bottom: -13px; height: 12px; line-height: 8px; padding: 0 4px; font: bold 12px sans-serif; color: #c00000; background: #fff; border: 1px solid #c00000; pointer-events: none; }
 .ic-fontdl{-webkit-mask-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M2%2018L7%204h2l5%2014h-2.4l-1.2-3.5H5.6L4.4%2018z%20M6.3%2012.5h3.4L8%207.4z%22%20fill%3D%22%23000%22/%3E%3Cpath%20d%3D%22M18%204v10%20M14.5%2010.5L18%2014l3.5-3.5%20M14%2019h8%22%20fill%3D%22none%22%20stroke%3D%22%23000%22%20stroke-width%3D%222%22/%3E%3C/svg%3E")}
 

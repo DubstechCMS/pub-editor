@@ -336,16 +336,21 @@
       const base = p.getBoundingClientRect().left - indent * scale;
       for (const t of tabs) {
         const pos = (t.getBoundingClientRect().left - base) / scale;
-        let stop = stops.find((s) => s.pos > pos + 1);
+        let stop = stops.find((s) => s.pos > pos + 0.25);
         if (stop === undefined) {
-          const step = 36 * PX;
-          stop = { pos: (Math.floor((pos + 1) / step) + 1) * step, align: 'l', leader: '' };
+          // Default stops: every 1.27 cm, or the document's own interval (imported files).
+          const step = ((state.doc && state.doc.defaultTab) || 36) * PX;
+          stop = { pos: (Math.floor((pos + 0.25) / step) + 1) * step, align: 'l', leader: '' };
         }
         let width = stop.pos - pos;
         if (stop.align !== 'l') {
           const seg = tabSegmentWidth(t, stop.align === 'd') / scale;
           width -= stop.align === 'c' ? seg / 2 : seg;
         }
+        // A stop past the right edge ends the tab at the edge, so the tab
+        // does not drag the word before it onto the next line.
+        const right = indent + p.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+        if (pos + width > right) width = right - pos;
         t.style.width = Math.max(width, 1) + 'px';
         if (stop.leader) t.setAttribute('data-leader', stop.leader);
         // A tab that pushes the following text onto the next line collapses,
@@ -703,6 +708,7 @@
     root.style.display = 'block';
     flowFix(root);
     layoutTabs(root);
+    clipOverflowAll(root);
     root.style.display = '';
     return first;
   }
@@ -2246,6 +2252,67 @@
     status(AUTOFIT.find((a) => a[0] === mode)[1] + '.');
   }
 
+  // Like Publisher, text fits while the baseline of its last line is inside
+  // the frame: descenders, the spacing below the last line and its space
+  // after may stick out. Returns that baseline in px from the content top
+  // (estimated from the last character's box), Infinity when unknown.
+  function lastBaseline(c) {
+    const w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+    let last = null, n;
+    while ((n = w.nextNode())) if (n.data.trim()) last = n;
+    if (!last) return 0;
+    const i = last.data.replace(/\s+$/, '').length;
+    const r = document.createRange();
+    r.setStart(last, i - 1); r.setEnd(last, i);
+    const rects = r.getClientRects();
+    const b = rects[rects.length - 1];
+    const box = c.getBoundingClientRect();
+    if (!b || !box.width || !c.offsetWidth) return Infinity;
+    return (b.bottom - b.height * 0.22 - box.top) / (box.width / c.offsetWidth);
+  }
+
+  // Publisher does not show text whose baseline is below the text area. Clip
+  // the content from the first paragraph whose first line does not fit (a
+  // paragraph that starts inside stays whole: with a substitute font its
+  // lines may break differently). lim: px from the content top, null = show
+  // all. While a frame is edited all text shows (styles.css).
+  function clipOverflow(d, c, lim) {
+    c.style.clipPath = '';
+    if (lim === null || d.style.transform) return;
+    const box = c.getBoundingClientRect();
+    const scale = c.offsetWidth ? box.width / c.offsetWidth : 0;
+    if (!scale) return;
+    let cut = 0, hidden = false;
+    const r = document.createRange();
+    for (const p of $$('p', c)) {
+      const rects = [];
+      const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+      let n;
+      while ((n = w.nextNode())) {
+        if (!n.data.trim()) continue;
+        r.selectNodeContents(n);
+        for (const b of r.getClientRects()) if (b.height) rects.push(b);
+      }
+      if (!rects.length) continue;
+      const first = rects[0];
+      if (hidden || (first.bottom - first.height * 0.22 - box.top) / scale > lim) { hidden = true; continue; }
+      for (const b of rects) cut = Math.max(cut, (b.bottom - box.top) / scale);
+    }
+    const y = cut.toFixed(1) + 'px', far = '10000px';
+    if (hidden) c.style.clipPath = `polygon(-${far} -${far}, ${far} -${far}, ${far} ${y}, -${far} ${y})`;
+  }
+
+  // The same for a rendered print root (no model needed).
+  function clipOverflowAll(root) {
+    for (const d of $$('.obj.text', root)) {
+      const c = $('.content', d);
+      if (!c || c.style.columnCount || d.classList.contains('wordart-svg')) continue;
+      const cs = getComputedStyle(d);
+      const lim = d.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) + 2;
+      clipOverflow(d, c, c.scrollHeight > lim && lastBaseline(c) > lim ? lim : null);
+    }
+  }
+
   // Mark text boxes whose text does not fit (shown on screen only).
   function markOverflow(root) {
     if (!root) return;
@@ -2255,7 +2322,9 @@
       const c = $('.content', d);
       if (!o || !c) continue;
       const pad = o.pad || [3.6, 3.6, 3.6, 3.6];
-      const over = c.scrollHeight > (o.h - pad[0] - pad[2]) * PX + 2;
+      const lim = (o.h - pad[0] - pad[2]) * PX + 2;
+      const over = c.scrollHeight > lim && (o.cols > 1 || lastBaseline(c) > lim);
+      clipOverflow(d, c, over && !(o.cols > 1) && !o.wordart ? lim : null);
       d.classList.toggle('overflow', over);
       d.title = over ? 'Der Text passt nicht in das Textfeld. Feld vergrößern oder „Text automatisch anpassen“ wählen.' : '';
     }
@@ -7163,7 +7232,8 @@
       const o = findObj(d.dataset.id), c = $('.content', d);
       if (!o || !c || o.wordart || !page.objects.includes(o)) continue;
       const pad = o.pad || [3.6, 3.6, 3.6, 3.6];
-      if (c.scrollHeight > (o.h - pad[0] - pad[2]) * PX + 2) out.add(o.id);
+      const lim = (o.h - pad[0] - pad[2]) * PX + 2;
+      if (c.scrollHeight > lim && (o.cols > 1 || lastBaseline(c) > lim)) out.add(o.id);
     }
     host.innerHTML = '';
     return out;
@@ -7428,6 +7498,7 @@
     root.style.display = 'block';
     flowFix(root);
     layoutTabs(root);
+    clipOverflowAll(root);
     root.style.display = '';
     return size;
   }
@@ -7909,6 +7980,7 @@
     root.style.display = 'block';
     flowFix(root);
     layoutTabs(root);
+    clipOverflowAll(root);
     root.style.display = '';
     return S;
   }

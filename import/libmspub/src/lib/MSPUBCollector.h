@@ -72,6 +72,7 @@ public:
   void setShapePictureRecolor(unsigned seqNum, const ColorReference &recolor);
   void setShapePictureBrightness(unsigned seqNum, int brightness);
   void setShapePictureContrast(unsigned seqNum, int contrast);
+  void setShapeLineStyle(unsigned seqNum, unsigned lineStyle);
   void setShapeTableInfo(unsigned seqNum, const TableInfo &ti);
   void addTableBorderLine(unsigned tableSeqNum, const TableBorderLine &line);
   void setTableCellFill(unsigned tableSeqNum, unsigned cellIndex, unsigned color);
