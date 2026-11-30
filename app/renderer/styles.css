@@ -297,7 +297,7 @@ body.hide-guides .page .grid-line { display: none; }
 #ribbon .split > button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 #ribbon .split > button.arrow { padding: 2px 3px; border-top-left-radius: 0; border-bottom-left-radius: 0; font-size: 10px; }
 #ribbon .split:hover > button { border-color: #a9c1dc; }
-@media (max-width: 1600px) { #ribbon .cl { display: none; } #ribbon .group { padding: 0 4px; } }
+@media (max-width: 1600px) { #ribbon .cl { display: none; } #ribbon .group { padding: 0 4px; } #ribbon .panel[data-panel="format"] select { max-width: 150px; } }
 /* ---------- groups and tables ---------- */
 #selection.multi.group { border-style: solid; }
 #selection.multi.group .h, #selection.multi.group .rot { display: block; }
