@@ -35,4 +35,8 @@ contextBridge.exposeInMainWorld('api', {
   blocksLoad: () => ipcRenderer.invoke('blocks-load'),
   blocksSave: (list) => ipcRenderer.invoke('blocks-save', list),
   saveTextAs: (name, data, filterName, ext) => ipcRenderer.invoke('save-text-as', name, data, filterName, ext),
+  tplList: () => ipcRenderer.invoke('tpl-list'),
+  tplLoad: (id) => ipcRenderer.invoke('tpl-load', id),
+  tplSave: (name, data) => ipcRenderer.invoke('tpl-save', name, data),
+  tplDelete: (id) => ipcRenderer.invoke('tpl-delete', id),
 });

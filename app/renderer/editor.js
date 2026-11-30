@@ -65,15 +65,15 @@
   }
 
   function allPages() {
-    return state.doc.master ? state.doc.pages.concat([state.doc.master]) : state.doc.pages;
+    return state.doc.pages.concat(state.doc.master ? [state.doc.master] : [], state.doc.masters || []); // 1.7: extra masters
   }
 
   // While the master page is being edited it stands in for the current page.
   function curPage() {
     if (state.editMaster && state.doc.master) {
-      const pg = state.doc.pages[state.page];
-      state.doc.master.w = pg.w; state.doc.master.h = pg.h;
-      return state.doc.master;
+      const pg = state.doc.pages[state.page], m = pgEditTarget(); // 1.7: master being edited
+      m.w = pg.w; m.h = pg.h;
+      return m;
     }
     return state.doc.pages[state.page];
   }
@@ -97,7 +97,7 @@
   }
 
   function snapshot() {
-    return JSON.stringify({ pages: state.doc.pages, masters: state.doc.masters, master: state.doc.master || null, guides: state.doc.guides || null, layout: state.doc.layout || null, styles: state.doc.styles || null, meta: state.doc.meta || null, scheme: state.doc.scheme || null });
+    return JSON.stringify({ pages: state.doc.pages, masters: state.doc.masters, master: state.doc.master || null, guides: state.doc.guides || null, layout: state.doc.layout || null, styles: state.doc.styles || null, meta: state.doc.meta || null, scheme: state.doc.scheme || null, pageNum: state.doc.pageNum || null });
   }
 
   function checkpoint() {
@@ -118,6 +118,7 @@
     state.doc.styles = s.styles || undefined;
     state.doc.meta = s.meta || undefined;
     state.doc.scheme = s.scheme || undefined;
+    state.doc.pageNum = s.pageNum || undefined;
     state.page = Math.min(state.page, state.doc.pages.length - 1);
     if (state.selected && !findObj(state.selected)) state.selected = null;
     state.editing = null;
@@ -270,8 +271,8 @@
         });
       }
     }
-    const master = state.doc.master;
-    if (master && page !== master && !page.noMaster) {
+    const master = pgMasterFor(page); // 1.7: per-page master, two-page masters, "Keine"
+    if (master && page !== master) {
       for (const o of master.objects) {
         const d = renderObj(o, state.doc.assets);
         d.classList.add('from-master');
@@ -394,12 +395,13 @@
     for (const f of $$('.field', root)) {
       const name = f.dataset.field;
       if (name.startsWith('@')) { fillCompanyField(f, name); continue; }
-      if (name.startsWith('#')) { if (!record) f.textContent = name === '#Seite' ? '#' : '##'; continue; }
+      if (name.startsWith('#')) { if (!record) f.textContent = pgFieldPlaceholder(name); continue; }
       f.textContent = record ? (record[name] ?? '') : `«${name}»`;
     }
   }
 
   function fillPageNumbers(root, n, total) {
+    if (pgFillNumbers(root, n, total)) return; // 1.7: number format, start, date, file name
     for (const f of $$('.field[data-field="#Seite"]', root)) f.textContent = String(n);
     for (const f of $$('.field[data-field="#Seiten"]', root)) f.textContent = String(total);
   }
@@ -688,7 +690,9 @@
       }
     }
     let first = state.doc.pages[idx[0] || 0];
-    if (opts.nup && rendered.length) {
+    if (opts.booklet && rendered.length) {
+      first = pgImpose(root, rendered, opts.booklet); // 1.7: booklet / folded card
+    } else if (opts.nup && rendered.length) {
       first = impose(root, rendered, opts.nup);
     } else {
       for (const r of rendered) root.appendChild(r.el);
@@ -765,6 +769,7 @@
       <label id="o-range-row" style="display:none">von <input id="o-from" type="number" min="1" value="1" style="width:60px"> bis <input id="o-to" type="number" min="1" value="${state.doc.pages.length}" style="width:60px"></label>
       <label>Seriendruck <select id="o-merge"${rows.length ? '' : ' disabled'}><option value="0">nein</option><option value="1"${merge ? ' selected' : ''}>ja, ${rows.length} Datensätze</option></select></label>
       <label>Mehrere pro Blatt <select id="o-nup"><option value="0">nein</option><option value="1"${small ? ' selected' : ''}>ja</option></select></label>
+      ${pgPrintOptsHtml()}
       <div id="o-nup-opts">
         <label>Blattgröße <select id="o-sheet"><option>A4</option><option>A3</option><option>A5</option></select></label>
         <label>Jede Seite <select id="o-fill"><option value="0">einmal</option><option value="1">Blatt füllen (Kopien)</option></select></label>
@@ -786,7 +791,8 @@
     return {
       merge: $('#o-merge').value === '1' && rows.length > 0,
       pages: pv === 'range' ? [+$('#o-from').value, +$('#o-to').value] : pv,
-      nup: $('#o-nup').value === '1' ? { sheet: SHEETS[$('#o-sheet').value], fill: $('#o-fill').value === '1', gap: +$('#o-gap').value / 25.4 * 72, marks: $('#o-marks').checked } : null,
+      booklet: pgPrintOptsRead(),
+      nup: $('#o-nup').value === '1' && !pgPrintOptsRead() ? { sheet: SHEETS[$('#o-sheet').value], fill: $('#o-fill').value === '1', gap: +$('#o-gap').value / 25.4 * 72, marks: $('#o-marks').checked } : null,
     };
   }
 
@@ -2169,6 +2175,7 @@
 
   function renderGallery() {
     const box = $('#template-gallery');
+    if (pgGallery(box)) return; // 1.7: categories, live thumbnails, own templates
     if (!box || box.dataset.done || !window.PubTemplates) return;
     box.dataset.done = '1';
     const saved = state.doc;
@@ -6461,7 +6468,7 @@
   function tfEachText(fn) {
     let n = 0;
     const doHtml = (html) => { const t = parseHtml(html); if (fn(t.content)) { n++; return t.innerHTML; } return html; };
-    for (const pg of allPages().concat(state.doc.masters || [])) {
+    for (const pg of new Set(allPages().concat(state.doc.masters || []))) {
       for (const o of pg.objects || []) {
         if (o.type === 'text' && o.html) o.html = doHtml(o.html);
         else if (o.type === 'table' && Array.isArray(o.cells)) for (const row of o.cells) for (const c of row || []) if (c && c.html) c.html = doHtml(c.html);
@@ -9649,6 +9656,699 @@
     if (open) obTogglePane(true);
   }
   // ---------- end of objects ----------
+  // ---------- pages and templates (1.7) ----------
+  // Data model (all optional, old documents load unchanged):
+  //   doc.master            master page "A" (may carry name, twoPage)
+  //   doc.masters[]         further masters { id: 'B', name, w, h, objects, twoPage }
+  //                         and the left halves of two-page masters { id: 'B<', leftOf: 'B', objects }
+  //   page.master           id of the page's master ('A' when missing), page.noMaster = "Keine"
+  //   doc.pageNum           { fmt: '1'|'i'|'I'|'a'|'A', start, hideFirst }
+  //   o.hf                  'header' | 'footer' on the master's header/footer text box
+  // Fields: #Seite, #Seiten, #Datum, #Dateiname. Print opts.booklet = { mode:
+  // 'booklet' | 'booklet-a4' | 'card' } arranges pages for folding.
+
+  const PG_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+  function pgMasterById(id) {
+    if (!state.doc) return null;
+    if (!id || id === 'A') return state.doc.master || null;
+    return (state.doc.masters || []).find((m) => m && m.id === id && !m.leftOf) || null;
+  }
+
+  function pgLeftOf(id) {
+    return (state.doc.masters || []).find((m) => m && m.leftOf === (id || 'A')) || null;
+  }
+
+  function pgIsMaster(page) {
+    return page === state.doc.master || (state.doc.masters || []).includes(page);
+  }
+
+  // The master drawn behind a page: its own (or A), the left half on even pages.
+  function pgMasterFor(page) {
+    if (!state.doc || !page || page.noMaster || pgIsMaster(page)) return null;
+    let m = pgMasterById(page.master);
+    if (!m && page.master) m = state.doc.master || null;
+    if (m && m.twoPage) {
+      const i = state.doc.pages.indexOf(page);
+      if (i >= 0 && i % 2 === 1) m = pgLeftOf(m.id || 'A') || m;
+    }
+    return m;
+  }
+
+  // The master that stands in for the page while master mode is on.
+  function pgEditTarget() {
+    const e = state.pgEdit;
+    let m = null;
+    if (e) m = e.left ? pgLeftOf(e.id) : pgMasterById(e.id);
+    return m || state.doc.master;
+  }
+
+  // Masters as shown in lists: [{ id, name, m }] (A always, even before it exists).
+  function pgMasterList() {
+    const a = state.doc.master;
+    const list = [{ id: 'A', name: (a && a.name) || 'A', m: a || null }];
+    for (const m of state.doc.masters || []) if (m && m.id && !m.leftOf) list.push({ id: m.id, name: m.name || m.id, m });
+    return list;
+  }
+
+  function pgPageMasterId(pg) {
+    if (pg.noMaster) return '';
+    return pg.master && pgMasterById(pg.master) ? pg.master : 'A';
+  }
+
+  function pgEnsureA() {
+    const pg = state.doc.pages[state.page] || state.doc.pages[0];
+    if (!state.doc.master) state.doc.master = { w: pg.w, h: pg.h, objects: [] };
+    return state.doc.master;
+  }
+
+  function pgCopyObjects(list) {
+    return JSON.parse(JSON.stringify(list || [])).map((o) => ({ ...o, id: freshId() + '_' + o.id }));
+  }
+
+  function pgEditMaster(id, left) {
+    if (state.editing) finishEditing();
+    if (!state.doc.master) { checkpoint(); pgEnsureA(); }
+    state.pgEdit = { id: id || 'A', left: !!left };
+    if (!state.editMaster) toggleMaster();
+    else { state.selected = null; state.extra = []; renderAll(); }
+  }
+
+  function pgToggleEditMaster() {
+    if (state.editMaster) { toggleMaster(); state.pgEdit = null; return; }
+    const pg = state.doc.pages[state.page];
+    const id = pgPageMasterId(pg) || 'A';
+    const m = pgMasterById(id);
+    pgEditMaster(id, !!(m && m.twoPage && state.page % 2 === 1));
+  }
+
+  // ---- page numbers and fields ----
+
+  function pgRoman(n) {
+    if (n <= 0 || n >= 4000) return String(n);
+    const t = [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']];
+    let s = '';
+    for (const [v, r] of t) while (n >= v) { s += r; n -= v; }
+    return s;
+  }
+
+  function pgLetters(n) {
+    if (n <= 0) return String(n);
+    let s = '';
+    while (n > 0) { n--; s = String.fromCharCode(97 + (n % 26)) + s; n = Math.floor(n / 26); }
+    return s;
+  }
+
+  function pgFormatNum(n, fmt) {
+    switch (fmt) {
+      case 'i': return pgRoman(n);
+      case 'I': return pgRoman(n).toUpperCase();
+      case 'a': return pgLetters(n);
+      case 'A': return pgLetters(n).toUpperCase();
+      default: return String(n);
+    }
+  }
+
+  function pgToday() { return new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }); }
+  function pgFileName() { return String(state.name || '').replace(/\.pbe$/i, ''); }
+
+  function pgFieldPlaceholder(name) {
+    if (name === '#Seite') return '#';
+    if (name === '#Datum') return pgToday();
+    if (name === '#Dateiname') return pgFileName();
+    return '##';
+  }
+
+  // Replaces fillPageNumbers(): n is the position of the page (1 = first).
+  function pgFillNumbers(root, n, total) {
+    const pn = (state.doc && state.doc.pageNum) || {};
+    const start = Number.isFinite(+pn.start) && pn.start !== '' && pn.start != null ? +pn.start : 1;
+    const hide = pn.hideFirst && n === 1;
+    for (const f of $$('.field[data-field="#Seite"]', root)) {
+      f.textContent = hide ? '' : pgFormatNum(start + n - 1, pn.fmt);
+      // a page number box from the master disappears on the first page
+      const o = hide && f.closest('.obj.from-master');
+      if (o) o.style.visibility = 'hidden';
+    }
+    for (const f of $$('.field[data-field="#Seiten"]', root)) f.textContent = String(total);
+    for (const f of $$('.field[data-field="#Datum"]', root)) f.textContent = pgToday();
+    for (const f of $$('.field[data-field="#Dateiname"]', root)) f.textContent = pgFileName();
+    return true;
+  }
+
+  async function pgNumberFormatDialog() {
+    const pn = state.doc.pageNum || {};
+    const fmts = [['1', '1, 2, 3 …'], ['i', 'i, ii, iii …'], ['I', 'I, II, III …'], ['a', 'a, b, c …'], ['A', 'A, B, C …']];
+    const r = await dialog('Seitenzahlen formatieren', `
+      <label>Zahlenformat <select id="pg-nf">${fmts.map(([v, l]) => `<option value="${v}"${(pn.fmt || '1') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label>Beginnen mit <input id="pg-ns" type="number" min="0" value="${pn.start != null ? pn.start : 1}"></label>
+      <label class="check pg-check"><input type="checkbox" id="pg-nh"${pn.hideFirst ? ' checked' : ''}> Seitenzahl auf der ersten Seite nicht anzeigen</label>
+      <div class="hint">Gilt für alle Felder „Seitenzahl“ im Dokument. Die Seitenanzahl zählt alle Seiten.</div>`, ['OK', 'Abbrechen']);
+    if (r !== 0) return;
+    const n = { fmt: $('#pg-nf').value, start: Math.max(0, Math.round(+$('#pg-ns').value || 0)), hideFirst: $('#pg-nh').checked };
+    const def = n.fmt === '1' && n.start === 1 && !n.hideFirst;
+    if (JSON.stringify(def ? null : n) === JSON.stringify(state.doc.pageNum || null)) return;
+    checkpoint();
+    if (def) delete state.doc.pageNum; else state.doc.pageNum = n;
+    renderAll();
+    status('Seitenzahlen geändert.');
+  }
+
+  const PG_FIELDS = [['#Seite', 'Seitenzahl'], ['#Seiten', 'Seitenanzahl'], ['#Datum', 'Datum'], ['#Dateiname', 'Dateiname']];
+
+  function pgFieldMenu() {
+    const items = PG_FIELDS.map(([f, l]) => ({ label: l, run: () => pgInsertField(f) }));
+    items.push('-', { label: 'Seitenzahlen formatieren …', run: pgNumberFormatDialog }, { label: 'Kopf- und Fußzeile …', run: pgHeaderFooterDialog });
+    lvMenu(lvBtn('pg-field-menu'), 'Feld einfügen', items);
+  }
+
+  function pgInsertField(name) {
+    const o = state.selected && findObj(state.selected);
+    if (o && o.type === 'text') { insertField(name); fillPageNumbers(objEl(o.id), state.page + 1, state.doc.pages.length); return; }
+    status('Bitte zuerst in ein Textfeld klicken (oder Kopf- und Fußzeile verwenden).');
+  }
+
+  // ---- header and footer on the master ----
+
+  const PG_TOKENS = { Seite: '#Seite', Seiten: '#Seiten', Datum: '#Datum', Dateiname: '#Dateiname' };
+
+  function pgTokensToHtml(t) {
+    return escHtml(t).replace(/\{(Seite|Seiten|Datum|Dateiname)\}/g, (_m, k) => `<span class="field" contenteditable="false" data-field="${PG_TOKENS[k]}">${pgFieldPlaceholder(PG_TOKENS[k])}</span>`);
+  }
+
+  function pgHtmlToTokens(html) {
+    const t = document.createElement('template');
+    t.innerHTML = html || '';
+    for (const f of $$('.field', t.content)) {
+      const k = Object.keys(PG_TOKENS).find((x) => PG_TOKENS[x] === f.dataset.field);
+      f.replaceWith(document.createTextNode(k ? `{${k}}` : f.textContent));
+    }
+    return Array.from(t.content.querySelectorAll('p')).map((p) => p.textContent.replace(/​/g, '')).join(' ').trim() || t.content.textContent.trim();
+  }
+
+  async function pgHeaderFooterDialog() {
+    if (state.editing) finishEditing();
+    const pg = state.doc.pages[state.page];
+    let id = state.editMaster ? ((state.pgEdit && state.pgEdit.id) || 'A') : (pgPageMasterId(pg) || 'A');
+    if (!pgMasterById(id)) id = 'A';
+    const m0 = pgMasterById(id);
+    const find = (m, k) => m && m.objects.find((o) => o.hf === k);
+    const cur = (k) => { const o = find(m0, k); return o ? { text: pgHtmlToTokens(o.html), align: (/text-align:\s*(left|center|right)/.exec(o.html) || [])[1] || 'center' } : { text: '', align: 'center' }; };
+    const h = cur('header'), f = cur('footer');
+    if (!m0 && !f.text) f.text = 'Seite {Seite} von {Seiten}';
+    const al = (v) => ['left', 'center', 'right'].map((a, i) => `<option value="${a}"${v === a ? ' selected' : ''}>${['links', 'mittig', 'rechts'][i]}</option>`).join('');
+    const name = (pgMasterList().find((x) => x.id === id) || {}).name || id;
+    const r = await dialog('Kopf- und Fußzeile', `<div class="pg-hf">
+      <label>Kopfzeile <input id="pg-hf-h" type="text" value="${escHtml(h.text)}"></label>
+      <label>Ausrichtung <select id="pg-hf-ha">${al(h.align)}</select></label>
+      <label>Fußzeile <input id="pg-hf-f" type="text" value="${escHtml(f.text)}"></label>
+      <label>Ausrichtung <select id="pg-hf-fa">${al(f.align)}</select></label>
+      <div class="pg-hf-fields">Feld einfügen: ${PG_FIELDS.map(([fl, l]) => `<button type="button" data-tok="${fl.slice(1)}">${l}</button>`).join('')}</div>
+      <div class="hint">Felder stehen in geschweiften Klammern, z. B. {Seite}. Kopf- und Fußzeile liegen auf der Masterseite „${escHtml(name)}“ und erscheinen auf allen Seiten, die sie verwenden. Leer lassen entfernt sie.</div></div>`, ['OK', 'Abbrechen'], (b) => {
+      let last = $('#pg-hf-f', b);
+      for (const i of $$('input', b)) i.addEventListener('focus', () => { last = i; });
+      for (const btn of $$('[data-tok]', b)) btn.addEventListener('click', () => {
+        const tok = `{${btn.dataset.tok}}`, s = last.selectionStart ?? last.value.length, e = last.selectionEnd ?? s;
+        last.value = last.value.slice(0, s) + tok + last.value.slice(e);
+        last.focus(); last.setSelectionRange(s + tok.length, s + tok.length);
+      });
+    });
+    if (r !== 0) return;
+    const want = { header: { text: $('#pg-hf-h').value.trim(), align: $('#pg-hf-ha').value }, footer: { text: $('#pg-hf-f').value.trim(), align: $('#pg-hf-fa').value } };
+    checkpoint();
+    const master = id === 'A' ? pgEnsureA() : pgMasterById(id);
+    const targets = [master, master.twoPage ? pgLeftOf(id) : null].filter(Boolean);
+    const W = pg.w, H = pg.h, side = Math.min(36, W * 0.08), hh = 16;
+    for (const m of targets) {
+      for (const k of ['header', 'footer']) {
+        const w = want[k];
+        let o = find(m, k);
+        if (!w.text) { if (o) m.objects.splice(m.objects.indexOf(o), 1); continue; }
+        const html = `<p style="text-align:${w.align}"><span style="font-family:'Calibri';font-size:9pt;color:#595959">${pgTokensToHtml(w.text)}</span></p>`;
+        if (o) { o.html = html; continue; }
+        o = { id: freshId(), type: 'text', hf: k, x: side, y: k === 'header' ? Math.min(24, H * 0.04) : H - Math.min(24, H * 0.04) - hh, w: W - 2 * side, h: hh, pad: [0, 0, 0, 0], valign: k === 'header' ? 'top' : 'bottom', html };
+        m.objects.push(o);
+      }
+    }
+    renderAll();
+    status(`Kopf- und Fußzeile auf Masterseite „${name}“ gespeichert.`);
+  }
+
+  // ---- managing masters ----
+
+  async function pgMastersDialog() {
+    if (state.editing) finishEditing();
+    let changed = false, action = null;
+    const touch = () => { if (!changed) { checkpoint(); changed = true; } };
+    const cur = state.doc.pages[state.page];
+    let sel = state.editMaster ? ((state.pgEdit && state.pgEdit.id) || 'A') : (pgPageMasterId(cur) || 'A');
+    const usage = (id) => state.doc.pages.filter((p) => pgPageMasterId(p) === id).length;
+    const body = `<div id="pg-mroot"><div class="pg-mdlg">
+      <div id="pg-mlist"></div>
+      <div class="pg-mbtns">
+        <button type="button" data-pa="new">Neu</button>
+        <button type="button" data-pa="dup">Duplizieren</button>
+        <button type="button" data-pa="del">Löschen</button>
+        <button type="button" data-pa="edit">Bearbeiten</button>
+      </div></div>
+      <label>Name <input id="pg-mname" type="text"></label>
+      <label class="check pg-check"><input type="checkbox" id="pg-two"> Zweiseitige Masterseite (eigene linke und rechte Seite)</label>
+      <div class="pg-apply"><b>Auf Seiten anwenden</b>
+        <label>Masterseite <select id="pg-am"></select></label>
+        <label>Seiten <select id="pg-as"><option value="cur">aktuelle Seite (${state.page + 1})</option><option value="all">alle Seiten</option><option value="range">von – bis</option><option value="odd">ungerade Seiten</option><option value="even">gerade Seiten</option></select></label>
+        <label id="pg-ar" style="display:none">von <input id="pg-af" type="number" min="1" value="1" style="width:60px"> bis <input id="pg-at" type="number" min="1" value="${state.doc.pages.length}" style="width:60px"></label>
+        <button type="button" data-pa="apply">Anwenden</button>
+      </div>
+      <div class="hint" id="pg-minfo"></div></div>`;
+    await dialog('Masterseiten', body, ['Schließen'], (body) => {
+      const b = $('#pg-mroot', body); // the dialog body element is reused: listen on our own element
+      const draw = () => {
+        const list = pgMasterList();
+        if (!list.some((x) => x.id === sel)) sel = 'A';
+        const box = $('#pg-mlist', b);
+        box.innerHTML = '';
+        for (const x of list) {
+          const row = el('button', 'pg-mrow' + (x.id === sel ? ' on' : ''), box);
+          row.type = 'button';
+          const th = el('span', 'pg-mthumb', row);
+          const pg = state.doc.pages[state.page];
+          const sc = 44 / (pg.w * PX);
+          th.style.width = pg.w * PX * sc + 'px'; th.style.height = pg.h * PX * sc + 'px';
+          if (x.m) {
+            const rp = renderPage({ w: pg.w, h: pg.h, objects: x.m.objects, noMaster: true }, sc, false);
+            fillFields(rp, null);
+            th.appendChild(rp);
+          }
+          const t = el('span', 'pg-mtxt', row);
+          el('b', null, t).textContent = x.id + (x.name !== x.id ? ' · ' + x.name : '');
+          el('span', null, t).textContent = `${usage(x.id)} Seite(n)${x.m && x.m.twoPage ? ' · zweiseitig' : ''}${x.m ? '' : ' · leer'}`;
+          row.addEventListener('click', () => { sel = x.id; draw(); });
+        }
+        const m = pgMasterById(sel);
+        $('#pg-mname', b).value = (m && m.name) || sel;
+        $('#pg-two', b).checked = !!(m && m.twoPage);
+        $('[data-pa="del"]', b).disabled = sel === 'A';
+        const am = $('#pg-am', b), keep = am.value;
+        am.innerHTML = list.map((x) => `<option value="${x.id}">${escHtml(x.id + (x.name !== x.id ? ' · ' + x.name : ''))}</option>`).join('') + '<option value="">Keine</option>';
+        am.value = keep && [...am.options].some((o) => o.value === keep) ? keep : sel;
+        $('#pg-minfo', b).textContent = `Seite ${state.page + 1} verwendet ${pgPageMasterId(state.doc.pages[state.page]) ? 'Masterseite ' + pgPageMasterId(state.doc.pages[state.page]) : 'keine Masterseite'}.`;
+      };
+      $('#pg-as', b).addEventListener('change', (e) => { $('#pg-ar', b).style.display = e.target.value === 'range' ? '' : 'none'; });
+      $('#pg-mname', b).addEventListener('change', (e) => {
+        const v = e.target.value.trim();
+        touch();
+        const m = sel === 'A' ? pgEnsureA() : pgMasterById(sel);
+        if (m) { if (v && v !== sel) m.name = v; else delete m.name; }
+        draw();
+      });
+      $('#pg-two', b).addEventListener('change', (e) => {
+        touch();
+        const m = sel === 'A' ? pgEnsureA() : pgMasterById(sel);
+        const left = pgLeftOf(sel);
+        state.doc.masters = state.doc.masters || [];
+        if (e.target.checked) {
+          m.twoPage = true;
+          if (!left) state.doc.masters.push({ id: sel + '<', leftOf: sel, w: m.w, h: m.h, objects: pgCopyObjects(m.objects) });
+        } else {
+          delete m.twoPage;
+          if (left) state.doc.masters.splice(state.doc.masters.indexOf(left), 1);
+        }
+        draw();
+      });
+      b.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-pa]');
+        if (!btn) return;
+        const a = btn.dataset.pa;
+        const pg = state.doc.pages[state.page];
+        const free = () => [...PG_LETTERS].find((L) => !pgMasterList().some((x) => x.id === L) && !(state.doc.masters || []).some((m) => m.id === L));
+        if (a === 'new' || a === 'dup') {
+          const L = free();
+          if (!L) { status('Es sind bereits 26 Masterseiten vorhanden.'); return; }
+          touch();
+          state.doc.masters = state.doc.masters || [];
+          const src = a === 'dup' ? (sel === 'A' ? state.doc.master : pgMasterById(sel)) : null;
+          const m = { id: L, w: pg.w, h: pg.h, objects: src ? pgCopyObjects(src.objects) : [] };
+          if (src && src.name) m.name = src.name + ' (Kopie)';
+          state.doc.masters.push(m);
+          if (src && src.twoPage) {
+            m.twoPage = true;
+            const sl = pgLeftOf(sel);
+            state.doc.masters.push({ id: L + '<', leftOf: L, w: pg.w, h: pg.h, objects: pgCopyObjects(sl ? sl.objects : []) });
+          }
+          sel = L;
+        } else if (a === 'del') {
+          if (sel === 'A') return;
+          touch();
+          state.doc.masters = (state.doc.masters || []).filter((m) => m.id !== sel && m.leftOf !== sel);
+          for (const p of state.doc.pages) if (p.master === sel) delete p.master;
+          sel = 'A';
+        } else if (a === 'apply') {
+          const id = $('#pg-am', b).value, scope = $('#pg-as', b).value;
+          const from = +$('#pg-af', b).value || 1, to = +$('#pg-at', b).value || state.doc.pages.length;
+          touch();
+          if (id === 'A') pgEnsureA();
+          state.doc.pages.forEach((p, i) => {
+            const k = i + 1;
+            const hit = scope === 'all' || (scope === 'cur' && i === state.page) || (scope === 'range' && k >= from && k <= to) || (scope === 'odd' && k % 2 === 1) || (scope === 'even' && k % 2 === 0);
+            if (!hit) return;
+            if (!id) { p.noMaster = true; delete p.master; return; }
+            delete p.noMaster;
+            if (id === 'A') delete p.master; else p.master = id;
+          });
+          renderAll();
+          status('Masterseite zugewiesen.');
+        } else if (a === 'edit') {
+          action = 'edit';
+          $('#dialog .buttons button').click();
+          return;
+        }
+        draw();
+      });
+      draw();
+    });
+    if (changed) renderAll();
+    if (action === 'edit') pgEditMaster(sel, false);
+  }
+
+  // ---- page size and orientation ----
+
+  const PG_SIZES = [
+    ['A3', 297, 420], ['A4', 210, 297], ['A5', 148, 210], ['A6', 105, 148], ['DIN lang', 99, 210],
+    ['Visitenkarte', 85, 55], ['Postkarte', 148, 105], ['US Letter', 215.9, 279.4], ['Banner', 1000, 300],
+  ];
+
+  function pgSetSize(wmm, hmm) {
+    if (state.editing) finishEditing();
+    const w = wmm / 25.4 * 72, h = hmm / 25.4 * 72;
+    checkpoint();
+    for (const p of state.doc.pages) { p.w = w; p.h = h; }
+    const out = state.doc.pages.some((p) => p.objects.some((o) => o.x > w - 2 || o.y > h - 2));
+    renderAll(); zoomToPage();
+    status(`Seitengröße ${String(wmm).replace('.', ',')} × ${String(hmm).replace('.', ',')} mm.${out ? ' Einige Objekte liegen jetzt außerhalb der Seite.' : ''}`);
+  }
+
+  function pgSizeMenu() {
+    const pg = curPage();
+    const mmv = (pt) => pt / 72 * 25.4;
+    const land = pg.w > pg.h;
+    const items = PG_SIZES.map(([n, w, h]) => {
+      // portrait sizes follow the current orientation, landscape formats stay as they are
+      const [W, H] = land && w < h ? [h, w] : [w, h];
+      const on = Math.abs(mmv(pg.w) - W) < 1 && Math.abs(mmv(pg.h) - H) < 1;
+      return { label: `${n} (${String(W).replace('.', ',')} × ${String(H).replace('.', ',')} mm)`, on, run: () => pgSetSize(W, H) };
+    });
+    items.push('-', { label: 'Eigene Größe …', run: pageSizeDialog });
+    lvMenu(lvBtn('page-size'), 'Seitengröße (alle Seiten)', items);
+  }
+
+  function pgSetOrientation(land) {
+    if (state.editing) finishEditing();
+    const pages = state.doc.pages.filter((p) => (p.w > p.h) !== land && p.w !== p.h);
+    if (!pages.length) { status(land ? 'Die Seiten sind schon quer.' : 'Die Seiten sind schon hoch.'); return; }
+    checkpoint();
+    for (const p of pages) [p.w, p.h] = [p.h, p.w];
+    renderAll(); zoomToPage();
+    status((land ? 'Querformat' : 'Hochformat') + ' – Objekte behalten ihre Position.');
+  }
+
+  function pgOrientMenu() {
+    const pg = curPage();
+    lvMenu(lvBtn('orient'), 'Ausrichtung', [
+      { label: 'Hochformat', on: pg.h >= pg.w, run: () => pgSetOrientation(false) },
+      { label: 'Querformat', on: pg.w > pg.h, run: () => pgSetOrientation(true) },
+    ]);
+  }
+
+  // ---- booklet and folded card printing ----
+
+  function pgPrintOptsHtml() {
+    return `<label>Falzen <select id="o-pg-imp"><option value="">nein, eine Seite pro Blatt</option><option value="booklet">Broschüre, Seitenfalz (doppelte Breite)</option><option value="booklet-a4">Broschüre auf A4 quer (verkleinert)</option><option value="card">Gefaltete Karte (Viertelfalz)</option></select></label>
+      <div class="hint" id="o-pg-info" hidden></div>`;
+  }
+
+  function pgPrintOptsRead() {
+    const s = $('#o-pg-imp');
+    return s && s.value ? { mode: s.value } : null;
+  }
+
+  function pgPrintOptsChange() {
+    const v = $('#o-pg-imp').value, info = $('#o-pg-info'), nup = $('#o-nup');
+    if (nup) { nup.disabled = !!v; if (v) { nup.value = '0'; const o = $('#o-nup-opts'); if (o) o.style.display = 'none'; } }
+    info.hidden = !v;
+    const n = state.doc.pages.length;
+    if (v === 'card') info.textContent = `Je 4 Seiten auf einem Blatt (Seiten 2 und 3 auf dem Kopf). Erst waagerecht, dann senkrecht falten. ${Math.ceil(n / 4)} Blatt.`;
+    else if (v) {
+      const N = Math.ceil(n / 4) * 4;
+      info.textContent = `${n} Seiten → ${N / 4} Blatt (${N / 2} Druckseiten)${N > n ? `, ${N - n} leere Seite(n) am Ende` : ''}. Beidseitig drucken, an der kurzen Kante wenden, dann in der Mitte falten.`;
+    }
+  }
+
+  function pgImpose(root, items, opt) {
+    const { w, h } = items[0];
+    const sheet = (W, H) => { const s = el('div', 'page sheet', root); s.style.width = W * PX + 'px'; s.style.height = H * PX + 'px'; return s; };
+    const put = (parent, it, x, y, rot) => {
+      if (!it) return;
+      Object.assign(it.el.style, { position: 'absolute', left: x * PX + 'px', top: y * PX + 'px', breakAfter: 'auto', pageBreakAfter: 'auto', boxShadow: 'none' });
+      if (rot) { it.el.style.transform = 'rotate(180deg)'; it.el.style.transformOrigin = '50% 50%'; }
+      parent.appendChild(it.el);
+    };
+    if (opt.mode === 'card') {
+      // folded first along the middle line, then along the vertical one:
+      // bottom row 4 | 1 (back, front), top row upside down 3 | 2 (inside)
+      for (let s = 0; s < items.length; s += 4) {
+        const sh = sheet(2 * w, 2 * h);
+        put(sh, items[s + 3], 0, h); put(sh, items[s], w, h);
+        put(sh, items[s + 2], 0, 0, true); put(sh, items[s + 1], w, 0, true);
+      }
+      return { w: 2 * w, h: 2 * h };
+    }
+    const N = Math.ceil(items.length / 4) * 4;
+    let W = 2 * w, H = h, sc = 1, ox = 0, oy = 0;
+    if (opt.mode === 'booklet-a4') {
+      W = SHEETS.A4[1]; H = SHEETS.A4[0];
+      sc = Math.min(W / (2 * w), H / h);
+      ox = (W - 2 * w * sc) / 2; oy = (H - h * sc) / 2;
+    }
+    for (let s = 0; s < N / 4; s++) {
+      // front: last | first, back: second | second to last (0-based indices)
+      for (const [l, r] of [[N - 1 - 2 * s, 2 * s], [2 * s + 1, N - 2 - 2 * s]]) {
+        const sh = sheet(W, H);
+        const box = el('div', 'pg-fit', sh);
+        Object.assign(box.style, { position: 'absolute', left: ox * PX + 'px', top: oy * PX + 'px', width: 2 * w * PX + 'px', height: h * PX + 'px', transformOrigin: '0 0' });
+        if (sc !== 1) box.style.transform = `scale(${sc})`;
+        put(box, items[l], 0, 0); put(box, items[r], w, 0);
+      }
+    }
+    return { w: W, h: H };
+  }
+
+  // ---- template gallery and own templates ----
+
+  const PG_CATS = ['Leer', 'Flyer und Plakate', 'Karten', 'Urkunden', 'Büro', 'Etiketten und Schilder'];
+  const PG_LOCAL_TPL = 'publitor.userTemplates';
+
+  function pgThumb(parent, d, maxW, maxH) {
+    const saved = state.doc;
+    const mini = el('div', 'mini', parent);
+    try {
+      state.doc = extractAssets(d);
+      const pg = d.pages[0];
+      const scale = Math.min(maxW / (pg.w * PX), maxH / (pg.h * PX));
+      mini.style.width = pg.w * PX * scale + 'px';
+      mini.style.height = pg.h * PX * scale + 'px';
+      const rp = renderPage(pg, scale, false);
+      fillFields(rp, null);
+      for (const f of $$('.field.company.empty', rp)) f.textContent = f.dataset.field.slice(1); // sample text in the preview
+      fillPageNumbers(rp, 1, d.pages.length);
+      mini.appendChild(rp);
+      layoutFlow(rp, null);
+      layoutTabs(rp);
+    } catch (e) {
+      console.warn('Vorlage konnte nicht gezeigt werden', e);
+    } finally { state.doc = saved; }
+    return mini;
+  }
+
+  function pgGallery(box) {
+    if (!box || !window.PubTemplates) return true;
+    if (!box.dataset.done) {
+      box.dataset.done = '1';
+      box.classList.add('pg-gallery');
+      const groups = {};
+      for (const [key, t] of Object.entries(window.PubTemplates)) {
+        const cat = t.cat || 'Weitere';
+        if (!groups[cat]) groups[cat] = [];
+        groups[cat].push([key, t]);
+      }
+      const order = PG_CATS.filter((c) => groups[c]).concat(Object.keys(groups).filter((c) => !PG_CATS.includes(c)));
+      for (const cat of order) {
+        el('h3', 'pg-cat', box).textContent = cat;
+        const row = el('div', 'pg-row', box);
+        for (const [key, t] of groups[cat]) {
+          const b = el('button', 'tpl', row);
+          b.title = t.name + ' – ' + t.size;
+          pgThumb(b, t.make(), 150, 120);
+          el('b', null, b).textContent = t.name;
+          el('span', null, b).textContent = t.size;
+          b.addEventListener('click', () => newFromTemplate(key));
+        }
+      }
+      el('h3', 'pg-cat', box).textContent = 'Meine Vorlagen';
+      const mine = el('div', 'pg-row', box); mine.id = 'pg-my-templates';
+    }
+    pgRenderMine();
+    return true;
+  }
+
+  async function pgUserTemplates() {
+    if (api && api.tplList) return api.tplList();
+    try { return Object.keys(JSON.parse(localStorage.getItem(PG_LOCAL_TPL) || '{}')).map((k) => ({ id: k, name: k })); } catch (_) { return []; }
+  }
+
+  async function pgLoadUserTemplate(id) {
+    if (api && api.tplLoad) return JSON.parse(await api.tplLoad(id));
+    return JSON.parse(JSON.parse(localStorage.getItem(PG_LOCAL_TPL) || '{}')[id]);
+  }
+
+  let pgMineSeq = 0;
+  async function pgRenderMine() {
+    const box = $('#pg-my-templates');
+    if (!box) return;
+    const seq = ++pgMineSeq;
+    const list = await pgUserTemplates().catch(() => []);
+    if (seq !== pgMineSeq) return;
+    box.innerHTML = '';
+    const add = el('button', 'tpl pg-add', box);
+    add.dataset.cmd = 'pg-save-template';
+    el('div', 'mini pg-plus', add).textContent = '+';
+    el('b', null, add).textContent = 'Aktuelles Dokument';
+    el('span', null, add).textContent = 'als Vorlage speichern';
+    for (const t of list.slice(0, 60)) {
+      const b = el('button', 'tpl', box);
+      b.title = t.name;
+      let d = null;
+      try { d = await pgLoadUserTemplate(t.id); } catch (_) { /* unreadable */ }
+      if (seq !== pgMineSeq) return;
+      if (d && d.pages && d.pages.length) pgThumb(b, d, 150, 120); else el('div', 'mini', b);
+      el('b', null, b).textContent = t.name;
+      el('span', null, b).textContent = 'Meine Vorlage';
+      const del = el('span', 'pg-del', b); del.textContent = '×'; del.title = 'Vorlage löschen';
+      del.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const r = await dialog('Vorlage löschen', `<p>Die Vorlage „${escHtml(t.name)}“ löschen?</p>`, ['Löschen', 'Abbrechen']);
+        if (r !== 0) return;
+        if (api && api.tplDelete) await api.tplDelete(t.id);
+        else { try { const all = JSON.parse(localStorage.getItem(PG_LOCAL_TPL) || '{}'); delete all[t.id]; localStorage.setItem(PG_LOCAL_TPL, JSON.stringify(all)); } catch (_) { /* ignore */ } }
+        pgRenderMine();
+      });
+      b.addEventListener('click', async () => {
+        hideBackstage();
+        if (!(await confirmUnsaved())) return;
+        try { loadDoc(await pgLoadUserTemplate(t.id), t.name + '.pbe', null); status(`Neues Dokument aus Vorlage „${t.name}“.`); } catch (e) { status('Vorlage konnte nicht geöffnet werden: ' + e.message); }
+      });
+    }
+  }
+
+  async function pgSaveTemplate() {
+    if (!state.doc) return;
+    if (state.editing) finishEditing();
+    const def = pgFileName() || 'Meine Vorlage';
+    const r = await dialog('Als Vorlage speichern', `<label>Name der Vorlage <input id="pg-tname" type="text" value="${escHtml(def)}"></label>
+      <div class="hint">Die Vorlage erscheint unter Datei → Neu → „Meine Vorlagen“. Seriendruckdaten werden nicht mitgespeichert.</div>`, ['Speichern', 'Abbrechen']);
+    if (r !== 0) return;
+    const name = $('#pg-tname').value.trim().replace(/[\\/:*?"<>|]/g, '_').slice(0, 80);
+    if (!name) return;
+    const d = JSON.parse(JSON.stringify(state.doc));
+    delete d.merge;
+    const data = JSON.stringify(d);
+    try {
+      const existing = await pgUserTemplates();
+      if (existing.some((t) => t.id === name)) {
+        const o = await dialog('Vorlage ersetzen?', `<p>Eine Vorlage „${escHtml(name)}“ gibt es schon. Ersetzen?</p>`, ['Ersetzen', 'Abbrechen']);
+        if (o !== 0) return;
+      }
+      if (api && api.tplSave) await api.tplSave(name, data);
+      else { const all = JSON.parse(localStorage.getItem(PG_LOCAL_TPL) || '{}'); all[name] = data; localStorage.setItem(PG_LOCAL_TPL, JSON.stringify(all)); }
+      status(`Vorlage „${name}“ gespeichert.`);
+      pgRenderMine();
+    } catch (e) { status('Vorlage konnte nicht gespeichert werden: ' + e.message); }
+  }
+
+  // ---- ribbon state, banner, thumbnails ----
+
+  function pgSync() {
+    if (!state.doc) return;
+    const sel = $('#pg-msel');
+    if (sel) {
+      const list = pgMasterList();
+      const html = list.map((x) => `<option value="${x.id}">Master ${escHtml(x.id + (x.name !== x.id ? ' · ' + x.name : ''))}</option>`).join('') + '<option value="">Keine Masterseite</option>';
+      if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
+      sel.value = pgPageMasterId(state.doc.pages[state.page] || {});
+      sel.disabled = !!state.editMaster;
+    }
+    const ban = $('#master-banner');
+    if (ban && state.editMaster) {
+      const e = state.pgEdit || { id: 'A' };
+      const m = pgMasterById(e.id) || state.doc.master;
+      const x = pgMasterList().find((y) => y.id === e.id) || { id: 'A', name: 'A' };
+      const two = m && m.twoPage;
+      const html = `<span>Masterseite ${escHtml(x.id + (x.name !== x.id ? ' „' + x.name + '“' : ''))}${two ? (e.left ? ' – linke Seite' : ' – rechte Seite') : ''}: alles hier erscheint auf jeder Seite, die diese Masterseite verwendet.</span> `
+        + (two ? `<button data-cmd="pg-master-side">${e.left ? 'Rechte Seite' : 'Linke Seite'}</button> ` : '')
+        + '<button data-cmd="pg-masters">Masterseiten …</button> <button data-cmd="edit-master">Masterseite schließen</button>';
+      if (ban.dataset.html !== html) { ban.innerHTML = html; ban.dataset.html = html; }
+    }
+  }
+
+  function pgBadges() {
+    if (!state.doc) return;
+    const multi = pgMasterList().length > 1 || state.doc.pages.some((p) => p.noMaster);
+    $$('#thumbs .thumb').forEach((t, i) => {
+      const p = state.doc.pages[i];
+      let b = $('.pg-badge', t);
+      if (!multi || !p) { if (b) b.remove(); return; }
+      if (!b) b = el('span', 'pg-badge', t);
+      const id = pgPageMasterId(p);
+      b.textContent = id || '–';
+      b.title = id ? 'Masterseite ' + id : 'Keine Masterseite';
+    });
+  }
+
+  function initPagesTemplates() {
+    const addPage = commands['add-page'];
+    Object.assign(commands, {
+      'edit-master': pgToggleEditMaster,
+      'pg-masters': pgMastersDialog,
+      'pg-master-side': () => { const e = state.pgEdit || { id: 'A' }; pgEditMaster(e.id, !e.left); },
+      'pg-headfoot': pgHeaderFooterDialog,
+      'pg-numformat': pgNumberFormatDialog,
+      'pg-field-menu': pgFieldMenu,
+      'pg-save-template': () => { hideBackstage(); pgSaveTemplate(); },
+      'page-size': pgSizeMenu,
+      'page-size-custom': pageSizeDialog,
+      orient: pgOrientMenu,
+      'add-page': () => {
+        const prev = state.doc.pages[state.page];
+        addPage();
+        const np = state.doc.pages[state.page];
+        if (np && prev && np !== prev && (prev.master || prev.noMaster)) { if (prev.master) np.master = prev.master; if (prev.noMaster) np.noMaster = true; renderAll(); }
+      },
+    });
+    const ms = $('#pg-msel');
+    if (ms) ms.addEventListener('change', () => {
+      const pg = state.doc.pages[state.page], v = ms.value;
+      checkpoint();
+      if (!v) { pg.noMaster = true; delete pg.master; } else { delete pg.noMaster; if (v === 'A') { pgEnsureA(); delete pg.master; } else pg.master = v; }
+      renderAll();
+    });
+    document.addEventListener('change', (e) => { if (e.target && e.target.id === 'o-pg-imp') pgPrintOptsChange(); });
+    if (window.MutationObserver) {
+      const canvas = $('#canvas'), thumbs = $('#thumbs');
+      if (canvas) new MutationObserver(pgSync).observe(canvas, { childList: true });
+      if (thumbs) new MutationObserver(pgBadges).observe(thumbs, { childList: true });
+    }
+    window.pubPages = { pgMasterFor, pgMasterList, pgEditMaster, pgImpose, pgFormatNum, pgSetSize, pgSetOrientation, pgSaveTemplate, pgMastersDialog, pgHeaderFooterDialog };
+  }
+  // ---------- end of pages and templates ----------
 
   // ---------- wiring ----------
 
@@ -9722,6 +10422,7 @@
     initPublishing();
     initLinesView();
     initObjects();
+    initPagesTemplates();
 
     window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();
