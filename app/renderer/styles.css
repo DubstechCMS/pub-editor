@@ -345,3 +345,21 @@ body.flow-linking .page.interactive .obj.text:not(.from-master):hover { outline:
 .page.interactive .obj.text.chain-next::before { content: '\2192'; position: absolute; right: -1px; bottom: -14px; height: 12px; line-height: 11px; padding: 0 3px; font: bold 11px sans-serif; color: var(--sel); background: #fff; border: 1px solid var(--sel); pointer-events: none; z-index: 1; }
 body.hide-guides .page.interactive .obj.text.chain-next::before { display: none; }
 @media print { .flow-measure { display: none; } }
+
+/* text formatting (1.6): style picker, font dialog, formatting marks, links */
+#ribbon select#tf-style { width: 150px; }
+#ribbon button.tf-marks-btn { font-weight: 700; font-size: 14px; line-height: 14px; padding: 2px 6px; }
+#dialog:has(.tf-font), #dialog:has(.tf-style-dlg) { max-width: 600px; }
+#dialog .body .tf-font .fmt-row select#tf-f-font { width: 260px; }
+#dialog .body .tf-font input#tf-f-size { width: 72px; }
+#dialog .body .tf-preview { margin-top: 10px; border: 1px solid #ccc; background: #fff; height: 64px; display: flex; align-items: center; justify-content: center; overflow: hidden; white-space: nowrap; padding: 0 8px; }
+#dialog .body .tf-preview .tf-pv-before { color: #999; font-size: 11pt; font-family: 'Calibri', sans-serif; margin-right: 4px; }
+#dialog .body .tf-props input, #dialog .body .tf-props textarea { width: 280px; font: inherit; padding: 3px 5px; border: 1px solid #bbb; resize: vertical; }
+#dialog .body .tf-link-dlg input[type=text] { width: 260px; }
+.obj .content a[href] { cursor: text; }
+.page.interactive .obj:not(.editing) .content a[href] { cursor: default; }
+.tf-marks { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 3; }
+.tf-marks i { position: absolute; font-style: normal; font-weight: normal; font-family: Arial, sans-serif; color: #2b7bd6; white-space: pre; transform: translateX(-50%); user-select: none; }
+.tf-marks i.pm { transform: none; }
+#print-root .tf-marks, .page:not(.interactive) .tf-marks { display: none !important; }
+@media print { .tf-marks { display: none !important; } }

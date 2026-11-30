@@ -44,6 +44,7 @@
           <div class="col">
             <button data-cmd="find" title="Suchen (Strg+F)"><i class="ic ic-find"></i></button>
             <button data-cmd="replace" title="Ersetzen (Strg+H)"><i class="ic ic-replace"></i></button>
+            <button data-cmd="tf-paste-plain" title="Nur Text einfügen: ohne Formatierung (Strg+Umschalt+V)"><i class="ic ic-pastetext"></i></button>
           </div>
         </div>
         <label>Zwischenablage</label>
@@ -66,6 +67,10 @@
             <label class="color" title="Schriftfarbe"><span class="A">A</span><input type="color" id="font-color" value="#c00000"></label>
             <button data-cmd="google-fonts" title="Alle Google Fonts herunterladen"><i class="ic ic-fontdl"></i></button>
           </div>
+          <div class="row">
+            <select id="tf-style" title="Formatvorlage"></select>
+            <button data-cmd="tf-font-dialog" title="Schriftart: alle Zeichenformate mit Vorschau (Unterstreichung, Kapitälchen, Kontur, Schatten, Skalierung …)"><i class="ic ic-fontdlg"></i><span class="cl">Schriftart …</span></button>
+          </div>
         </div>
         <label>Schriftart</label>
       </div>
@@ -83,6 +88,7 @@
             <button data-cmd="numbering" title="Nummerierung"><i class="ic ic-numlist"></i></button>
             <button data-cmd="outdent" title="Einzug verkleinern"><i class="ic ic-outdent"></i></button>
             <button data-cmd="indent" title="Einzug vergrößern"><i class="ic ic-indent"></i></button>
+            <button data-cmd="tf-marks" class="tf-marks-btn" title="Formatierungszeichen anzeigen: Absatzmarken, Tabstopps und Leerzeichen (nur am Bildschirm, nie im Druck)">¶</button>
           </div>
           <div class="row">
             <button data-cmd="valign-top" title="Text oben im Feld"><i class="ic ic-vt"></i></button>
@@ -172,6 +178,10 @@
             <button data-cmd="insert-symbol" title="Sonderzeichen wie €, ©, ☐ oder ✓ einfügen"><b>&Omega;</b> Symbol</button>
             <button data-cmd="insert-date" title="Heutiges Datum oder Uhrzeit einfügen">&#128197; Datum und Uhrzeit</button>
             <select class="company-field" title="Unternehmensfeld einfügen"></select>
+          </div>
+          <div class="col">
+            <button data-cmd="tf-link" title="Link zu einer Webseite oder E-Mail-Adresse (Strg+K)"><i class="ic ic-hyperlink"></i> Link</button>
+            <button data-cmd="tf-textfile" title="Text aus einer Textdatei (.txt) in das markierte oder ein neues Textfeld einfügen"><i class="ic ic-textfile"></i> Textdatei</button>
           </div>
         </div>
         <label>Text und Bilder</label>
@@ -498,6 +508,7 @@
       <button data-cmd="save-as">Speichern unter</button>
       <button data-cmd="export-pdf">Als PDF speichern</button>
       <button data-cmd="print">Drucken</button>
+      <button data-cmd="tf-doc-props">Eigenschaften</button>
       <button data-cmd="batch-convert">Mehrere .pub umwandeln</button>
       <button data-cmd="check-updates">Nach Updates suchen</button>
       <button data-cmd="shortcuts">Tastenkürzel</button>

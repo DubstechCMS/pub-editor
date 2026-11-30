@@ -97,7 +97,7 @@
   }
 
   function snapshot() {
-    return JSON.stringify({ pages: state.doc.pages, masters: state.doc.masters, master: state.doc.master || null, guides: state.doc.guides || null, layout: state.doc.layout || null });
+    return JSON.stringify({ pages: state.doc.pages, masters: state.doc.masters, master: state.doc.master || null, guides: state.doc.guides || null, layout: state.doc.layout || null, styles: state.doc.styles || null, meta: state.doc.meta || null });
   }
 
   function checkpoint() {
@@ -115,6 +115,8 @@
     state.doc.master = s.master || undefined;
     state.doc.guides = s.guides || undefined;
     state.doc.layout = s.layout || undefined;
+    state.doc.styles = s.styles || undefined;
+    state.doc.meta = s.meta || undefined;
     state.page = Math.min(state.page, state.doc.pages.length - 1);
     if (state.selected && !findObj(state.selected)) state.selected = null;
     state.editing = null;
@@ -809,12 +811,15 @@
     if (!o) return;
     const first = preparePrint(o.merge, o);
     await loadPrintFonts();
-    if (api) {
-      const out = await api.exportPdf({ suggestedName: state.name.replace(/\.pbe$/i, '') + '.pdf', widthIn: first.w / 72, heightIn: first.h / 72 });
-      if (out) status('PDF gespeichert: ' + out);
-    } else {
-      window.print();
-    }
+    const untitle = tfPrintTitle();
+    try {
+      if (api) {
+        const out = await api.exportPdf({ suggestedName: state.name.replace(/\.pbe$/i, '') + '.pdf', widthIn: first.w / 72, heightIn: first.h / 72 });
+        if (out) status('PDF gespeichert: ' + out);
+      } else {
+        window.print();
+      }
+    } finally { untitle(); }
   }
 
   async function print(merge) {
@@ -824,7 +829,8 @@
     if (!o) return;
     preparePrint(o.merge, o);
     await loadPrintFonts();
-    if (api) await api.print(); else window.print();
+    const untitle = tfPrintTitle();
+    try { if (api) await api.print(); else window.print(); } finally { untitle(); }
   }
 
   // ---------- selection and mouse interaction ----------
@@ -1237,6 +1243,7 @@
 
   function updateRibbonState() {
     effectsSync();
+    tfSync();
     syncAutofitUi();
     const f = currentFontSize();
     if (!f) return;
@@ -2667,6 +2674,7 @@
       { label: 'Tabstopps …', run: tabsDialog },
       { label: 'Aufzählungszeichen und Nummerierung …', run: bulletsDialog },
       { label: 'Symbol einfügen …', run: symbolDialog },
+      ...tfEditMenuItems(),
       '-',
       { label: 'Textfeld formatieren …', run: formatObjectDialog },
     ];
@@ -5903,6 +5911,1108 @@
   }
   // ---------- end of text flow ----------
 
+  // ---------- text formatting (1.6) ----------
+  // Schriftart dialog, Formatvorlagen (doc.styles; paragraphs carry
+  // data-style, character runs data-cstyle), formatting marks on screen only,
+  // plain-text paste, text files, hyperlinks (<a href>) and document
+  // properties (doc.meta). Character effects live as inline CSS on spans:
+  // data-tfx = "outline shadow emboss engrave", data-hscale = width in %,
+  // data-pos = "sup"/"sub" (font size is then 65 % of the nominal size).
+
+  const TF_DEFAULT_STYLES = {
+    'Standard': { type: 'para', font: 'Calibri', size: 11, bold: false, italic: false, underline: false, color: '#000000', caps: '', align: 'left', lineHeight: null, spaceBefore: 0, spaceAfter: 0 },
+    'Titel': { type: 'para', font: 'Cambria', size: 28, bold: true, italic: false, underline: false, color: '#1f3864', caps: '', align: 'left', lineHeight: null, spaceBefore: 0, spaceAfter: 6 },
+    'Überschrift 1': { type: 'para', font: 'Calibri', size: 16, bold: true, italic: false, underline: false, color: '#2f5496', caps: '', align: 'left', lineHeight: null, spaceBefore: 12, spaceAfter: 6 },
+    'Überschrift 2': { type: 'para', font: 'Calibri', size: 13, bold: true, italic: false, underline: false, color: '#2f5496', caps: '', align: 'left', lineHeight: null, spaceBefore: 10, spaceAfter: 4 },
+    'Überschrift 3': { type: 'para', font: 'Calibri', size: 12, bold: true, italic: true, underline: false, color: '#1f3864', caps: '', align: 'left', lineHeight: null, spaceBefore: 8, spaceAfter: 3 },
+    'Zitat': { type: 'para', font: 'Calibri', size: 11, bold: false, italic: true, underline: false, color: '#404040', caps: '', align: 'left', lineHeight: null, spaceBefore: 6, spaceAfter: 6, indentLeft: 28.35, indentRight: 28.35 },
+    'Liste': { type: 'para', font: 'Calibri', size: 11, bold: false, italic: false, underline: false, color: '#000000', caps: '', align: 'left', lineHeight: null, spaceBefore: 0, spaceAfter: 3, indentLeft: 14.17 },
+  };
+  const TF_CHAR_KEYS = ['font', 'size', 'bold', 'italic', 'underline', 'color', 'caps'];
+  const TF_PARA_KEYS = ['align', 'lineHeight', 'spaceBefore', 'spaceAfter', 'indentLeft', 'indentRight', 'indentFirst'];
+  const TF_UNDERLINES = [['none', '(ohne)'], ['solid', 'Einfach'], ['double', 'Doppelt'], ['thick', 'Dick'], ['dotted', 'Gepunktet'], ['dashed', 'Gestrichelt'], ['wavy', 'Wellenlinie']];
+  const TF_FX = {
+    shadow: '0.06em 0.06em 0.08em rgba(0,0,0,0.45)',
+    emboss: '-0.03em -0.03em 0 rgba(255,255,255,0.9), 0.035em 0.035em 0 rgba(0,0,0,0.5)',
+    engrave: '0.03em 0.03em 0 rgba(255,255,255,0.9), -0.035em -0.035em 0 rgba(0,0,0,0.5)',
+  };
+  const TF_OUTLINE = '0.035em currentcolor';
+  const TF_MENU_CMDS = ['tf-font-dialog', 'tf-link', 'tf-unlink', 'tf-paste-plain'];
+
+  const tfClone = (x) => JSON.parse(JSON.stringify(x));
+  const tfStyles = () => (state.doc && state.doc.styles) || TF_DEFAULT_STYLES;
+  const tfPt = (px) => Math.round(px / PX * 100) / 100;
+  const tfUnwrap = (x) => x.replaceWith(...x.childNodes);
+  const tfFirstFamily = (ff) => (ff || '').split(',')[0].replace(/["']/g, '').trim();
+
+  // Make the default styles part of the document before they are changed.
+  function tfOwnStyles() {
+    if (!state.doc.styles) state.doc.styles = tfClone(TF_DEFAULT_STYLES);
+    return state.doc.styles;
+  }
+
+  function tfTextObj() {
+    const o = state.selected && findObj(state.selected);
+    return o && (o.type === 'text' || o.type === 'table') ? o : null;
+  }
+
+  function tfEditContent() { return $('#current-page .content[contenteditable="true"]'); }
+
+  // Copy of the text selection inside the box being edited (dialogs and
+  // ribbon selects take the focus, so it is kept in state.lastRange).
+  function tfSavedRange() {
+    const c = tfEditContent();
+    if (!c) return null;
+    const s = getSelection();
+    if (s.rangeCount && c.contains(s.getRangeAt(0).startContainer)) return s.getRangeAt(0).cloneRange();
+    return state.lastRange && c.contains(state.lastRange.startContainer) ? state.lastRange.cloneRange() : null;
+  }
+
+  function tfRestoreRange(r) {
+    const c = tfEditContent();
+    if (!c) return false;
+    c.focus();
+    if (r && c.contains(r.startContainer)) { const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+    return true;
+  }
+
+  const tfSkipText = (n) => !n.parentElement || !!n.parentElement.closest('.tab, .list-marker, .flow-sp');
+
+  function tfFirstTextNode(root, range) {
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let n, any = null;
+    while ((n = w.nextNode())) {
+      if (tfSkipText(n) || (range && !range.intersectsNode(n))) continue;
+      if (n.data.trim()) return n;
+      any = any || n;
+    }
+    return any;
+  }
+
+  // ---- Schriftart dialog ----
+
+  // Character format at element x (inside the text root).
+  function tfReadChar(x, root) {
+    const cs = getComputedStyle(x);
+    const v = {
+      font: tfFirstFamily(cs.fontFamily), size: parseFloat(cs.fontSize) / PX, bold: (parseInt(cs.fontWeight, 10) || 400) >= 600,
+      italic: cs.fontStyle === 'italic', color: toHex(cs.color, '#000000'), ul: 'none', strike: false,
+      caps: cs.fontVariantCaps === 'small-caps' ? 'small' : cs.textTransform === 'uppercase' ? 'all' : '',
+      pos: '', spacing: cs.letterSpacing === 'normal' ? 0 : tfPt(parseFloat(cs.letterSpacing) || 0), scale: 100, fx: [],
+    };
+    for (let a = x; a && root.contains(a); a = a.parentElement) {
+      const ac = getComputedStyle(a);
+      const lines = ac.textDecorationLine || '';
+      if (v.ul === 'none' && lines.includes('underline')) {
+        v.ul = ac.textDecorationStyle || 'solid';
+        if (v.ul === 'solid' && a.style.textDecorationThickness) v.ul = 'thick';
+      }
+      if (lines.includes('line-through')) v.strike = true;
+      if (!v.pos && (ac.verticalAlign === 'super' || ac.verticalAlign === 'sub')) v.pos = ac.verticalAlign;
+      if (a === root) break;
+    }
+    const posEl = x.closest('[data-pos]');
+    if (posEl && root.contains(posEl)) { v.pos = posEl.dataset.pos; v.size /= 0.65; }
+    v.size = Math.round(v.size * 2) / 2;
+    const sc = x.closest('[data-hscale]');
+    if (sc && root.contains(sc)) v.scale = +sc.dataset.hscale || 100;
+    const fx = x.closest('[data-tfx]');
+    if (fx && root.contains(fx)) v.fx = fx.dataset.tfx.split(' ').filter(Boolean);
+    return v;
+  }
+
+  // Inline CSS for a whole set of character values (dialog preview).
+  function tfCharCss(v) {
+    const lines = [v.ul !== 'none' && 'underline', v.strike && 'line-through'].filter(Boolean);
+    const sh = v.fx.filter((k) => TF_FX[k]).map((k) => TF_FX[k]);
+    return {
+      fontFamily: `"${v.font}"`, fontWeight: v.bold ? 'bold' : 'normal', fontStyle: v.italic ? 'italic' : 'normal',
+      fontSize: Math.min(v.size * (v.pos ? 0.65 : 1), 40) + 'pt', color: v.color,
+      textDecorationLine: lines.join(' ') || 'none', textDecorationStyle: v.ul === 'thick' || v.ul === 'none' ? 'solid' : v.ul,
+      textDecorationThickness: v.ul === 'thick' ? '0.12em' : '',
+      fontVariantCaps: v.caps === 'small' ? 'small-caps' : 'normal', textTransform: v.caps === 'all' ? 'uppercase' : 'none',
+      verticalAlign: v.pos || 'baseline', letterSpacing: v.spacing ? v.spacing + 'pt' : 'normal',
+      textShadow: sh.join(', ') || 'none', webkitTextStroke: v.fx.includes('outline') ? TF_OUTLINE : '0px',
+      webkitTextFillColor: v.fx.includes('outline') ? 'transparent' : 'currentcolor',
+      display: v.scale !== 100 ? 'inline-block' : '', transform: v.scale !== 100 ? `scaleX(${v.scale / 100})` : '', transformOrigin: '0 50%',
+    };
+  }
+
+  // Decorations cannot be switched off below the element that draws them:
+  // move the underline/strike of e's ancestors down to their children first.
+  function tfOwnDeco(x) {
+    const out = new Set();
+    const l = x.style.textDecorationLine;
+    if (l && l !== 'none') l.split(/\s+/).forEach((t) => out.add(t));
+    else if (!l) {
+      if (/^(U|INS)$/.test(x.tagName)) out.add('underline');
+      if (/^(S|STRIKE|DEL)$/.test(x.tagName)) out.add('line-through');
+    }
+    out.delete('none');
+    return out;
+  }
+
+  function tfPushDeco(e, root) {
+    const chain = [];
+    for (let a = e.parentElement; a && a !== root && root.contains(a); a = a.parentElement) chain.unshift(a);
+    for (const a of chain) {
+      const lines = tfOwnDeco(a);
+      if (!lines.size) continue;
+      const st = a.style.textDecorationStyle, th = a.style.textDecorationThickness;
+      a.style.textDecoration = '';
+      if (/^(U|INS|S|STRIKE|DEL)$/.test(a.tagName)) a.style.textDecorationLine = 'none';
+      for (const ch of [...a.childNodes]) {
+        let t = ch;
+        if (ch.nodeType === 3) { if (!ch.data.length) continue; t = el('span'); ch.replaceWith(t); t.appendChild(ch); } else if (ch.nodeType !== 1) continue;
+        const all = new Set([...lines, ...tfOwnDeco(t)]);
+        t.style.textDecorationLine = [...all].join(' ');
+        if (st && !t.style.textDecorationStyle) t.style.textDecorationStyle = st;
+        if (th && !t.style.textDecorationThickness) t.style.textDecorationThickness = th;
+      }
+    }
+  }
+
+  // Set prop on e; a neutral value is only written when an ancestor needs overriding.
+  function tfSetNeutral(e, prop, val, neutral) {
+    e.style[prop] = '';
+    if (val !== neutral || getComputedStyle(e)[prop] !== neutral) e.style[prop] = val;
+  }
+
+  function tfSetScale(e, s) {
+    const reset = (x) => { x.removeAttribute('data-hscale'); for (const p of ['display', 'transform', 'transformOrigin', 'marginRight', 'textIndent']) x.style[p] = ''; };
+    for (const x of $$('[data-hscale]', e)) reset(x);
+    reset(e);
+    if (!s || s === 100) return;
+    e.dataset.hscale = s;
+    e.style.display = 'inline-block';
+    e.style.textIndent = '0';
+    const w = e.offsetWidth, fs = parseFloat(getComputedStyle(e).fontSize) || 16;
+    e.style.transform = `scaleX(${s / 100})`;
+    e.style.transformOrigin = '0 50%';
+    if (w) e.style.marginRight = ((s / 100 - 1) * w / fs).toFixed(3) + 'em';
+  }
+
+  // Apply the changed groups of v to element e (from styleTextRange).
+  function tfApplyChar(e, root, v, changed) {
+    const kids = $$('*', e).filter((x) => !x.closest('.list-marker'));
+    const clear = (...props) => { for (const x of kids) for (const p of props) x.style[p] = ''; };
+    if (changed.has('font')) { clear('fontFamily'); e.style.fontFamily = `"${v.font}"`; }
+    if (changed.has('style')) {
+      for (const x of kids) if (/^(B|STRONG|I|EM)$/.test(x.tagName) && x.isConnected) tfUnwrap(x);
+      clear('fontWeight', 'fontStyle');
+      e.style.fontWeight = v.bold ? 'bold' : 'normal';
+      e.style.fontStyle = v.italic ? 'italic' : 'normal';
+    }
+    if (changed.has('size') || changed.has('pos')) {
+      clear('fontSize', 'verticalAlign');
+      for (const x of $$('[data-pos]', e)) x.removeAttribute('data-pos');
+      e.style.fontSize = +(v.size * (v.pos ? 0.65 : 1)).toFixed(2) + 'pt';
+      if (v.pos) { e.dataset.pos = v.pos; e.style.verticalAlign = v.pos; } else { e.removeAttribute('data-pos'); tfSetNeutral(e, 'verticalAlign', 'baseline', 'baseline'); }
+    }
+    if (changed.has('color')) { clear('color'); e.style.color = v.color; }
+    if (changed.has('deco')) {
+      tfPushDeco(e, root);
+      for (const x of $$('*', e)) { if (!x.isConnected) continue; x.style.textDecoration = ''; if (/^(U|INS|S|STRIKE|DEL)$/.test(x.tagName)) tfUnwrap(x); }
+      e.style.textDecoration = '';
+      const lines = [v.ul !== 'none' && 'underline', v.strike && 'line-through'].filter(Boolean);
+      if (lines.length) {
+        e.style.textDecorationLine = lines.join(' ');
+        if (v.ul !== 'none' && v.ul !== 'solid') e.style.textDecorationStyle = v.ul === 'thick' ? 'solid' : v.ul;
+        if (v.ul === 'thick') e.style.textDecorationThickness = '0.12em';
+      } else if (/^(U|INS|S|STRIKE|DEL)$/.test(e.tagName)) e.style.textDecorationLine = 'none';
+    }
+    if (changed.has('caps')) {
+      clear('fontVariantCaps', 'textTransform');
+      tfSetNeutral(e, 'fontVariantCaps', v.caps === 'small' ? 'small-caps' : 'normal', 'normal');
+      tfSetNeutral(e, 'textTransform', v.caps === 'all' ? 'uppercase' : 'none', 'none');
+    }
+    if (changed.has('spacing')) { clear('letterSpacing'); tfSetNeutral(e, 'letterSpacing', v.spacing ? v.spacing + 'pt' : 'normal', 'normal'); }
+    if (changed.has('fx')) {
+      for (const x of $$('[data-tfx]', e)) { x.removeAttribute('data-tfx'); x.style.textShadow = ''; x.style.webkitTextStroke = ''; x.style.webkitTextFillColor = ''; }
+      e.removeAttribute('data-tfx'); e.style.textShadow = ''; e.style.webkitTextStroke = ''; e.style.webkitTextFillColor = '';
+      const anc = e.parentElement && e.parentElement.closest('[data-tfx]');
+      const ancOn = anc && root.contains(anc) && anc.dataset.tfx;
+      if (v.fx.length || ancOn) {
+        e.dataset.tfx = v.fx.join(' ');
+        e.style.textShadow = v.fx.filter((k) => TF_FX[k]).map((k) => TF_FX[k]).join(', ') || 'none';
+        const ol = v.fx.includes('outline');
+        e.style.webkitTextStroke = ol ? TF_OUTLINE : '0px';
+        e.style.webkitTextFillColor = ol ? 'transparent' : 'currentcolor';
+      }
+    }
+    if (changed.has('scale')) tfSetScale(e, v.scale);
+  }
+
+  function tfFontOptions(cur) {
+    const fam = $('#font-family');
+    let html = fam ? fam.innerHTML : '';
+    if (cur && !(fam && [...fam.options].some((o) => o.value === cur))) html = `<option>${escHtml(cur)}</option>` + html;
+    return html;
+  }
+
+  async function tfFontDialog() {
+    const o = tfTextObj();
+    if (!o) { status('Bitte zuerst Text markieren oder ein Textfeld auswählen.'); return; }
+    const editing = state.editing === o.id;
+    let range = editing ? tfSavedRange() : null;
+    if (editing) {
+      if (!range) { status('Bitte zuerst Text markieren.'); return; }
+      if (range.collapsed) { // the word at the caret
+        tfRestoreRange(range);
+        const s = getSelection();
+        s.modify('move', 'backward', 'word'); s.modify('extend', 'forward', 'word');
+        if (s.rangeCount) range = s.getRangeAt(0).cloneRange();
+        if (range.collapsed) { status('Bitte zuerst Text markieren.'); return; }
+      }
+    }
+    const root = editing ? tfEditContent() : $('.content', objEl(o.id));
+    if (!root) return;
+    const tn = tfFirstTextNode(root, range);
+    const cur = tfReadChar(tn ? tn.parentElement : root, root);
+    const sample = ((range ? range.toString() : root.textContent) || '').replace(/\s+/g, ' ').trim().slice(0, 40) || 'AaBbYyZz';
+    const sizes = SIZES.map((s) => `<option value="${s}">`).join('');
+    const chk = (id, label, on, title) => `<label class="check"${title ? ` title="${title}"` : ''}><input type="checkbox" id="${id}"${on ? ' checked' : ''}> ${label}</label>`;
+    const body = `<div class="fmt tf-font">
+      <div class="fmt-row"><label>Schriftart <select id="tf-f-font">${tfFontOptions(cur.font)}</select></label></div>
+      <div class="fmt-row">
+        <label>Schriftschnitt <select id="tf-f-style"><option value="0">Standard</option><option value="2">Kursiv</option><option value="1">Fett</option><option value="3">Fett Kursiv</option></select></label>
+        <label>Größe <input id="tf-f-size" type="number" min="1" max="999" step="0.5" list="tf-f-sizes"><datalist id="tf-f-sizes">${sizes}</datalist></label>
+      </div>
+      <div class="fmt-row">
+        <label>Farbe <input id="tf-f-color" type="color"></label>
+        <label>Unterstreichung <select id="tf-f-ul">${TF_UNDERLINES.map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label>
+      </div>
+      <h3>Effekte</h3>
+      <div class="fmt-row radios">
+        ${chk('tf-f-strike', 'Durchgestrichen', cur.strike)}${chk('tf-f-sup', 'Hochgestellt', cur.pos === 'super')}${chk('tf-f-sub', 'Tiefgestellt', cur.pos === 'sub')}
+        ${chk('tf-f-small', 'Kapitälchen', cur.caps === 'small')}${chk('tf-f-all', 'Großbuchstaben', cur.caps === 'all')}
+        ${chk('tf-f-outline', 'Kontur', cur.fx.includes('outline'), 'Hohle Buchstaben mit Umriss')}${chk('tf-f-shadow', 'Schatten', cur.fx.includes('shadow'))}
+        ${chk('tf-f-emboss', 'Relief', cur.fx.includes('emboss'), 'Erhaben wirkende Schrift')}${chk('tf-f-engrave', 'Gravur', cur.fx.includes('engrave'), 'Eingeprägt wirkende Schrift')}
+      </div>
+      <h3>Zeichenabstand</h3>
+      <div class="fmt-row">
+        <label>Skalierung (%) <input id="tf-f-scale" type="number" min="10" max="600" step="1"></label>
+        <label>Abstand (pt) <input id="tf-f-spacing" type="number" min="-20" max="100" step="0.1"></label>
+      </div>
+      <div class="tf-preview"><span class="tf-pv-before">Vorschau </span><span id="tf-f-pv"></span></div>
+      <div class="hint">Gilt für den markierten Text${editing ? '' : ' des ganzen Textfelds'}. Skalierter Text wird nicht umbrochen.</div>
+    </div>`;
+    const read = () => {
+      const st = +$('#tf-f-style').value;
+      const fx = ['outline', 'shadow', 'emboss', 'engrave'].filter((k) => $('#tf-f-' + k).checked);
+      return {
+        font: $('#tf-f-font').value || cur.font, size: Math.max(1, +$('#tf-f-size').value || cur.size), bold: !!(st & 1), italic: !!(st & 2),
+        color: $('#tf-f-color').value, ul: $('#tf-f-ul').value, strike: $('#tf-f-strike').checked,
+        caps: $('#tf-f-small').checked ? 'small' : $('#tf-f-all').checked ? 'all' : '',
+        pos: $('#tf-f-sup').checked ? 'super' : $('#tf-f-sub').checked ? 'sub' : '',
+        spacing: +$('#tf-f-spacing').value || 0, scale: Math.max(10, Math.min(600, +$('#tf-f-scale').value || 100)), fx,
+      };
+    };
+    const r = await dialog('Schriftart', body, ['OK', 'Abbrechen'], (b) => {
+      $('#tf-f-font').value = cur.font;
+      $('#tf-f-style').value = String((cur.bold ? 1 : 0) + (cur.italic ? 2 : 0));
+      $('#tf-f-size').value = cur.size;
+      $('#tf-f-color').value = cur.color;
+      $('#tf-f-ul').value = TF_UNDERLINES.some(([k]) => k === cur.ul) ? cur.ul : 'solid';
+      $('#tf-f-scale').value = cur.scale;
+      $('#tf-f-spacing').value = cur.spacing;
+      $('#tf-f-pv').textContent = sample;
+      const pairs = [['tf-f-sup', 'tf-f-sub'], ['tf-f-small', 'tf-f-all'], ['tf-f-emboss', 'tf-f-engrave']];
+      const upd = (ev) => {
+        const t = ev && ev.target;
+        if (t && t.checked) for (const [a, c] of pairs) { if (t.id === a) $('#' + c).checked = false; if (t.id === c) $('#' + a).checked = false; }
+        Object.assign($('#tf-f-pv').style, tfCharCss(read()));
+      };
+      b.addEventListener('change', upd); b.addEventListener('input', upd); upd();
+    });
+    if (r !== 0) { if (editing) tfRestoreRange(range); return; }
+    const v = read();
+    const changed = new Set();
+    if (v.font !== cur.font) changed.add('font');
+    if (v.bold !== cur.bold || v.italic !== cur.italic) changed.add('style');
+    if (Math.abs(v.size - cur.size) > 0.01) changed.add('size');
+    if (v.pos !== cur.pos) changed.add('pos');
+    if (v.color !== cur.color) changed.add('color');
+    if (v.ul !== cur.ul || v.strike !== cur.strike) changed.add('deco');
+    if (v.caps !== cur.caps) changed.add('caps');
+    if (Math.abs(v.spacing - cur.spacing) > 0.01) changed.add('spacing');
+    if (v.scale !== cur.scale) changed.add('scale');
+    if (v.fx.join(' ') !== cur.fx.join(' ')) changed.add('fx');
+    if (editing) tfRestoreRange(range);
+    if (!changed.size) return;
+    withText((c) => {
+      const s = getSelection();
+      if (!s.rangeCount) return;
+      const touched = styleTextRange(c, s.getRangeAt(0), (e) => tfApplyChar(e, c, v, changed));
+      if (state.editing && touched.length) {
+        const nr = document.createRange();
+        nr.setStartBefore(touched[0]); nr.setEndAfter(touched[touched.length - 1]);
+        s.removeAllRanges(); s.addRange(nr);
+      }
+    });
+    if (changed.has('font')) collectFonts();
+    updateRibbonState();
+  }
+
+  // ---- Formatvorlagen ----
+
+  const TF_CHAR_CSS = { font: ['fontFamily'], size: ['fontSize'], bold: ['fontWeight'], italic: ['fontStyle'], underline: ['textDecoration'], color: ['color'], caps: ['fontVariantCaps', 'textTransform'] };
+
+  function tfCharStyleCss(s, k) {
+    switch (k) {
+      case 'font': return { fontFamily: s.font ? `"${s.font}"` : '' };
+      case 'size': return { fontSize: s.size ? s.size + 'pt' : '' };
+      case 'bold': return { fontWeight: s.bold ? 'bold' : '' };
+      case 'italic': return { fontStyle: s.italic ? 'italic' : '' };
+      case 'underline': return { textDecoration: s.underline ? 'underline' : '' };
+      case 'color': return { color: s.color || '' };
+      case 'caps': return { fontVariantCaps: s.caps === 'small' ? 'small-caps' : '', textTransform: s.caps === 'all' ? 'uppercase' : '' };
+      default: return {};
+    }
+  }
+
+  // Character keys of style s on element x; descendants lose their own value
+  // of those keys (except character-styled runs, list markers and links' colour).
+  function tfStyleChars(x, s, keys, isPara) {
+    const kids = $$('*', x).filter((k) => !k.closest('.list-marker') && !(isPara && k.closest('[data-cstyle]')));
+    for (const k of keys) {
+      if (!TF_CHAR_CSS[k]) continue;
+      for (const d of kids) {
+        if (!d.isConnected && d.ownerDocument === document) continue;
+        if (k === 'color' && d.closest('a')) continue;
+        if (k === 'size' && d.closest('[data-pos], .dropcap')) continue;
+        if ((k === 'bold' && /^(B|STRONG)$/.test(d.tagName)) || (k === 'italic' && /^(I|EM)$/.test(d.tagName)) || (k === 'underline' && d.tagName === 'U')) { if (d.parentNode) tfUnwrap(d); continue; }
+        for (const p of TF_CHAR_CSS[k]) d.style[p] = '';
+      }
+      Object.assign(x.style, tfCharStyleCss(s, k));
+    }
+  }
+
+  function tfApplyParaStyle(p, s, name, keys) {
+    keys = keys || TF_CHAR_KEYS.concat(TF_PARA_KEYS);
+    p.dataset.style = name;
+    tfStyleChars(p, s, keys.filter((k) => TF_CHAR_KEYS.includes(k)), true);
+    const list = !!p.querySelector('.list-marker');
+    const has = (k) => keys.includes(k) && (k in s);
+    if (has('align')) p.style.textAlign = s.align && s.align !== 'left' ? s.align : '';
+    if (has('lineHeight')) p.style.lineHeight = s.lineHeight ? String(s.lineHeight) : '';
+    if (has('spaceBefore')) p.style.paddingTop = s.spaceBefore ? s.spaceBefore + 'pt' : '';
+    if (has('spaceAfter')) p.style.marginBottom = s.spaceAfter ? s.spaceAfter + 'pt' : '';
+    if (!list) {
+      if (has('indentLeft')) p.style.marginLeft = s.indentLeft ? s.indentLeft + 'pt' : '';
+      if (has('indentFirst')) p.style.textIndent = s.indentFirst ? s.indentFirst + 'pt' : '';
+    }
+    if (has('indentRight')) p.style.marginRight = s.indentRight ? s.indentRight + 'pt' : '';
+  }
+
+  function tfApplyCharStyle(e, s, name, keys) {
+    e.dataset.cstyle = name;
+    tfStyleChars(e, s, (keys || TF_CHAR_KEYS).filter((k) => TF_CHAR_KEYS.includes(k)), false);
+  }
+
+  // Paragraph (and character style run) at the caret, or the box's first paragraph.
+  function tfCurrentPara() {
+    const o = tfTextObj();
+    if (!o) return null;
+    const d = objEl(o.id);
+    if (!d) return null;
+    let n = null;
+    if (state.editing === o.id) {
+      const s = getSelection();
+      if (s.rangeCount && d.contains(s.anchorNode)) n = s.anchorNode;
+      else if (state.lastRange && d.contains(state.lastRange.startContainer)) n = state.lastRange.startContainer;
+    }
+    if (!n) n = $('.content p, .content li', d);
+    if (!n) return null;
+    if (n.nodeType === 3) n = n.parentElement;
+    const p = n.closest('p, li');
+    return p && d.contains(p) ? { o, p, node: n } : null;
+  }
+
+  function tfFillStyleSelect(sel) {
+    const names = Object.keys(tfStyles());
+    const sig = names.join('\u0001');
+    if (sel.dataset.sig === sig) return;
+    sel.dataset.sig = sig;
+    const st = tfStyles();
+    sel.innerHTML = '<option value="">Formatvorlage …</option>' +
+      `<optgroup label="Formatvorlagen">${names.map((n) => `<option value="${escHtml(n)}">${escHtml(n)}${st[n].type === 'char' ? ' (Zeichen)' : ''}</option>`).join('')}</optgroup>` +
+      '<optgroup label="Verwalten"><option data-act="new">Neue Formatvorlage aus Markierung …</option><option data-act="edit">Formatvorlage ändern …</option>' +
+      '<option data-act="del">Formatvorlage löschen …</option><option data-act="import">Formatvorlagen importieren …</option></optgroup>';
+  }
+
+  function tfSync() {
+    const sel = $('#tf-style');
+    if (!sel || !state.doc) return;
+    tfFillStyleSelect(sel);
+    const cp = tfCurrentPara();
+    let name = '';
+    if (cp) {
+      const cs = cp.node.closest('[data-cstyle]');
+      name = cs && cp.p.contains(cs) ? cs.dataset.cstyle : (cp.p.dataset.style || '');
+    }
+    sel.value = name && tfStyles()[name] ? name : '';
+    sel.title = 'Formatvorlage' + (name ? ': ' + name : '') + ' – auswählen, um sie auf den markierten Absatz anzuwenden';
+    const mb = $('[data-cmd="tf-marks"]');
+    if (mb) mb.classList.toggle('on', !!state.tfMarks);
+  }
+
+  function tfApplyStyle(name) {
+    const s = tfStyles()[name];
+    const o = tfTextObj();
+    if (!s) return;
+    if (!o) { status('Bitte zuerst Text markieren oder ein Textfeld auswählen.'); return; }
+    if (state.editing) tfRestoreRange(tfSavedRange());
+    if (s.type === 'char' && state.editing === o.id && getSelection().isCollapsed) { status('Bitte zuerst den Text markieren, der die Zeichenformatvorlage bekommen soll.'); return; }
+    withText((c) => {
+      if (s.type === 'char') {
+        const sel = getSelection();
+        if (sel.rangeCount) styleTextRange(c, sel.getRangeAt(0), (e) => tfApplyCharStyle(e, s, name));
+      } else {
+        for (const p of selectedParas(c)) tfApplyParaStyle(p, s, name);
+      }
+    });
+    collectFonts();
+    updateRibbonState();
+    status(`Formatvorlage „${name}“ angewendet.`);
+  }
+
+  // Current values of a paragraph as a style (for "Neue Formatvorlage aus Markierung").
+  function tfReadStyle(p, x) {
+    const cs = getComputedStyle(x), pcs = getComputedStyle(p);
+    const ch = tfReadChar(x, p);
+    const align = pcs.textAlign === 'start' || pcs.textAlign === '-webkit-auto' ? 'left' : pcs.textAlign;
+    const lh = p.style.lineHeight && /^[0-9.]+$/.test(p.style.lineHeight) ? +p.style.lineHeight : null;
+    return {
+      type: 'para', font: tfFirstFamily(cs.fontFamily), size: ch.size, bold: ch.bold, italic: ch.italic, underline: ch.ul !== 'none',
+      color: ch.color, caps: ch.caps, align: ['left', 'center', 'right', 'justify'].includes(align) ? align : 'left', lineHeight: lh,
+      spaceBefore: tfPt(parseFloat(pcs.paddingTop) || 0), spaceAfter: tfPt(parseFloat(pcs.marginBottom) || 0),
+      indentLeft: tfPt(parseFloat(pcs.marginLeft) || 0), indentRight: tfPt(parseFloat(pcs.marginRight) || 0), indentFirst: tfPt(parseFloat(pcs.textIndent) || 0),
+    };
+  }
+
+  const tfCm = (pt) => Math.round((pt || 0) / 72 * 2.54 * 100) / 100;
+
+  function tfStyleFields(s) {
+    const num = (id, label, val, step) => `<label>${label} <input id="${id}" type="number" step="${step}" value="${val}"></label>`;
+    return `
+      <h3>Zeichen</h3>
+      <div class="fmt-row"><label>Schriftart <select id="tf-s-font">${tfFontOptions(s.font)}</select></label></div>
+      <div class="fmt-row">${num('tf-s-size', 'Größe (pt)', s.size || 11, '0.5')}<label>Farbe <input id="tf-s-color" type="color" value="${toHex(s.color, '#000000')}"></label></div>
+      <div class="fmt-row radios">
+        <label class="check"><input type="checkbox" id="tf-s-bold"${s.bold ? ' checked' : ''}> Fett</label>
+        <label class="check"><input type="checkbox" id="tf-s-italic"${s.italic ? ' checked' : ''}> Kursiv</label>
+        <label class="check"><input type="checkbox" id="tf-s-ul"${s.underline ? ' checked' : ''}> Unterstrichen</label>
+        <label>Schreibweise <select id="tf-s-caps" style="width:130px"><option value="">normal</option><option value="small">Kapitälchen</option><option value="all">Großbuchstaben</option></select></label>
+      </div>
+      <div class="tf-para-fields">
+      <h3>Absatz</h3>
+      <div class="fmt-row"><label>Ausrichtung <select id="tf-s-align"><option value="left">Links</option><option value="center">Zentriert</option><option value="right">Rechts</option><option value="justify">Blocksatz</option></select></label></div>
+      <div class="fmt-row"><label>Zeilenabstand <select id="tf-s-lh"><option value="">Standard</option><option value="1">1,0</option><option value="1.15">1,15</option><option value="1.5">1,5</option><option value="2">2,0</option><option value="2.5">2,5</option><option value="3">3,0</option></select></label></div>
+      <div class="fmt-row">${num('tf-s-before', 'Abstand vor (pt)', s.spaceBefore || 0, '1')}${num('tf-s-after', 'Abstand nach (pt)', s.spaceAfter || 0, '1')}</div>
+      <div class="fmt-row">${num('tf-s-il', 'Einzug links (cm)', tfCm(s.indentLeft), '0.1')}${num('tf-s-ir', 'rechts (cm)', tfCm(s.indentRight), '0.1')}</div>
+      <div class="fmt-row">${num('tf-s-if', 'Erste Zeile (cm)', tfCm(s.indentFirst), '0.1')}<span style="flex:1"></span></div>
+      </div>`;
+  }
+
+  function tfStyleFieldsInit(s) {
+    $('#tf-s-font').value = s.font || 'Calibri';
+    $('#tf-s-caps').value = s.caps || '';
+    $('#tf-s-align').value = s.align || 'left';
+    const lh = $('#tf-s-lh');
+    const lv = s.lineHeight ? String(s.lineHeight) : '';
+    if (lv && ![...lh.options].some((op) => op.value === lv)) lh.add(new Option(lv.replace('.', ','), lv));
+    lh.value = lv;
+    const pf = $('.tf-para-fields');
+    if (pf) pf.hidden = s.type === 'char';
+  }
+
+  function tfStyleFieldsRead(type) {
+    const cmPt = (id) => Math.round((+$(id).value || 0) / 2.54 * 72 * 100) / 100;
+    const s = {
+      type, font: $('#tf-s-font').value, size: Math.max(1, +$('#tf-s-size').value || 11), bold: $('#tf-s-bold').checked, italic: $('#tf-s-italic').checked,
+      underline: $('#tf-s-ul').checked, color: $('#tf-s-color').value, caps: $('#tf-s-caps').value,
+    };
+    if (type !== 'char') {
+      Object.assign(s, {
+        align: $('#tf-s-align').value, lineHeight: $('#tf-s-lh').value ? +$('#tf-s-lh').value : null,
+        spaceBefore: +$('#tf-s-before').value || 0, spaceAfter: +$('#tf-s-after').value || 0,
+        indentLeft: cmPt('#tf-s-il'), indentRight: cmPt('#tf-s-ir'), indentFirst: cmPt('#tf-s-if'),
+      });
+    }
+    return s;
+  }
+
+  // Run fn(root) for the content of every text box and table cell; fn
+  // returns true when it changed something.
+  function tfEachText(fn) {
+    let n = 0;
+    const doHtml = (html) => { const t = parseHtml(html); if (fn(t.content)) { n++; return t.innerHTML; } return html; };
+    for (const pg of allPages().concat(state.doc.masters || [])) {
+      for (const o of pg.objects || []) {
+        if (o.type === 'text' && o.html) o.html = doHtml(o.html);
+        else if (o.type === 'table' && Array.isArray(o.cells)) for (const row of o.cells) for (const c of row || []) if (c && c.html) c.html = doHtml(c.html);
+      }
+    }
+    return n;
+  }
+
+  // Re-apply (changed parts of) a style everywhere it is used; also renames.
+  function tfRestyleDoc(oldName, newName, s, keys) {
+    return tfEachText((root) => {
+      let ch = false;
+      for (const p of root.querySelectorAll('[data-style]')) if (p.dataset.style === oldName) { tfApplyParaStyle(p, s, newName, keys); ch = true; }
+      for (const x of root.querySelectorAll('[data-cstyle]')) if (x.dataset.cstyle === oldName) { tfApplyCharStyle(x, s, newName, keys); ch = true; }
+      return ch;
+    });
+  }
+
+  async function tfNewStyle() {
+    const cp = tfCurrentPara();
+    if (!cp) { status('Bitte zuerst in einen Absatz klicken oder ein Textfeld auswählen.'); return; }
+    const range = tfSavedRange();
+    const tn = tfFirstTextNode(cp.p, range && range.intersectsNode(cp.p) ? range : null);
+    const base = tfReadStyle(cp.p, tn ? tn.parentElement : cp.p);
+    const styles = tfStyles();
+    let n = 1;
+    while (styles['Formatvorlage ' + n]) n++;
+    let type = 'para';
+    const r = await dialog('Neue Formatvorlage aus Markierung', `<div class="fmt tf-style-dlg">
+      <div class="fmt-row"><label>Name <input id="tf-s-name" type="text" value="Formatvorlage ${n}"></label></div>
+      <div class="fmt-row"><label>Art <select id="tf-s-type"><option value="para">Absatz</option><option value="char">Zeichen</option></select></label></div>
+      ${tfStyleFields(base)}
+      <div class="hint">Absatzformatvorlagen gelten für ganze Absätze, Zeichenformatvorlagen nur für den markierten Text.</div></div>`, ['OK', 'Abbrechen'], () => {
+      tfStyleFieldsInit(base);
+      $('#tf-s-type').addEventListener('change', (e) => { type = e.target.value; $('.tf-para-fields').hidden = type === 'char'; });
+    });
+    if (r !== 0) { tfRestoreRange(range); return; }
+    const name = $('#tf-s-name').value.trim();
+    if (!name) { status('Bitte einen Namen eingeben.'); return; }
+    if (styles[name]) { status(`Die Formatvorlage „${name}“ gibt es schon. Zum Ändern „Formatvorlage ändern …“ verwenden.`); return; }
+    const s = tfStyleFieldsRead(type);
+    checkpoint();
+    tfOwnStyles()[name] = s;
+    tfRestoreRange(range);
+    tfApplyStyle(name);
+    status(`Formatvorlage „${name}“ angelegt.`);
+  }
+
+  function tfStylePickHtml(id, cur) {
+    return `<select id="${id}">${Object.keys(tfStyles()).map((n) => `<option value="${escHtml(n)}"${n === cur ? ' selected' : ''}>${escHtml(n)}</option>`).join('')}</select>`;
+  }
+
+  async function tfEditStyle() {
+    if (state.editing) finishEditing();
+    const cp = tfCurrentPara();
+    const names = Object.keys(tfStyles());
+    if (!names.length) { status('Es gibt keine Formatvorlagen.'); return; }
+    let cur = (cp && cp.p.dataset.style && tfStyles()[cp.p.dataset.style]) ? cp.p.dataset.style : names[0];
+    const r = await dialog('Formatvorlage ändern', `<div class="fmt tf-style-dlg">
+      <div class="fmt-row"><label>Formatvorlage ${tfStylePickHtml('tf-s-pick', cur)}</label></div>
+      <div class="fmt-row"><label>Name <input id="tf-s-name" type="text"></label></div>
+      <div id="tf-s-fields"></div>
+      <div class="hint">Alle Absätze und Textstellen mit dieser Formatvorlage werden angepasst.</div></div>`, ['OK', 'Abbrechen'], () => {
+      const load = () => {
+        cur = $('#tf-s-pick').value;
+        const s = tfStyles()[cur];
+        $('#tf-s-name').value = cur;
+        $('#tf-s-fields').innerHTML = tfStyleFields(s);
+        tfStyleFieldsInit(s);
+      };
+      $('#tf-s-pick').addEventListener('change', load);
+      load();
+    });
+    if (r !== 0) return;
+    const old = tfStyles()[cur];
+    const s = tfStyleFieldsRead(old.type || 'para');
+    const name = $('#tf-s-name').value.trim() || cur;
+    if (name !== cur && tfStyles()[name]) { status(`Die Formatvorlage „${name}“ gibt es schon.`); return; }
+    const keys = TF_CHAR_KEYS.concat(TF_PARA_KEYS).filter((k) => JSON.stringify(old[k] === undefined ? null : old[k]) !== JSON.stringify(s[k] === undefined ? null : s[k]));
+    if (!keys.length && name === cur) return;
+    checkpoint();
+    const styles = tfOwnStyles();
+    const out = {};
+    for (const [k, v] of Object.entries(styles)) { if (k === cur) out[name] = s; else out[k] = v; }
+    state.doc.styles = out;
+    const n = tfRestyleDoc(cur, name, s, keys);
+    renderCanvas(); renderThumbs(); collectFonts();
+    status(`Formatvorlage „${name}“ geändert` + (n ? ` (${n} Textfeld${n === 1 ? '' : 'er'} angepasst).` : '.'));
+  }
+
+  async function tfDeleteStyle() {
+    if (state.editing) finishEditing();
+    const names = Object.keys(tfStyles());
+    if (!names.length) { status('Es gibt keine Formatvorlagen.'); return; }
+    const cp = tfCurrentPara();
+    const cur = cp && cp.p.dataset.style && tfStyles()[cp.p.dataset.style] ? cp.p.dataset.style : names[0];
+    const r = await dialog('Formatvorlage löschen', `<label>Formatvorlage ${tfStylePickHtml('tf-s-pick', cur)}</label>
+      <div class="hint">Der Text behält sein Aussehen, verliert aber die Zuordnung zur Formatvorlage.</div>`, ['Löschen', 'Abbrechen']);
+    if (r !== 0) return;
+    const name = $('#tf-s-pick').value;
+    checkpoint();
+    delete tfOwnStyles()[name];
+    tfEachText((root) => {
+      let ch = false;
+      for (const p of root.querySelectorAll('[data-style]')) if (p.dataset.style === name) { p.removeAttribute('data-style'); ch = true; }
+      for (const x of root.querySelectorAll('[data-cstyle]')) if (x.dataset.cstyle === name) { x.removeAttribute('data-cstyle'); ch = true; }
+      return ch;
+    });
+    renderCanvas(); renderThumbs();
+    status(`Formatvorlage „${name}“ gelöscht.`);
+  }
+
+  function tfPickFile(accept) {
+    return new Promise((resolve) => {
+      let inp = $('#tf-file-input');
+      if (!inp) { inp = el('input', null, document.body); inp.type = 'file'; inp.id = 'tf-file-input'; inp.hidden = true; }
+      inp.accept = accept;
+      inp.value = '';
+      inp.onchange = () => { const f = inp.files[0]; inp.value = ''; resolve(f || null); };
+      inp.click();
+    });
+  }
+
+  async function tfImportStyles() {
+    const f = await tfPickFile('.pbe,.json');
+    if (!f) return;
+    let data;
+    try { data = JSON.parse(await f.text()); } catch (e) { status('Die Datei konnte nicht gelesen werden.'); return; }
+    const src = data && !Array.isArray(data) ? data.styles : null;
+    const list = src && typeof src === 'object' ? Object.entries(src).filter(([n, s]) => n && s && typeof s === 'object') : [];
+    if (!list.length) { status(`„${f.name}“ enthält keine Formatvorlagen.`); return; }
+    if (state.editing) finishEditing();
+    checkpoint();
+    const styles = tfOwnStyles();
+    let changedDoc = 0;
+    for (const [n, s0] of list) {
+      const s = tfClone(s0);
+      if (s.type !== 'char') s.type = 'para';
+      const old = styles[n];
+      styles[n] = s;
+      if (old) changedDoc += tfRestyleDoc(n, n, s);
+    }
+    if (changedDoc) { renderCanvas(); renderThumbs(); } else updateRibbonState();
+    collectFonts();
+    status(`${list.length} Formatvorlage${list.length === 1 ? '' : 'n'} aus „${f.name}“ importiert.`);
+  }
+
+  function tfStyleAction(act) {
+    if (act === 'new') tfNewStyle();
+    else if (act === 'edit') tfEditStyle();
+    else if (act === 'del') tfDeleteStyle();
+    else if (act === 'import') tfImportStyles();
+  }
+
+  // ---- formatting marks (screen only) ----
+  // Drawn into an overlay inside each text box; the stored text never changes.
+
+  let tfMarksTimer = 0;
+  function tfMarksSchedule() {
+    if (!state.tfMarks) return;
+    clearTimeout(tfMarksTimer);
+    tfMarksTimer = setTimeout(tfDrawMarks, 60);
+  }
+
+  function tfDrawMarks() {
+    const page = $('#current-page');
+    if (!page) return;
+    for (const old of $$('.tf-marks', page)) old.remove();
+    if (!state.tfMarks) return;
+    const z = state.zoom || 1;
+    let budget = 30000;
+    for (const d of $$('.obj', page)) {
+      const o = findObj(d.dataset.id);
+      if (!o || (o.type !== 'text' && o.type !== 'table') || objAngle(o) || d.classList.contains('wordart-svg')) continue;
+      const base = d.getBoundingClientRect();
+      const out = [];
+      const mark = (cls, ch, x, y, h) => {
+        if (!h) return;
+        out.push(`<i class="${cls}" style="left:${((x - base.left) / z).toFixed(1)}px;top:${((y - base.top) / z).toFixed(1)}px;height:${(h / z).toFixed(1)}px;line-height:${(h / z).toFixed(1)}px;font-size:${(h / z * 0.7).toFixed(1)}px">${ch}</i>`);
+      };
+      const r = document.createRange();
+      for (const c of $$('.content', d)) {
+        const w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+        let n;
+        while ((n = w.nextNode()) && budget > 0) {
+          if (!n.parentElement || n.parentElement.closest('.flow-sp, .list-marker, .field, .tab')) continue;
+          const re = /[  ]/g;
+          let m;
+          while ((m = re.exec(n.data)) && budget > 0) {
+            r.setStart(n, m.index); r.setEnd(n, m.index + 1);
+            const rc = r.getClientRects()[0];
+            if (rc) { const nb = m[0] !== ' '; mark(nb ? 'sp nb' : 'sp', nb ? '°' : '·', rc.left + rc.width / 2, rc.top, rc.height); budget--; }
+          }
+        }
+        for (const t of $$('.tab', c)) {
+          const rc = t.getBoundingClientRect();
+          if (rc.height) mark('tb', '→', rc.left + Math.max(rc.width, 8) / 2, rc.top, rc.height);
+        }
+        for (const p of $$('p, li', c)) {
+          if (p.hasAttribute('data-split') || p.closest('.flow-sp')) continue;
+          let rc = null;
+          const tw = document.createTreeWalker(p, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+          let last = null, x;
+          while ((x = tw.nextNode())) {
+            if (x.nodeType === 3 ? (x.data.length && !tfSkipText(x)) : x.tagName === 'BR' || x.tagName === 'IMG' || x.classList.contains('field')) last = x;
+          }
+          if (last && last.nodeType === 3) { r.setStart(last, last.data.length - 1); r.setEnd(last, last.data.length); const l = r.getClientRects(); rc = l[l.length - 1]; if (rc) rc = { left: rc.right, top: rc.top, height: rc.height }; } else if (last) {
+            const b = last.getBoundingClientRect();
+            if (b.height) rc = { left: last.tagName === 'BR' ? b.left : b.right, top: b.top, height: b.height };
+          }
+          if (!rc) { const b = p.getClientRects()[0]; if (b) rc = { left: b.left + (parseFloat(getComputedStyle(p).textIndent) || 0) * z, top: b.top, height: Math.min(b.height, parseFloat(getComputedStyle(p).fontSize) * 1.2 * z) }; }
+          if (rc) mark('pm', '¶', rc.left + 1, rc.top, rc.height);
+        }
+      }
+      if (out.length) { const box = el('div', 'tf-marks', d); box.innerHTML = out.join(''); }
+    }
+  }
+
+  function tfIsOwnMutation(m) {
+    const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+    if (t && t.closest('.tf-marks')) return true;
+    if (m.type !== 'childList') return false;
+    const nodes = [...m.addedNodes, ...m.removedNodes];
+    return nodes.length > 0 && nodes.every((x) => x.nodeType === 1 && x.classList.contains('tf-marks'));
+  }
+
+  function tfToggleMarks(on) {
+    state.tfMarks = on === undefined ? !state.tfMarks : !!on;
+    try { localStorage.setItem('publitor.showMarks', state.tfMarks ? '1' : ''); } catch (_) { /* ignore */ }
+    document.body.classList.toggle('tf-show-marks', state.tfMarks);
+    tfDrawMarks();
+    tfSync();
+  }
+
+  // ---- plain text, text files ----
+
+  function tfDecode(buf) {
+    const b = new Uint8Array(buf);
+    if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(buf);
+    if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(buf);
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^﻿/, ''); } catch (_) { return new TextDecoder('windows-1252').decode(buf); }
+  }
+
+  // Raw tab characters (typed in as text) become tab spans in the run's format.
+  function tfTabsToSpans(c) {
+    const s = getSelection();
+    let mk = null;
+    if (s.rangeCount && c.contains(s.getRangeAt(0).endContainer)) {
+      const r = s.getRangeAt(0).cloneRange(); r.collapse(false);
+      mk = el('span'); r.insertNode(mk);
+    }
+    const w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+    const list = [];
+    let n;
+    while ((n = w.nextNode())) if (n.data.includes('\t') && !n.parentElement.closest('.tab')) list.push(n);
+    for (let t of list) {
+      let i;
+      while ((i = t.data.indexOf('\t')) >= 0) {
+        if (i > 0) t = t.splitText(i);
+        const rest = t.data.length > 1 ? t.splitText(1) : null;
+        const sp = el('span', 'tab'); t.replaceWith(sp); sp.appendChild(t);
+        if (!rest) break;
+        t = rest;
+      }
+    }
+    if (mk) {
+      const r = document.createRange(); r.setStartAfter(mk); r.collapse(true);
+      mk.remove();
+      s.removeAllRanges(); s.addRange(r);
+    }
+  }
+
+  // Insert text at the caret of the box being edited; it takes on the format there.
+  function tfInsertPlain(text) {
+    const c = tfEditContent();
+    if (!c) return false;
+    const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
+    if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+    if (lines.length > 400) {
+      const s = getSelection();
+      const at = s.rangeCount ? s.anchorNode : c;
+      const cs = getComputedStyle(at.nodeType === 3 ? at.parentElement : at);
+      const span = `<span style="font-family:'${tfFirstFamily(cs.fontFamily)}';font-size:${tfPt(parseFloat(cs.fontSize))}pt;color:${toHex(cs.color, '#000000')}">`;
+      document.execCommand('insertHTML', false, lines.map((l) => `<p>${span}${l ? escHtml(l).replace(/\t/g, '<span class="tab">\t</span>') : '<br>'}</span></p>`).join(''));
+    } else {
+      lines.forEach((l, i) => {
+        if (i) document.execCommand('insertParagraph');
+        if (l) document.execCommand('insertText', false, l);
+      });
+      tfTabsToSpans(c);
+    }
+    const d = c.closest('.obj');
+    if (d) layoutTabs(d);
+    return true;
+  }
+
+  async function tfPastePlain(text) {
+    if (text === undefined) {
+      const range = tfSavedRange();
+      try { text = await navigator.clipboard.readText(); } catch (_) { text = null; }
+      if (text === null) { status('Die Zwischenablage konnte nicht gelesen werden. Bitte Strg+Umschalt+V verwenden.'); return; }
+      tfRestoreRange(range);
+    }
+    if (!text) { status('Die Zwischenablage enthält keinen Text.'); return; }
+    if (state.editing && tfEditContent()) { tfRestoreRange(tfSavedRange()); tfInsertPlain(text); return; }
+    pasteTextBox(text);
+  }
+
+  async function tfInsertTextFile() {
+    const o = tfTextObj();
+    const range = state.editing ? tfSavedRange() : null;
+    const f = await tfPickFile('.txt,.text,.csv,.md,text/plain');
+    if (!f) return;
+    let text;
+    try { text = tfDecode(await f.arrayBuffer()); } catch (e) { status('Die Datei konnte nicht gelesen werden.'); return; }
+    if (!text.trim()) { status(`„${f.name}“ ist leer.`); return; }
+    if (o && o.type === 'text') {
+      if (state.editing === o.id) tfRestoreRange(range);
+      else {
+        startEditing(o);
+        const c = tfEditContent();
+        if (!c) return;
+        const r = document.createRange(); r.selectNodeContents(c); r.collapse(false);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+        if (c.textContent.trim()) document.execCommand('insertParagraph');
+      }
+      tfInsertPlain(text);
+      status(`Text aus „${f.name}“ eingefügt.`);
+      return;
+    }
+    if (state.editing) finishEditing();
+    pasteTextBox(text);
+    status(`Text aus „${f.name}“ als neues Textfeld eingefügt.`);
+  }
+
+  // ---- hyperlinks ----
+
+  function tfLinkAt(range) {
+    const c = tfEditContent();
+    if (!c) return null;
+    if (state.tfCtxLink && state.tfCtxLink.isConnected && c.contains(state.tfCtxLink) && Date.now() - (state.tfCtxTime || 0) < 60000) return state.tfCtxLink;
+    if (!range) return null;
+    const n = range.startContainer.nodeType === 3 ? range.startContainer.parentElement : range.startContainer;
+    const a = n && n.closest('a[href]');
+    return a && c.contains(a) ? a : null;
+  }
+
+  function tfLinkHref(kind, addr, subject) {
+    addr = addr.trim();
+    if (kind === 'mail') {
+      addr = addr.replace(/^mailto:/i, '');
+      return 'mailto:' + addr + (subject ? '?subject=' + encodeURIComponent(subject) : '');
+    }
+    if (/^[a-z][a-z0-9+.-]*:/i.test(addr)) return addr;
+    if (/^[^\s/@]+@[^\s/@]+\.[a-z]{2,}$/i.test(addr)) return 'mailto:' + addr;
+    return 'https://' + addr.replace(/^\/+/, '');
+  }
+
+  // New links get the usual link colour (their text loses its own colour).
+  function tfStyleNewLinks(c, before) {
+    for (const a of $$('a[href]', c)) {
+      if (before.has(a)) continue;
+      for (const x of $$('*', a)) x.style.color = '';
+      a.style.color = '#0563c1';
+    }
+  }
+
+  async function tfLinkDialog() {
+    const o = tfTextObj();
+    if (!o) { status('Bitte zuerst Text markieren oder in ein Textfeld klicken.'); return; }
+    const editing = state.editing === o.id;
+    const range = editing ? tfSavedRange() : null;
+    const a = editing ? tfLinkAt(range) : null;
+    state.tfCtxLink = null;
+    const selText = a ? a.textContent : range && !range.collapsed ? range.toString() : '';
+    const href = a ? a.getAttribute('href') || '' : '';
+    const mail = /^mailto:/i.test(href);
+    const mAddr = mail ? decodeURIComponent(href.slice(7).split('?')[0]) : '';
+    const mSubj = mail && /[?&]subject=([^&]*)/i.test(href) ? decodeURIComponent(/[?&]subject=([^&]*)/i.exec(href)[1]) : '';
+    const multi = range && !a && /\n/.test(selText.trim());
+    const r = await dialog(a ? 'Link bearbeiten' : 'Link einfügen', `<div class="fmt tf-link-dlg">
+      <div class="fmt-row radios"><label class="check"><input type="radio" name="tf-l-kind" value="web"${mail ? '' : ' checked'}> Webseite</label><label class="check"><input type="radio" name="tf-l-kind" value="mail"${mail ? ' checked' : ''}> E-Mail-Adresse</label></div>
+      <label>Anzuzeigender Text <input id="tf-l-text" type="text"${editing && !multi ? '' : ' disabled'}></label>
+      <label><span id="tf-l-addr-lbl">Adresse</span> <input id="tf-l-addr" type="text" spellcheck="false"></label>
+      <label id="tf-l-subj-row">Betreff <input id="tf-l-subj" type="text"></label>
+      <div class="hint">${editing ? 'Der Link gilt für den markierten Text.' : 'Der Link gilt für den ganzen Text des Textfelds.'} Im PDF bleibt er anklickbar.</div></div>`,
+    a ? ['OK', 'Link entfernen', 'Abbrechen'] : ['OK', 'Abbrechen'], () => {
+      $('#tf-l-text').value = editing && !multi ? selText : '(markierter Text)';
+      $('#tf-l-addr').value = mail ? mAddr : href;
+      $('#tf-l-subj').value = mSubj;
+      const upd = () => {
+        const m = $('input[name="tf-l-kind"]:checked').value === 'mail';
+        $('#tf-l-subj-row').style.display = m ? '' : 'none';
+        $('#tf-l-addr-lbl').textContent = m ? 'E-Mail-Adresse' : 'Adresse';
+        $('#tf-l-addr').placeholder = m ? 'name@beispiel.de' : 'https://www.beispiel.de';
+      };
+      $$('input[name="tf-l-kind"]').forEach((x) => x.addEventListener('change', upd));
+      upd();
+      setTimeout(() => { const f = $('#tf-l-addr'); if (f && (!editing || selText)) f.focus(); }, 0);
+    });
+    if (a && r === 1) { tfRestoreRange(range); tfUnwrapLinks([a]); return; }
+    if (r !== 0) { if (editing) tfRestoreRange(range); return; }
+    const kind = $('input[name="tf-l-kind"]:checked').value;
+    const addr = $('#tf-l-addr').value.trim();
+    if (!addr) { if (editing) tfRestoreRange(range); status('Keine Adresse angegeben.'); return; }
+    const url = tfLinkHref(kind, addr, kind === 'mail' ? $('#tf-l-subj').value.trim() : '');
+    const text = $('#tf-l-text').value;
+    if (!editing) {
+      withText((c) => { const before = new Set($$('a[href]', c)); document.execCommand('createLink', false, url); tfStyleNewLinks(c, before); });
+      status('Link gesetzt: ' + url);
+      return;
+    }
+    tfRestoreRange(range);
+    const c = tfEditContent();
+    const before = new Set($$('a[href]', c));
+    if (a) {
+      a.setAttribute('href', url);
+      if (text && text !== selText) a.textContent = text;
+    } else if (range && !range.collapsed && (multi || !text || text === selText)) {
+      document.execCommand('createLink', false, url);
+    } else {
+      const shown = text || (kind === 'mail' ? addr.replace(/^mailto:/i, '') : addr);
+      document.execCommand('insertHTML', false, `<a href="${escHtml(url)}">${escHtml(shown)}</a>`);
+    }
+    tfStyleNewLinks(c, before);
+    status('Link gesetzt: ' + url);
+  }
+
+  function tfUnwrapLinks(list) {
+    for (const a of list) if (a.isConnected) tfUnwrap(a);
+  }
+
+  function tfUnlink() {
+    const o = tfTextObj();
+    if (!o) return;
+    if (state.editing === o.id) {
+      const range = tfSavedRange();
+      const a = tfLinkAt(range);
+      state.tfCtxLink = null;
+      tfRestoreRange(range);
+      if (a) { tfUnwrapLinks([a]); status('Link entfernt.'); return; }
+      const c = tfEditContent();
+      const hit = range ? $$('a[href]', c).filter((x) => range.intersectsNode(x)) : [];
+      if (!hit.length) { status('Hier ist kein Link.'); return; }
+      tfUnwrapLinks(hit);
+      status('Link entfernt.');
+      return;
+    }
+    let n = 0;
+    withText((c) => { const l = $$('a[href]', c); n += l.length; tfUnwrapLinks(l); });
+    status(n ? 'Links entfernt.' : 'Das Textfeld enthält keine Links.');
+  }
+
+  function tfEditMenuItems() {
+    const a = tfLinkAt(tfSavedRange());
+    return [
+      '-',
+      { label: 'Schriftart …', run: tfFontDialog },
+      { label: a ? 'Link bearbeiten …' : 'Link einfügen …', key: 'Strg+K', run: tfLinkDialog },
+      a && { label: 'Link entfernen', run: tfUnlink },
+      { label: 'Nur Text einfügen', key: 'Strg+Umschalt+V', run: () => tfPastePlain() },
+    ];
+  }
+
+  // ---- document properties ----
+
+  const TF_META = [['title', 'Titel'], ['author', 'Autor'], ['subject', 'Thema'], ['keywords', 'Stichwörter'], ['comments', 'Kommentar']];
+
+  async function tfDocProps() {
+    hideBackstage();
+    if (!state.doc) return;
+    const m = state.doc.meta || {};
+    const r = await dialog('Dokumenteigenschaften', `<div class="tf-props">${TF_META.map(([k, l]) => k === 'comments'
+      ? `<label>${l} <textarea id="tf-m-${k}" rows="3"></textarea></label>` : `<label>${l} <input id="tf-m-${k}" type="text"></label>`).join('')}
+      <div class="hint">Der Titel wird beim Speichern als PDF als Dokumenttitel übernommen.</div></div>`, ['OK', 'Abbrechen'], () => {
+      for (const [k] of TF_META) $('#tf-m-' + k).value = m[k] || '';
+    });
+    if (r !== 0) return;
+    const meta = {};
+    for (const [k] of TF_META) { const v = $('#tf-m-' + k).value.trim(); if (v) meta[k] = v; }
+    if (JSON.stringify(meta) === JSON.stringify(state.doc.meta || {})) return;
+    checkpoint();
+    if (Object.keys(meta).length) state.doc.meta = meta; else delete state.doc.meta;
+    status('Dokumenteigenschaften gespeichert.');
+  }
+
+  // document.title becomes the PDF's title while printing; returns the undo.
+  function tfPrintTitle() {
+    const t = document.title;
+    const m = state.doc && state.doc.meta;
+    document.title = (m && m.title) || state.name.replace(/\.pbe$/i, '');
+    return () => { document.title = t; };
+  }
+
+  function initTextFormatting() {
+    Object.assign(commands, {
+      'tf-font-dialog': tfFontDialog,
+      'tf-marks': () => tfToggleMarks(),
+      'tf-paste-plain': () => tfPastePlain(),
+      'tf-textfile': tfInsertTextFile,
+      'tf-link': tfLinkDialog,
+      'tf-unlink': tfUnlink,
+      'tf-doc-props': tfDocProps,
+      'tf-style-new': tfNewStyle,
+      'tf-style-edit': tfEditStyle,
+    });
+    SHORTCUTS.splice(SHORTCUTS.length - 2, 0, ['Strg+K', 'Link einfügen'], ['Strg+Umschalt+V', 'Nur Text einfügen (ohne Formatierung)']);
+    const sel = $('#tf-style');
+    if (sel) {
+      sel.addEventListener('change', () => {
+        const opt = sel.selectedOptions[0];
+        const v = sel.value;
+        const act = opt && opt.dataset.act;
+        tfSync();
+        if (act) tfStyleAction(act); else if (v) tfApplyStyle(v);
+      });
+    }
+    window.addEventListener('keydown', (e) => {
+      if (!$('#dialog-backdrop').hidden || !state.doc) return;
+      const ctrl = e.ctrlKey || e.metaKey;
+      const k = e.key.toLowerCase();
+      if (ctrl && !e.shiftKey && !e.altKey && k === 'k' && !(e.target.closest && e.target.closest('input, select, textarea'))) {
+        e.preventDefault(); e.stopPropagation(); tfLinkDialog(); return;
+      }
+      if (!/^(Control|Shift|Alt|Meta)$/.test(e.key)) state.tfCtxLink = null;
+      if (ctrl && e.shiftKey && k === 'v' && state.editing) state.tfPlainPaste = Date.now();
+    }, true);
+    document.addEventListener('paste', (e) => {
+      if (!state.tfPlainPaste || Date.now() - state.tfPlainPaste > 1500 || !state.editing) return;
+      state.tfPlainPaste = 0;
+      e.preventDefault(); e.stopImmediatePropagation();
+      tfInsertPlain(e.clipboardData ? e.clipboardData.getData('text/plain') : '');
+    }, true);
+    // Links in the layout never navigate; Strg+Klick shows the address.
+    const noNav = (e) => {
+      const a = e.target.closest && e.target.closest('a[href]');
+      if (!a || !a.closest('#canvas-wrap, #thumbs, #print-root')) return;
+      e.preventDefault();
+      if (e.type === 'click' && (e.ctrlKey || e.metaKey)) status('Link: ' + a.getAttribute('href'));
+    };
+    document.addEventListener('click', noNav, true);
+    document.addEventListener('auxclick', noNav, true);
+    document.addEventListener('mousedown', (ev) => { if (ev.button === 0 && !(ev.target.closest && ev.target.closest('#ctx-menu'))) state.tfCtxLink = null; }, true);
+    $('#canvas-wrap').addEventListener('contextmenu', (ev) => {
+      state.tfCtxLink = ev.target.closest && ev.target.closest('a[href]');
+      state.tfCtxTime = Date.now();
+    }, true);
+    if (api && api.onRunCommand) api.onRunCommand((c) => {
+      if (typeof c !== 'string') return;
+      if (c.startsWith('tf-paste-plain:')) { tfPastePlain(c.slice(15)); return; }
+      if (TF_MENU_CMDS.includes(c)) commands[c]();
+    });
+    // formatting marks follow every change of the page
+    const mo = new MutationObserver((list) => {
+      if (state.tfMarks && !list.every(tfIsOwnMutation)) tfMarksSchedule();
+    });
+    mo.observe($('#canvas'), { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['style'] });
+    if (document.fonts) document.fonts.addEventListener('loadingdone', tfMarksSchedule);
+    let on = false;
+    try { on = localStorage.getItem('publitor.showMarks') === '1'; } catch (_) { /* ignore */ }
+    if (on) tfToggleMarks(true);
+  }
+  // ---------- end of text formatting ----------
+
   // ---------- wiring ----------
 
   function init() {
@@ -5971,6 +7081,7 @@
     initGroupsTables();
     initEffects();
     initTextFlow();
+    initTextFormatting();
 
     window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();

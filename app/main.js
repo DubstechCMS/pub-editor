@@ -1,6 +1,6 @@
 // Publitor main process: window, file dialogs, .pub import via pub2json,
 // PDF export and printing.
-const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -94,14 +94,21 @@ function createWindow() {
       if (!items.length) items.push({ label: 'Keine Vorschläge', enabled: false });
       items.push({ type: 'separator' }, { label: 'Zum Wörterbuch hinzufügen', click: () => win.webContents.session.addWordToSpellCheckerDictionary(params.misspelledWord) }, { type: 'separator' });
     }
-    items.push({ label: 'Ausschneiden', role: 'cut' }, { label: 'Kopieren', role: 'copy' }, { label: 'Einfügen', role: 'paste' });
-    // paragraph dialogs of the text being edited (run in the renderer)
+    // paragraph and text dialogs of the text being edited (run in the renderer)
     const run = (cmd) => () => win.webContents.send('run-command', cmd);
+    items.push({ label: 'Ausschneiden', role: 'cut' }, { label: 'Kopieren', role: 'copy' }, { label: 'Einfügen', role: 'paste' },
+      { label: 'Nur Text einfügen', accelerator: 'CmdOrCtrl+Shift+V', click: () => win.webContents.send('run-command', 'tf-paste-plain:' + clipboard.readText()) });
     items.push({ type: 'separator' }, { label: 'Absatz …', click: run('para-dialog') }, { label: 'Tabstopps …', click: run('tabs-dialog') },
       { label: 'Aufzählungszeichen und Nummerierung …', click: run('bullets-dialog') });
+    items.push({ type: 'separator' }, { label: 'Schriftart …', click: run('tf-font-dialog') },
+      { label: params.linkURL ? 'Link bearbeiten …' : 'Link einfügen …', accelerator: 'CmdOrCtrl+K', click: run('tf-link') });
+    if (params.linkURL) items.push({ label: 'Link entfernen', click: run('tf-unlink') });
     Menu.buildFromTemplate(items).popup({ window: win });
   });
   Menu.setApplicationMenu(null);
+  // Links inside documents never replace the editor page.
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   let closing = false;
   win.on('close', async (e) => {
     if (closing) return;
