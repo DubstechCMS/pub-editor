@@ -32,4 +32,7 @@ contextBridge.exposeInMainWorld('api', {
   onFontDownloadProgress: (cb) => ipcRenderer.on('font-download-progress', (_e, p) => cb(p)),
   onOpenRequest: (cb) => ipcRenderer.on('open-request', (_e, p) => cb(p)),
   onRunCommand: (cb) => ipcRenderer.on('run-command', (_e, c) => cb(c)),
+  blocksLoad: () => ipcRenderer.invoke('blocks-load'),
+  blocksSave: (list) => ipcRenderer.invoke('blocks-save', list),
+  saveTextAs: (name, data, filterName, ext) => ipcRenderer.invoke('save-text-as', name, data, filterName, ext),
 });
