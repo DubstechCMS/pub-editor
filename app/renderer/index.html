@@ -35,9 +35,9 @@
         <div class="row">
           <button class="big" data-cmd="paste"><i class="ic ic-paste"></i><span>Einfügen</span></button>
           <div class="col">
-            <button data-cmd="cut"><i class="ic ic-cut"></i>Ausschneiden</button>
-            <button data-cmd="copy"><i class="ic ic-copy"></i>Kopieren</button>
-            <button data-cmd="delete"><i class="ic ic-delete"></i>Löschen</button>
+            <button title="Ausschneiden" data-cmd="cut"><i class="ic ic-cut"></i><span class="cl">Ausschneiden</span></button>
+            <button title="Kopieren" data-cmd="copy"><i class="ic ic-copy"></i><span class="cl">Kopieren</span></button>
+            <button title="Löschen" data-cmd="delete"><i class="ic ic-delete"></i><span class="cl">Löschen</span></button>
           </div>
           <div class="col">
             <button data-cmd="find" title="Suchen (Strg+F)"><i class="ic ic-find"></i></button>
@@ -91,9 +91,9 @@
           </div>
         </div>
         <div class="col para-dlg-btns">
-          <button data-cmd="para-dialog" title="Absatz: Einzüge, Abstände, Zeilenabstand, Ausrichtung"><i class="ic ic-para"></i>Absatz …</button>
-          <button data-cmd="tabs-dialog" title="Tabstopps setzen und löschen"><i class="ic ic-tabs"></i>Tabstopps …</button>
-          <button data-cmd="bullets-dialog" title="Aufzählungszeichen und Nummerierung"><i class="ic ic-bullets"></i>Aufzählung …</button>
+          <button data-cmd="para-dialog" title="Absatz: Einzüge, Abstände, Zeilenabstand, Ausrichtung"><i class="ic ic-para"></i><span class="cl">Absatz …</span></button>
+          <button data-cmd="tabs-dialog" title="Tabstopps setzen und löschen"><i class="ic ic-tabs"></i><span class="cl">Tabstopps …</span></button>
+          <button data-cmd="bullets-dialog" title="Aufzählungszeichen und Nummerierung"><i class="ic ic-bullets"></i><span class="cl">Aufzählung …</span></button>
         </div>
         </div>
         <label>Absatz</label>
@@ -109,8 +109,8 @@
       <div class="group">
         <div class="row">
           <div class="col">
-            <button data-cmd="front"><i class="ic ic-front"></i>Vordergrund</button>
-            <button data-cmd="back"><i class="ic ic-back"></i>Hintergrund</button>
+            <span class="split"><button data-cmd="forward" title="Eine Ebene nach vorne"><i class="ic ic-front"></i><span class="cl">Ebene nach vorne</span></button><button class="arrow" data-cmd="forward-menu" title="Weitere Optionen">▾</button></span>
+            <span class="split"><button data-cmd="backward" title="Eine Ebene nach hinten"><i class="ic ic-back"></i><span class="cl">Ebene nach hinten</span></button><button class="arrow" data-cmd="backward-menu" title="Weitere Optionen">▾</button></span>
           </div>
           <div class="col">
             <div class="row">
@@ -213,8 +213,8 @@
       <div class="group">
         <div class="row">
           <div class="col">
-            <button data-cmd="forward" title="Eine Ebene nach vorne"><i class="ic ic-front"></i>Ebene nach vorne</button>
-            <button data-cmd="backward" title="Eine Ebene nach hinten"><i class="ic ic-back"></i>Ebene nach hinten</button>
+            <span class="split"><button data-cmd="forward" title="Eine Ebene nach vorne"><i class="ic ic-front"></i>Ebene nach vorne</button><button class="arrow" data-cmd="forward-menu2" title="Weitere Optionen">▾</button></span>
+            <span class="split"><button data-cmd="backward" title="Eine Ebene nach hinten"><i class="ic ic-back"></i>Ebene nach hinten</button><button class="arrow" data-cmd="backward-menu2" title="Weitere Optionen">▾</button></span>
           </div>
           <button class="big" data-cmd="format-object" title="Größe, Position, Füllung, Linie und Ränder genau einstellen"><i class="ic ic-fill"></i><span>Objekt<br>formatieren</span></button>
         </div>

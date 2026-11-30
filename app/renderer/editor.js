@@ -2577,6 +2577,17 @@
 
   function hideContextMenu() { const m = $('#ctx-menu'); if (m) m.remove(); }
 
+  // Dropdown of the split buttons "Ebene nach vorne ▾" / "Ebene nach hinten ▾".
+  function layerMenu(front, cmd) {
+    const btn = $(`.panel.active [data-cmd="${cmd}"]`) || $(`[data-cmd="${cmd}"]`);
+    const r = btn.parentElement.getBoundingClientRect();
+    const none = !selObjs().length;
+    const items = front
+      ? [{ label: 'Eine Ebene nach vorne', run: () => reorderStep(1), disabled: none }, { label: 'In den Vordergrund', run: () => reorder(true), disabled: none }]
+      : [{ label: 'Eine Ebene nach hinten', run: () => reorderStep(-1), disabled: none }, { label: 'In den Hintergrund', run: () => reorder(false), disabled: none }];
+    showContextMenu(r.left, r.bottom + 1, items);
+  }
+
   function showContextMenu(x, y, items) {
     hideContextMenu();
     const m = el('div', null, document.body);
@@ -2985,6 +2996,10 @@
     'format-object': formatObjectDialog,
     'forward': () => reorderStep(1),
     'backward': () => reorderStep(-1),
+    'forward-menu': () => layerMenu(true, 'forward-menu'),
+    'backward-menu': () => layerMenu(false, 'backward-menu'),
+    'forward-menu2': () => layerMenu(true, 'forward-menu2'),
+    'backward-menu2': () => layerMenu(false, 'backward-menu2'),
     'find': () => openFind(false),
     'replace': () => openFind(true),
     'dropcap': dropCapDialog,

@@ -292,3 +292,9 @@ body.hide-guides .page .grid-line { display: none; }
 #dialog .body .list-dlg .ld-chars button.on { background: var(--accent-light); border-color: var(--accent); }
 #dialog .body .list-dlg .dim { opacity: .45; }
 #dialog .body .list-dlg #ld-char { width: 60px; }
+
+#ribbon .split { display: inline-flex; align-items: stretch; }
+#ribbon .split > button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+#ribbon .split > button.arrow { padding: 2px 3px; border-top-left-radius: 0; border-bottom-left-radius: 0; font-size: 10px; }
+#ribbon .split:hover > button { border-color: #a9c1dc; }
+@media (max-width: 1600px) { #ribbon .cl { display: none; } }
