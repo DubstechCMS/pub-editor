@@ -165,6 +165,23 @@ bool isCovered(const TableLayoutCell &cell)
 
 typedef boost::multi_array<TableLayoutCell, 2> TableLayout;
 
+// The border line on one side of a cell: a horizontal line on row boundary
+// `boundary` that covers column `index`, or a vertical line on column
+// boundary `boundary` that covers row `index`.
+const TableBorderLine *findTableBorderLine(const std::vector<TableBorderLine> &lines, bool horizontal, unsigned boundary, unsigned index)
+{
+  for (const auto &line : lines)
+  {
+    if (line.m_horizontal != horizontal)
+      continue;
+    if (horizontal && line.m_startRow == boundary && line.m_startColumn <= index && index < line.m_endColumn)
+      return &line;
+    if (!horizontal && line.m_startColumn == boundary && line.m_startRow <= index && index < line.m_endRow)
+      return &line;
+  }
+  return nullptr;
+}
+
 void createTableLayout(const std::vector<CellInfo> &cells, TableLayout &tableLayout)
 {
   for (auto it = cells.begin(); it != cells.end(); ++it)
@@ -483,6 +500,16 @@ void MSPUBCollector::setShapeTableInfo(unsigned seqNum,
                                        const TableInfo &ti)
 {
   m_shapeInfosBySeqNum[seqNum].m_tableInfo = ti;
+}
+
+void MSPUBCollector::addTableBorderLine(unsigned tableSeqNum, const TableBorderLine &line)
+{
+  m_shapeInfosBySeqNum[tableSeqNum].m_tableBorderLines.push_back(line);
+}
+
+void MSPUBCollector::setTableCellFill(unsigned tableSeqNum, unsigned cellIndex, unsigned color)
+{
+  m_shapeInfosBySeqNum[tableSeqNum].m_tableCellFills[cellIndex] = color;
 }
 
 void MSPUBCollector::setShapeNumColumns(unsigned seqNum,
@@ -1307,6 +1334,36 @@ std::function<void(void)> MSPUBCollector::paintShape(const ShapeInfo &info, cons
             if (tableLayout[row][col].m_rowSpan > 1)
               cellProps.insert("table:number-rows-spanned", int(tableLayout[row][col].m_rowSpan));
 
+            // borders and fill from the table's OfficeArt line and cell shapes
+            const unsigned rowEnd = row + tableLayout[row][col].m_rowSpan;
+            const unsigned colEnd = col + tableLayout[row][col].m_colSpan;
+            const std::vector<TableBorderLine> &borderLines = info.m_tableBorderLines;
+            if (!borderLines.empty())
+            {
+              const TableBorderLine *sides[4] =
+              {
+                findTableBorderLine(borderLines, false, col, row),
+                findTableBorderLine(borderLines, true, row, col),
+                findTableBorderLine(borderLines, false, colEnd, row),
+                findTableBorderLine(borderLines, true, rowEnd, col)
+              };
+              const char *names[4] = { "fo:border-left", "fo:border-top", "fo:border-right", "fo:border-bottom" };
+              for (unsigned side = 0; side < 4; ++side)
+              {
+                if (!sides[side] || sides[side]->m_widthInEmu == 0)
+                  continue;
+                librevenge::RVNGString border;
+                border.sprintf("%.2fpt solid %s", double(sides[side]->m_widthInEmu) / 12700,
+                               getColorString(ColorReference(sides[side]->m_color).getFinalColor(m_paletteColors)).cstr());
+                cellProps.insert(names[side], border);
+              }
+            }
+            {
+              const auto fillIt = info.m_tableCellFills.find(tableLayout[row][col].m_cell);
+              if (fillIt != info.m_tableCellFills.end())
+                cellProps.insert("fo:background-color", getColorString(ColorReference(fillIt->second).getFinalColor(m_paletteColors)));
+            }
+
             m_painter->openTableCell(cellProps);
 
             if (tableLayout[row][col].m_cell < paraToCellMap.size())
@@ -1378,6 +1435,16 @@ std::function<void(void)> MSPUBCollector::paintShape(const ShapeInfo &info, cons
         const auto wa = m_wordArtBySeqNum.find(get(info.m_textId) - 0x7F000000u);
         if (wa != m_wordArtBySeqNum.end())
           addWordArtProps(wa->second.style, props);
+      }
+      if (bool(info.m_shadow) && !hasFill && !props["pub:wordart"])
+      {
+        // shadow of a text frame without fill: Publisher shadows the text (a
+        // filled frame carries draw:shadow on its shape instead)
+        const Shadow &s = info.m_shadow.get();
+        props.insert("pub:shadow", getColorString(s.m_color.getFinalColor(m_paletteColors)));
+        props.insert("pub:shadow-dx", static_cast<double>(s.m_offsetXInEmu) / EMUS_IN_INCH);
+        props.insert("pub:shadow-dy", static_cast<double>(s.m_offsetYInEmu) / EMUS_IN_INCH);
+        props.insert("pub:shadow-opacity", s.m_opacity, librevenge::RVNG_PERCENT);
       }
       m_painter->startTextObject(props);
       for (const auto &line : text)

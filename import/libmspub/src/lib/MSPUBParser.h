@@ -118,6 +118,7 @@ protected:
   void parseDefaultStyle(librevenge::RVNGInputStream *input, const QuillChunkReference &chunk);
   void parseShapeGroup(librevenge::RVNGInputStream *input, const EscherContainerInfo &spgr, Coordinate parentCoordinateSystem, Coordinate parentGroupAbsoluteCoord, unsigned depth = 0);
   void skipBlock(librevenge::RVNGInputStream *input, const MSPUBBlockInfo &block);
+  bool parseTablePartShape(librevenge::RVNGInputStream *input, const EscherContainerInfo &sp);
   void parseEscherShape(librevenge::RVNGInputStream *input, const EscherContainerInfo &sp, Coordinate &parentCoordinateSystem, Coordinate &parentGroupAbsoluteCoord);
   bool findEscherContainer(librevenge::RVNGInputStream *input, const EscherContainerInfo &parent, EscherContainerInfo &out, unsigned short type);
   bool findEscherContainerWithTypeInSet(librevenge::RVNGInputStream *input, const EscherContainerInfo &parent, EscherContainerInfo &out, const std::set<unsigned short> &types);

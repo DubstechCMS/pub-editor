@@ -1821,6 +1821,65 @@ void MSPUBParser::parseShapeGroup(librevenge::RVNGInputStream *input, const Esch
   }
 }
 
+// Publisher 2003 and later keep the border lines and cell fills of a table
+// as OfficeArt shapes without client data. Their client anchor holds, instead
+// of coordinates: 0x01 the kind (0 cell, 1 horizontal line, 2 vertical line),
+// 0x02 the table's sequence number (block type 0x68), 0x03 the cell index
+// (cells chunk order), 0x04/0x06 the first/last row boundary and 0x05/0x07
+// the first/last column boundary. Absent values are 0.
+bool MSPUBParser::parseTablePartShape(librevenge::RVNGInputStream *input, const EscherContainerInfo &sp)
+{
+  EscherContainerInfo cData;
+  if (findEscherContainer(input, sp, cData, OFFICE_ART_CLIENT_DATA))
+    return false;
+  input->seek(sp.contentsOffset, librevenge::RVNG_SEEK_SET);
+  EscherContainerInfo cAnchor;
+  if (!findEscherContainer(input, sp, cAnchor, OFFICE_ART_CLIENT_ANCHOR))
+    return false;
+  std::map<unsigned short, unsigned> anchor = extractEscherValues(input, cAnchor);
+  const unsigned *tableSeqNum = getIfExists_const(anchor, (unsigned short)0x6802);
+  if (!tableSeqNum)
+    return false;
+  const auto value = [&anchor](unsigned short key) -> unsigned
+  {
+    const unsigned *v = getIfExists_const(anchor, key);
+    return v ? *v : 0;
+  };
+  input->seek(sp.contentsOffset, librevenge::RVNG_SEEK_SET);
+  EscherContainerInfo cFopt;
+  FOPTValues fopt;
+  if (findEscherContainer(input, sp, cFopt, OFFICE_ART_FOPT))
+    fopt = extractFOPTValues(input, cFopt);
+  const unsigned *fillColor = getIfExists_const(fopt.m_scalarValues, (unsigned short)FIELDID_FILL_COLOR);
+  const unsigned *fillBools = getIfExists_const(fopt.m_scalarValues, (unsigned short)FIELDID_FIELD_STYLE_BOOL_PROPS);
+  // fFilled (bit 4) with its fUse flag (bit 20); filled unless switched off
+  const bool filled = !fillBools || !(*fillBools & 0x00100000) || (*fillBools & 0x00000010);
+  const unsigned kind = value(0x2001);
+  if (kind == 1 || kind == 2)
+  {
+    // The line is painted as a filled strip: the colour is the fill colour
+    // (the line colour is not set on these shapes), the width is lineWidth.
+    const unsigned *lineColor = getIfExists_const(fopt.m_scalarValues, (unsigned short)FIELDID_LINE_COLOR);
+    const unsigned *lineWidth = getIfExists_const(fopt.m_scalarValues, (unsigned short)FIELDID_LINE_WIDTH);
+    if (!filled)
+      return true;
+    TableBorderLine line;
+    line.m_horizontal = kind == 1;
+    line.m_startRow = value(0x2004);
+    line.m_startColumn = value(0x2005);
+    line.m_endRow = value(0x2006);
+    line.m_endColumn = value(0x2007);
+    line.m_color = fillColor ? *fillColor : (lineColor ? *lineColor : 0);
+    line.m_widthInEmu = lineWidth ? *lineWidth : 9525;
+    m_collector->addTableBorderLine(*tableSeqNum, line);
+  }
+  else if (kind == 0 && filled && fillColor)
+  {
+    m_collector->setTableCellFill(*tableSeqNum, value(0x2003), *fillColor);
+  }
+  return true;
+}
+
 void MSPUBParser::parseEscherShape(librevenge::RVNGInputStream *input, const EscherContainerInfo &sp, Coordinate &parentCoordinateSystem, Coordinate &parentGroupAbsoluteCoord)
 {
   Coordinate thisParentCoordinateSystem = parentCoordinateSystem;
@@ -1853,6 +1912,9 @@ void MSPUBParser::parseEscherShape(librevenge::RVNGInputStream *input, const Esc
     shapeFlags = readU32(input);
     isGroupLeader = shapeFlags & SF_GROUP;
   }
+  input->seek(sp.contentsOffset, librevenge::RVNG_SEEK_SET);
+  if (parseTablePartShape(input, sp))
+    return;
   input->seek(sp.contentsOffset, librevenge::RVNG_SEEK_SET);
   if (findEscherContainer(input, sp, cData, OFFICE_ART_CLIENT_DATA))
   {

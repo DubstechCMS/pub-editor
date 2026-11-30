@@ -56,6 +56,8 @@ struct ShapeInfo
   boost::optional<ColorReference> m_lineBackColor;
   boost::optional<Dash> m_dash;
   boost::optional<TableInfo> m_tableInfo;
+  std::vector<TableBorderLine> m_tableBorderLines;
+  std::map<unsigned, unsigned> m_tableCellFills; // cell index -> OfficeArt color
   boost::optional<unsigned> m_numColumns;
   unsigned m_columnSpacing;
   boost::optional<Arrow> m_beginArrow;
@@ -72,7 +74,7 @@ struct ShapeInfo
     m_textId(), m_adjustValuesByIndex(), m_adjustValues(),
     m_rotation(), m_flips(), m_margins(), m_borderPosition(),
     m_fill(), m_customShape(), m_stretchBorderArt(false),
-    m_lineBackColor(), m_dash(), m_tableInfo(),
+    m_lineBackColor(), m_dash(), m_tableInfo(), m_tableBorderLines(), m_tableCellFills(),
     m_numColumns(),
     m_columnSpacing(0), m_beginArrow(), m_endArrow(),
     m_verticalAlign(), m_pictureRecolor(), m_shadow(), m_innerRotation(), m_clipPath(), m_pictureBrightness(), m_pictureContrast()

@@ -73,6 +73,8 @@ public:
   void setShapePictureBrightness(unsigned seqNum, int brightness);
   void setShapePictureContrast(unsigned seqNum, int contrast);
   void setShapeTableInfo(unsigned seqNum, const TableInfo &ti);
+  void addTableBorderLine(unsigned tableSeqNum, const TableBorderLine &line);
+  void setTableCellFill(unsigned tableSeqNum, unsigned cellIndex, unsigned color);
   void setShapeBorderImageId(unsigned seqNum, unsigned borderImageId);
   void setShapeCoordinatesInEmu(unsigned seqNum, int xs, int ys, int xe, int ye);
   void setShapeImgIndex(unsigned seqNum, unsigned index);

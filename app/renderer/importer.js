@@ -17,6 +17,14 @@
     }
   }
 
+  // "0.50pt solid #000000" -> { c: '#000000', w: 0.5 } (a table line segment)
+  function borderSeg(v) {
+    const m = /^\s*(\S+)\s+(\w+)\s+(#[0-9a-fA-F]{6})\s*$/.exec(v || '');
+    if (!m || m[2] === 'none') return null;
+    const w = len(m[1]);
+    return w > 0 ? { c: m[3].toLowerCase(), w: Math.round(w * 100) / 100 } : null;
+  }
+
   function esc(s) {
     return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
@@ -345,7 +353,8 @@
           text = null;
           break;
         // Tables become one table object; the cell text is collected like a
-        // text frame per cell. libmspub does not report cell borders or fills.
+        // text frame per cell. Cell borders (fo:border-*) become the table's
+        // line segments, cell fills (fo:background-color) the cell fill.
         case 'startTable': {
           const cols = (p['librevenge:table-columns'] || []).map((c) => len(c['style:column-width']));
           table = {
@@ -368,6 +377,7 @@
           const rs = parseInt(p['table:number-rows-spanned'], 10) || 1;
           text = { id: '', type: 'text', html: '', cellOf: { r, c, rs, cs } };
           if (p['fo:background-color']) text.cellFill = p['fo:background-color'];
+          text.cellBorders = ['top', 'right', 'bottom', 'left'].map((s) => borderSeg(p['fo:border-' + s]));
           if (p['style:vertical-align'] && p['style:vertical-align'] !== 'top') text.cellValign = p['style:vertical-align'];
           break;
         }
@@ -380,6 +390,14 @@
             if (text.cellFill) cell.fill = text.cellFill;
             if (text.cellValign) cell.valign = text.cellValign;
             table.cells[r][c] = cell;
+            // cell sides -> the table's line segments (editor model: borders.h/v)
+            const [top, right, bottom, left] = text.cellBorders || [];
+            if (top || right || bottom || left) {
+              const b = table.borders || (table.borders = { h: [], v: [] });
+              const put = (lines, i, j, seg) => { if (seg) (lines[i] || (lines[i] = []))[j] = { ...seg }; };
+              for (let d = 0; d < cs; d++) { put(b.h, r, c + d, top); put(b.h, r + rs, c + d, bottom); }
+              for (let d = 0; d < rs; d++) { put(b.v, c, r + d, left); put(b.v, c + cs, r + d, right); }
+            }
           }
           text = null;
           break;
@@ -398,6 +416,11 @@
               for (let dr = 0; dr < (cell.rs || 1); dr++) for (let dc = 0; dc < (cell.cs || 1); dc++) if (cover[r + dr]) cover[r + dr][c + dc] = true;
             }));
             table.cells.forEach((row, r) => row.forEach((cell, c) => { if (cell.m && !cover[r][c]) row[c] = { html: '<p><br></p>' }; }));
+            if (table.borders) {
+              const fix = (lines, n, segs) => Array.from({ length: n }, (_, i) =>
+                Array.from({ length: segs }, (_, j) => (lines[i] && lines[i][j]) || null));
+              table.borders = { h: fix(table.borders.h, R + 1, C), v: fix(table.borders.v, C + 1, R) };
+            }
             const sw = table.cols.reduce((t, v) => t + v, 0), sh = table.rows.reduce((t, v) => t + v, 0);
             if (sw > 0) table.w = sw;
             if (sh > 0) table.h = sh;
