@@ -198,14 +198,50 @@
     return css.join(';');
   }
 
-  // Dash style of a librevenge stroke, in the editor's names (dash, dot, dashdot).
+  // Dash style of a librevenge stroke, in the editor's names (dash, dot,
+  // dashdot; since 1.6 also rounddot, sysdash, longdash, longdashdot, dashdotdot).
   function dashOf(st) {
     if (st['draw:stroke'] !== 'dash') return undefined;
     const w = len(st['svg:stroke-width'], 0.75) || 0.75;
     const l = (v) => (String(v || '').trim().endsWith('%') ? w * parseFloat(v) / 100 : len(v));
-    if (st['draw:dots2'] && st['draw:dots1']) return 'dashdot';
-    const l1 = l(st['draw:dots1-length']);
-    return l1 && l1 <= w * 1.5 ? 'dot' : 'dash';
+    const l1 = l(st['draw:dots1-length']), l2 = l(st['draw:dots2-length']);
+    if (st['draw:dots2'] && st['draw:dots1']) {
+      if (+st['draw:dots1'] >= 2 || +st['draw:dots2'] >= 2) return 'dashdotdot';
+      return Math.max(l1 || 0, l2 || 0) >= w * 6 ? 'longdashdot' : 'dashdot';
+    }
+    // dots without a length and round ends: round dots
+    if (!l1) return st['svg:stroke-linecap'] === 'round' ? 'rounddot' : 'dash';
+    if (l1 <= w * 1.5) return 'dot';
+    if (l1 >= w * 6) return 'longdash';
+    return l1 <= w * 3 ? 'sysdash' : 'dash';
+  }
+
+  // Line ends and arrowheads (1.6): o.cap, o.arrowStart / o.arrowEnd. libmspub
+  // writes arrowheads as draw:marker-start-* / draw:marker-end-* (path, view
+  // box, width); the kind is told apart by the shape of the path.
+  function arrowTypeOf(path, viewbox) {
+    const n = (String(path).match(/-?[\d.]+/g) || []).length;
+    const vb = String(viewbox || '').trim().split(/[\s,]+/).map(Number);
+    const square = vb.length === 4 && vb[3] > 0 && Math.abs(vb[2] / vb[3] - 1) < 0.15;
+    if (n <= 6) return 'arrow';
+    if (n <= 10) return 'diamond';
+    if (square) return 'circle';
+    return n <= 24 ? 'stealth' : 'open';
+  }
+
+  function lineEndsOf(st, dash) {
+    const out = {};
+    const cap = st['svg:stroke-linecap'];
+    if (cap === 'round' && dash !== 'rounddot') out.cap = 'round';
+    else if (cap === 'square') out.cap = 'square';
+    const w = len(st['svg:stroke-width'], 0.75) || 0.75;
+    for (const [k, prop] of [['start', 'arrowStart'], ['end', 'arrowEnd']]) {
+      const path = st['draw:marker-' + k + '-path'];
+      if (!path) continue;
+      const mw = len(st['draw:marker-' + k + '-width']) || w * 3;
+      out[prop] = { type: arrowTypeOf(path, st['draw:marker-' + k + '-viewbox']), size: mw <= w * 2.5 ? 'S' : mw <= w * 4.5 ? 'M' : 'L' };
+    }
+    return out;
   }
 
   // Shadow and gradient fill of a shape style (effects, 1.5): o.shadow and
@@ -337,6 +373,7 @@
             fill, stroke, strokeWidth: stroke === 'none' ? 0 : len(style['svg:stroke-width'], 0.75) || 0.75,
             opacity: style['draw:opacity'] ? parseFloat(style['draw:opacity']) / 100 : 1,
             ...(stroke !== 'none' && dashOf(style) ? { dash: dashOf(style) } : {}),
+            ...(stroke !== 'none' ? lineEndsOf(style, dashOf(style)) : {}),
             ...(fx.fillFx ? { fillFx: fx.fillFx } : {}), ...(fx.shadow ? { shadow: fx.shadow } : {}),
           });
           break;
@@ -352,6 +389,7 @@
             stroke: style['draw:stroke'] === 'none' ? 'none' : (style['svg:stroke-color'] || '#000000'),
             strokeWidth: len(style['svg:stroke-width'], 0.75) || 0.75, opacity: 1,
             ...(dashOf(style) ? { dash: dashOf(style) } : {}),
+            ...(style['draw:stroke'] !== 'none' && dashOf(style) ? lineEndsOf(style, dashOf(style)) : {}),
             ...effectsOf(style),
           });
           break;

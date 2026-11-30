@@ -201,10 +201,13 @@
       svg.appendChild(r);
       d.appendChild(svg);
     }
+    lvDecorate(d, o);
     return d;
   }
 
   function dashArray(o) {
+    const lv = lvDash(o);
+    if (lv !== null) return lv;
     const w = (o.strokeWidth || 1) * PX;
     if (o.dash === 'dash') return `${w * 4} ${w * 2}`;
     if (o.dash === 'dot') return `${w} ${w * 1.5}`;
@@ -433,6 +436,7 @@
     const p = renderPage(page, state.zoom, true);
     p.id = 'current-page';
     canvas.appendChild(p);
+    lvSpreadCanvas(canvas, p);
     const sel = el('div', null, p); sel.id = 'selection'; sel.hidden = true;
     for (const h of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) { const hd = el('div', 'h', sel); hd.dataset.h = h; }
     el('div', 'rot', sel).title = 'Drehen (Umschalt: in 15°-Schritten)';
@@ -525,12 +529,12 @@
   function zoomToPage() {
     const wrap = $('#canvas-wrap');
     const pg = curPage();
-    setZoom(Math.min((wrap.clientWidth - 60) / (pg.w * PX), (wrap.clientHeight - 60) / (pg.h * PX)));
+    setZoom(Math.min((wrap.clientWidth - 60) / (pg.w * PX * lvViewPages()), (wrap.clientHeight - 60) / (pg.h * PX)));
   }
 
   function zoomToWidth() {
     const wrap = $('#canvas-wrap');
-    setZoom((wrap.clientWidth - 80) / (curPage().w * PX));
+    setZoom((wrap.clientWidth - 80) / (curPage().w * PX * lvViewPages()));
   }
 
   function gotoPage(i) {
@@ -1234,7 +1238,7 @@
 
   function currentFontSize() {
     const o = state.selected && findObj(state.selected);
-    if (!o || (o.type !== 'text' && o.type !== 'table')) return null;
+    if (!o || (o.type !== 'text' && o.type !== 'table') || !objEl(o.id)) return null;
     let node = state.editing === o.id && getSelection().anchorNode;
     if (!node || !objEl(o.id).contains(node)) node = $('.content span', objEl(o.id)) || $('.content', objEl(o.id));
     if (node.nodeType === 3) node = node.parentElement;
@@ -2553,7 +2557,7 @@
     const hasLine = o.stroke && o.stroke !== 'none' && o.strokeWidth;
     body += `<h3>Linie</h3><div class="fmt-row"><label>Farbe <input id="f-stroke" type="color" value="${toHex(o.stroke, '#000000')}"></label>
       ${num('f-sw', 'Stärke (pt)', hasLine ? o.strokeWidth : 0, '0.25', ' min="0"')}</div>
-      <div class="fmt-row"><label>Strichart <select id="f-dash">${[['solid', 'durchgezogen'], ['dash', 'gestrichelt'], ['dot', 'gepunktet'], ['dashdot', 'Strich-Punkt']].map(([v, n]) => `<option value="${v}"${v === dash ? ' selected' : ''}>${n}</option>`).join('')}</select></label></div>`;
+      <div class="fmt-row"><label>Strichart <select id="f-dash">${LV_DASHES.map(([v, n]) => `<option value="${v}"${v === dash ? ' selected' : ''}>${n}</option>`).join('')}</select></label></div>`;
     if (text) {
       body += `<h3>Textfeld</h3><div class="fmt-row">${num('f-pl', 'Rand links', cm(pad[3]))}${num('f-pr', 'rechts', cm(pad[1]))}</div>
         <div class="fmt-row">${num('f-pt', 'Rand oben', cm(pad[0]))}${num('f-pb', 'unten', cm(pad[2]))}</div>
@@ -2561,6 +2565,7 @@
         <div class="fmt-row"><label>Automatisch anpassen <select id="f-autofit">${AUTOFIT.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select></label></div>`;
     }
     body += effectsDialogHtml(sel);
+    body += lvDialogHtml(sel);
     body += flowFormatHtml(sel);
     body += '</div>' + (one ? '' : `<div class="hint">${sel.length} Objekte markiert: nur geänderte Felder werden übernommen.</div>`);
     const touched = new Set();
@@ -2606,6 +2611,7 @@
       if (touched.has('f-dash')) x.dash = $('#f-dash').value;
     }
     effectsDialogApply(sel, touched);
+    lvDialogApply(sel, touched);
     if (text) {
       const np = [...pad];
       for (const [id, i] of [['f-pt', 0], ['f-pr', 1], ['f-pb', 2], ['f-pl', 3]]) if (touched.has(id)) np[i] = Math.max(0, pt(id));
@@ -8320,6 +8326,620 @@
     window.pubPublishing = { designCheck, renderPressSheets, renderPdfOutput, downscalePrintImages, prepareCatalogPrint, catalogDialog, addressListDialog, applyColorScheme, applyFontScheme, detectSchemeColors, detectSchemeFonts, BUILTIN_BLOCKS, insertBlock, blocksGallery, loadUserBlocks, saveBlockDialog, COLOR_SCHEMES, FONT_SCHEMES, toCsv, calendarTable };
   }
   // ---------- end of publishing ----------
+  // ---------- lines and view (1.6) ----------
+  // Line styles, arrowheads, BorderArt, ruler guides dialog, zoom levels,
+  // "Gehe zu Seite" and the two-page view.
+  // Model (all optional; old documents load unchanged):
+  //   o.dash      'solid' | 'dash' | 'dot' | 'dashdot' (as before) and
+  //               'rounddot' | 'sysdash' | 'longdash' | 'longdashdot' | 'dashdotdot'
+  //   o.cap       'round' | 'square' (missing: flat)
+  //   o.compound  'double' | 'triple' (the bands together are o.strokeWidth wide)
+  //   o.arrowStart / o.arrowEnd = { type: 'arrow'|'open'|'stealth'|'diamond'|'circle', size: 'S'|'M'|'L' }
+  //               (open paths only)
+  //   o.borderArt = { name, width (pt), color }: decorative frame along the box,
+  //               drawn inside it; it replaces the plain outline.
+  // Ruler guides stay doc.guides = { x: [pt], y: [pt] }. The two-page view is a
+  // view setting (state.lvSpread), not part of the document.
+
+  const LV_DASHES = [
+    ['solid', 'Durchgezogen'], ['rounddot', 'Punkt (rund)'], ['dot', 'Punkt (eckig)'], ['sysdash', 'Kurzer Strich'], ['dash', 'Strich'],
+    ['dashdot', 'Strich-Punkt'], ['dashdotdot', 'Strich-Punkt-Punkt'], ['longdash', 'Langer Strich'], ['longdashdot', 'Langer Strich-Punkt'],
+  ];
+  // dash / gap lengths in line widths (flat ends)
+  const LV_PATTERNS = {
+    dash: [4, 2], dot: [1, 1.5], dashdot: [4, 1.5, 1, 1.5], rounddot: [0, 2], sysdash: [3, 1],
+    longdash: [8, 3], longdashdot: [8, 3, 1, 3], dashdotdot: [4, 1.5, 1, 1.5, 1, 1.5],
+  };
+  const LV_NEW_DASHES = ['rounddot', 'sysdash', 'longdash', 'longdashdot', 'dashdotdot'];
+  const LV_COMPOUNDS = [['', 'Einfach'], ['double', 'Doppelt'], ['triple', 'Dreifach']];
+  // bands: [offset from the outer edge, width] as fractions of the line width;
+  // mask: centred strokes [width fraction, visible] painted in order.
+  const LV_COMPOUND = {
+    double: { bands: [[0, 1 / 3], [2 / 3, 1 / 3]], mask: [[1, 1], [1 / 3, 0]] },
+    triple: { bands: [[0, 0.2], [0.4, 0.2], [0.8, 0.2]], mask: [[1, 1], [0.6, 0], [0.2, 1]] },
+  };
+  const LV_CAPS = [['', 'Flach'], ['round', 'Rund'], ['square', 'Quadratisch']];
+  const LV_ARROWS = [['', 'Kein'], ['arrow', 'Pfeil'], ['open', 'Offener Pfeil'], ['stealth', 'Spitzer Pfeil'], ['diamond', 'Raute'], ['circle', 'Kreis']];
+  const LV_SIZES = [['S', 'Klein'], ['M', 'Mittel'], ['L', 'Groß']];
+  let lvSeq = 0;
+  const lvOpts = (list, cur) => list.map(([v, n]) => `<option value="${v}"${v === (cur || '') ? ' selected' : ''}>${n}</option>`).join('');
+  const lvHasLine = (o) => !!(o.stroke && o.stroke !== 'none' && o.strokeWidth > 0);
+  const lvIsOpen = (o) => o.type === 'shape' && !/[zZ]/.test(o.d || '');
+  const lvCap = (o) => (o.dash === 'rounddot' ? 'round' : (o.cap || ''));
+
+  // Dash pattern for the new styles and for round / square ends (they add half
+  // a line width at both ends of every dash). null: the pattern of 1.0 applies.
+  function lvDash(o) {
+    const cap = lvCap(o);
+    if (!cap && !LV_NEW_DASHES.includes(o.dash)) return null;
+    const pat = LV_PATTERNS[o.dash];
+    if (!pat) return '';
+    const w = (o.strokeWidth || 1) * PX;
+    return pat.map((v, i) => f2(i % 2 ? v * w + (cap ? w : 0) : Math.max(v * w - (cap ? w : 0), 0.01))).join(' ');
+  }
+
+  // --- path helpers (pixel space) ---
+  const LV_TOKEN = /[A-Za-z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g;
+  function lvScalePath(d, sx, sy) {
+    const out = [];
+    let cmd = '', k = 0;
+    for (const t of String(d || '').match(LV_TOKEN) || []) {
+      if (/^[A-Za-z]$/.test(t)) { cmd = t.toUpperCase(); k = 0; out.push(t); continue; }
+      let s;
+      if (cmd === 'H') s = sx; else if (cmd === 'V') s = sy;
+      else if (cmd === 'A') { const i = k % 7; s = i === 0 || i === 5 ? sx : i === 1 || i === 6 ? sy : 1; } else s = k % 2 ? sy : sx;
+      out.push(+(parseFloat(t) * s).toFixed(3));
+      k++;
+    }
+    return out;
+  }
+
+  // Pull the start / end point of a path back along the line by s0 / s1 px so
+  // that a filled arrowhead covers the end of the line. Only for paths of
+  // absolute M, L, C and Q commands.
+  function lvShorten(toks, s0, s1) {
+    if (toks.some((t) => typeof t === 'string' && !'MLCQ'.includes(t))) return;
+    const idx = [];
+    toks.forEach((t, i) => { if (typeof t === 'number') idx.push(i); });
+    if (idx.length < 4 || idx.length % 2) return;
+    const pt = (n) => [toks[idx[n * 2]], toks[idx[n * 2 + 1]]];
+    const set = (n, p) => { toks[idx[n * 2]] = +p[0].toFixed(3); toks[idx[n * 2 + 1]] = +p[1].toFixed(3); };
+    const pull = (a, b, s) => {
+      const [ax, ay] = pt(a), [bx, by] = pt(b);
+      const dist = Math.hypot(bx - ax, by - ay);
+      if (!s || dist < 0.01) return;
+      const m = Math.min(s, dist * 0.45) / dist;
+      set(a, [ax + (bx - ax) * m, ay + (by - ay) * m]);
+    };
+    const last = idx.length / 2 - 1;
+    pull(0, 1, s0);
+    pull(last, last - 1, s1);
+  }
+
+  function lvArrowLen(a, w) { return ({ S: 2, M: 3, L: 4.5 }[a.size] || 3) * (w + 2.5); }
+
+  // Marker with its origin at the (shortened) end of the line, pointing along
+  // +x; returns how far the line is pulled back.
+  function lvMarker(defs, id, a, w, color) {
+    const L = lvArrowLen(a, w);
+    const m = document.createElementNS(SVGNS, 'marker');
+    m.id = id;
+    for (const [k, v] of [['markerUnits', 'userSpaceOnUse'], ['orient', 'auto-start-reverse'], ['overflow', 'visible'], ['refX', 0], ['refY', 0], ['markerWidth', f2(L)], ['markerHeight', f2(L)]]) m.setAttribute(k, v);
+    let s = 0, inner;
+    const hw = L * 0.4;
+    if (a.type === 'open') {
+      inner = `<path d="M${f2(-L)},${f2(-hw)} L0,0 L${f2(-L)},${f2(hw)}" fill="none" stroke="${color}" stroke-width="${f2(w)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+    } else if (a.type === 'diamond') {
+      inner = `<path d="M${f2(-L / 2)},0 L0,${f2(-hw)} L${f2(L / 2)},0 L0,${f2(hw)} Z" fill="${color}"/>`;
+    } else if (a.type === 'circle') {
+      inner = `<circle cx="0" cy="0" r="${f2(L * 0.36)}" fill="${color}"/>`;
+    } else if (a.type === 'stealth') {
+      s = L * 0.55;
+      inner = `<path d="M${f2(s - L)},${f2(-hw)} L${f2(s)},0 L${f2(s - L)},${f2(hw)} L${f2(s - L * 0.7)},0 Z" fill="${color}"/>`;
+    } else {
+      s = L * 0.75;
+      inner = `<path d="M${f2(s - L)},${f2(-hw)} L${f2(s)},0 L${f2(s - L)},${f2(hw)} Z" fill="${color}"/>`;
+    }
+    m.innerHTML = inner;
+    defs.appendChild(m);
+    return s;
+  }
+
+  // Compound lines and arrowheads need the stroke in pixel space (the shape's
+  // own SVG is stretched to the box). The shape keeps its fill.
+  function lvStrokeOverlay(d, o, path, open) {
+    const W = o.strokeWidth * PX;
+    const sx = Math.max(o.w, 0.5) * PX / (o.vw || 1), sy = Math.max(o.h, 0.5) * PX / (o.vh || 1);
+    const toks = lvScalePath(o.d, sx, sy);
+    const svg = document.createElementNS(SVGNS, 'svg');
+    svg.setAttribute('class', 'lv-stroke');
+    const defs = document.createElementNS(SVGNS, 'defs');
+    svg.appendChild(defs);
+    const color = o.stroke, cap = lvCap(o);
+    const as = open && o.arrowStart && o.arrowStart.type ? o.arrowStart : null;
+    const ae = open && o.arrowEnd && o.arrowEnd.type ? o.arrowEnd : null;
+    const ids = {};
+    let s0 = 0, s1 = 0;
+    if (as) { ids.s = 'lvm' + (++lvSeq); s0 = lvMarker(defs, ids.s, as, W, color); }
+    if (ae) { ids.e = 'lvm' + (++lvSeq); s1 = lvMarker(defs, ids.e, ae, W, color); }
+    if (as || ae) lvShorten(toks, s0, s1);
+    const dd = toks.join(' ');
+    const mk = (attrs) => { const p = document.createElementNS(SVGNS, 'path'); p.setAttribute('d', dd); for (const [k, v] of Object.entries(attrs)) if (v !== '' && v != null) p.setAttribute(k, v); return p; };
+    const g = document.createElementNS(SVGNS, 'g');
+    if (o.opacity !== undefined && o.opacity < 1) g.setAttribute('opacity', o.opacity);
+    const line = mk({ fill: 'none', stroke: color, 'stroke-width': f2(W), 'stroke-dasharray': dashArray(o), 'stroke-linecap': cap });
+    const comp = LV_COMPOUND[o.compound];
+    if (comp) {
+      const mask = document.createElementNS(SVGNS, 'mask');
+      mask.id = 'lvk' + (++lvSeq);
+      const pad = W * 4 + 20;
+      for (const [k, v] of [['maskUnits', 'userSpaceOnUse'], ['x', f2(-pad)], ['y', f2(-pad)], ['width', f2(o.w * PX + 2 * pad)], ['height', f2(o.h * PX + 2 * pad)]]) mask.setAttribute(k, v);
+      for (const [fw, on] of comp.mask) mask.appendChild(mk({ fill: 'none', stroke: on ? '#fff' : '#000', 'stroke-width': f2(W * fw), 'stroke-linecap': cap }));
+      defs.appendChild(mask);
+      line.setAttribute('mask', `url(#${mask.id})`);
+    }
+    g.appendChild(line);
+    // markers on a path of their own, so that the compound mask leaves them whole
+    if (as || ae) g.appendChild(mk({ fill: 'none', stroke: 'none', 'marker-start': ids.s && `url(#${ids.s})`, 'marker-end': ids.e && `url(#${ids.e})` }));
+    svg.appendChild(g);
+    path.setAttribute('stroke', 'none');
+    d.appendChild(svg);
+  }
+
+  // Compound outline of a text box, picture or table: one rectangle per band.
+  function lvCompoundRect(svg, r, o) {
+    const comp = LV_COMPOUND[o.compound];
+    const W = o.strokeWidth * PX;
+    for (const [off, fw] of comp.bands) {
+      const c = r.cloneNode(false);
+      const inset = (off + fw / 2) * W;
+      c.setAttribute('x', f2(inset)); c.setAttribute('y', f2(inset));
+      c.style.width = `calc(100% - ${f2(2 * inset)}px)`; c.style.height = `calc(100% - ${f2(2 * inset)}px)`;
+      c.setAttribute('stroke-width', f2(fw * W));
+      svg.appendChild(c);
+    }
+    r.remove();
+  }
+
+  // Hook at the end of renderObj().
+  function lvDecorate(d, o) {
+    const art = o.borderArt && LV_ART[o.borderArt.name] ? o.borderArt : null;
+    if (o.type === 'shape') {
+      const path = $(':scope > svg:not(.border) path', d);
+      if (path && art) path.setAttribute('stroke', 'none');
+      else if (path && lvHasLine(o)) {
+        const cap = lvCap(o);
+        if (cap) path.setAttribute('stroke-linecap', cap);
+        const open = lvIsOpen(o);
+        const arrows = open && ((o.arrowStart && o.arrowStart.type) || (o.arrowEnd && o.arrowEnd.type));
+        if (arrows || LV_COMPOUND[o.compound]) lvStrokeOverlay(d, o, path, open);
+      }
+    } else {
+      const b = $(':scope > svg.border', d), r = b && $('rect', b);
+      if (b && art) b.remove();
+      else if (r) {
+        const cap = lvCap(o);
+        if (cap) r.setAttribute('stroke-linecap', cap);
+        if (LV_COMPOUND[o.compound]) lvCompoundRect(b, r, o);
+      }
+    }
+    if (art) lvRenderArt(d, o, art);
+  }
+
+  // --- BorderArt: own designs, drawn as tiles in a 100 × 100 box ---
+  // edge: tile on the top edge (y = 0 is the outer side, it repeats along x);
+  // corner: the top-left corner (outer sides at x = 0 and y = 0). The other
+  // edges and corners are mirrored copies.
+  const lvS = (w) => ` fill="none" stroke="currentColor" stroke-width="${w}"`;
+  function lvStar(cx, cy, R, r, n) {
+    const pts = [];
+    for (let i = 0; i < n * 2; i++) { const a = -Math.PI / 2 + i * Math.PI / n, q = i % 2 ? r : R; pts.push(`${f2(cx + Math.cos(a) * q)},${f2(cy + Math.sin(a) * q)}`); }
+    return `<polygon points="${pts.join(' ')}"/>`;
+  }
+  function lvFlower(cx, cy, R, n, pr) {
+    let s = '';
+    for (let i = 0; i < n; i++) { const a = i * 2 * Math.PI / n - Math.PI / 2; s += `<circle cx="${f2(cx + Math.cos(a) * R)}" cy="${f2(cy + Math.sin(a) * R)}" r="${pr}" fill-opacity=".55"/>`; }
+    return s + `<circle cx="${cx}" cy="${cy}" r="${f2(pr * 0.75)}"/>`;
+  }
+  function lvRosette(cx, cy, R, n) {
+    let s = '';
+    for (let i = 0; i < n; i++) s += `<ellipse cx="${cx}" cy="${f2(cy - R / 2)}" rx="${f2(R / 5)}" ry="${f2(R / 2)}" transform="rotate(${f2(i * 360 / n)} ${cx} ${cy})"${i % 2 ? ' fill-opacity=".55"' : ''}/>`;
+    return s + `<circle cx="${cx}" cy="${cy}" r="${f2(R / 5)}"/>`;
+  }
+  const LV_HEART = 'M50,85 C20,62 8,45 8,32 C8,18 20,10 31,10 C40,10 47,16 50,24 C53,16 60,10 69,10 C80,10 92,18 92,32 C92,45 80,62 50,85 Z';
+  const LV_FLAKE = (() => {
+    let s = '';
+    for (let i = 0; i < 6; i++) s += `<g transform="rotate(${i * 60} 50 50)"><path d="M50,50 V12 M50,24 L40,16 M50,24 L60,16 M50,36 L43,30 M50,36 L57,30"${lvS(5)} stroke-linecap="round"/></g>`;
+    return s;
+  })();
+  const LV_ART = {
+    punkte: { name: 'Punkte', edge: '<circle cx="50" cy="50" r="24"/>', corner: `<circle cx="50" cy="50" r="30"${lvS(12)}/><circle cx="50" cy="50" r="9"/>` },
+    kreise: { name: 'Kreise', edge: `<circle cx="50" cy="50" r="36"${lvS(7)}/><circle cx="50" cy="50" r="15" fill-opacity=".5"/>`, corner: `<circle cx="50" cy="50" r="44"${lvS(7)}/><circle cx="50" cy="50" r="27"${lvS(7)}/><circle cx="50" cy="50" r="10"/>` },
+    sterne: { name: 'Sterne', edge: lvStar(50, 53, 40, 16, 5), corner: lvStar(50, 50, 48, 20, 8) },
+    herzen: { name: 'Herzen', edge: `<path d="${LV_HEART}" transform="translate(12 10) scale(.76)"/>`, corner: `<path d="${LV_HEART}" transform="rotate(-45 50 50) translate(4 4) scale(.92)"/>` },
+    rauten: { name: 'Rauten', edge: '<path d="M50,10 L90,50 L50,90 L10,50 Z"/>', corner: '<path fill-rule="evenodd" d="M50,2 L98,50 L50,98 L2,50 Z M50,30 L70,50 L50,70 L30,50 Z"/>' },
+    zickzack: { name: 'Zickzack', edge: `<path d="M0,72 L25,28 L50,72 L75,28 L100,72"${lvS(11)} stroke-linejoin="round"/>`, corner: `<rect x="20" y="20" width="60" height="60"${lvS(11)}/><rect x="40" y="40" width="20" height="20"/>` },
+    wellen: { name: 'Wellen', edge: `<path d="M0,50 C15,12 35,12 50,50 S85,88 100,50"${lvS(10)}/><path d="M0,90 H100"${lvS(4)}/>`, corner: `<circle cx="50" cy="50" r="27"${lvS(10)}/><circle cx="50" cy="50" r="9"/><path d="M90,100 V90 H100"${lvS(4)}/>` },
+    kordel: { name: 'Kordel', edge: `<ellipse cx="50" cy="50" rx="52" ry="21" transform="rotate(-38 50 50)"${lvS(9)}/>`, corner: `<circle cx="50" cy="50" r="32"${lvS(9)}/><circle cx="50" cy="50" r="14"${lvS(9)}/>` },
+    kette: { name: 'Kette', edge: `<ellipse cx="50" cy="50" rx="34" ry="17"${lvS(9)}/><ellipse cx="100" cy="50" rx="13" ry="24"${lvS(9)}/>`, corner: `<circle cx="50" cy="50" r="26"${lvS(9)}/>` },
+    ranken: {
+      name: 'Ranken',
+      edge: `<path d="M0,60 C25,32 75,88 100,60"${lvS(6)}/><path d="M30,47 C29,27 42,18 54,13 C52,30 45,41 30,47 Z"/><path d="M70,73 C71,90 60,96 48,98 C50,85 57,77 70,73 Z" fill-opacity=".6"/>`,
+      corner: `<path d="M100,60 C72,60 60,72 60,100"${lvS(6)}/><path d="M66,66 C50,50 30,56 26,40 C22,24 40,18 48,30 C54,40 42,46 38,38"${lvS(6)} stroke-linecap="round"/><path d="M78,62 C70,44 78,30 92,24 C94,40 88,54 78,62 Z"/><path d="M62,78 C44,70 30,78 24,92 C40,94 54,88 62,78 Z" fill-opacity=".6"/>`,
+    },
+    blumen: { name: 'Blumen', edge: lvFlower(50, 50, 20, 5, 15), corner: lvFlower(50, 50, 26, 8, 15) },
+    schneeflocken: { name: 'Schneeflocken', edge: `<g transform="translate(8 8) scale(.84)">${LV_FLAKE}</g>`, corner: `<circle cx="50" cy="50" r="46" fill-opacity=".15"/>${LV_FLAKE}` },
+    schleifen: { name: 'Schleifen', edge: '<path d="M50,50 L16,28 C10,40 10,60 16,72 Z M50,50 L84,28 C90,40 90,60 84,72 Z"/><circle cx="50" cy="50" r="9"/>', corner: '<g transform="rotate(45 50 50)"><path d="M50,50 L10,24 C2,40 2,60 10,76 Z M50,50 L90,24 C98,40 98,60 90,76 Z"/><path d="M50,50 L36,94 H46 Z M50,50 L64,94 H54 Z" fill-opacity=".6"/><circle cx="50" cy="50" r="11"/></g>' },
+    doppelrahmen: { name: 'Doppelrahmen mit Eckquadraten', edge: '<rect x="0" y="16" width="100" height="16"/><rect x="0" y="62" width="100" height="8"/>', corner: '<path fill-rule="evenodd" d="M4,4 H96 V96 H4 Z M30,30 V70 H70 V30 Z"/><rect x="42" y="42" width="16" height="16"/>' },
+    zierlinie: { name: 'Zierlinie', edge: '<rect x="0" y="46" width="100" height="8"/><path d="M50,32 L62,50 L50,68 L38,50 Z"/>', corner: lvRosette(50, 50, 46, 8) },
+    ecken: { name: 'Ecken-Ornament', edge: `<path d="M0,30 H100"${lvS(6)}/><path d="M0,58 H100"${lvS(11)}/>`, corner: `<path d="M30,100 V46 A16,16 0 0 1 46,30 H100"${lvS(6)}/><path d="M58,100 V72 A14,14 0 0 1 72,58 H100"${lvS(11)}/><circle cx="17" cy="17" r="13"/><path d="M17,44 C17,30 30,17 44,17"${lvS(6)}/><circle cx="44" cy="44" r="7"/>` },
+    schachbrett: { name: 'Schachbrett', edge: '<rect x="0" y="0" width="50" height="50"/><rect x="50" y="50" width="50" height="50"/>', corner: '<rect x="0" y="0" width="50" height="50"/><rect x="50" y="50" width="50" height="50"/>' },
+    baender: { name: 'Schrägstreifen', edge: '<path d="M0,0 H25 L75,100 H50 Z M50,0 H75 L100,50 V0 Z M0,50 L25,100 H0 Z"/>', corner: '<rect x="0" y="0" width="100" height="100"/>' },
+  };
+
+  // Markup (inside an <svg>) of a BorderArt frame for a w × h px box, tiles t px.
+  function lvArtMarkup(name, w, h, t) {
+    const A = LV_ART[name];
+    if (!A || !(w > 0) || !(h > 0) || !(t > 0)) return '';
+    t = Math.min(t, w / 2, h / 2);
+    const b = t / 100;
+    const g = (m, body) => `<g transform="matrix(${m.map(f2).join(' ')})">${body}</g>`;
+    let s = '';
+    const edges = (len, fn) => {
+      const L = len - 2 * t;
+      if (L <= 0.5) return;
+      const n = Math.max(1, Math.round(L / t)), a = L / n / 100;
+      for (let i = 0; i < n; i++) fn(a, t + i * L / n);
+    };
+    edges(w, (a, x0) => { s += g([a, 0, 0, b, x0, 0], A.edge) + g([a, 0, 0, -b, x0, h], A.edge); });
+    edges(h, (a, y0) => { s += g([0, a, b, 0, 0, y0], A.edge) + g([0, a, -b, 0, w, y0], A.edge); });
+    s += g([b, 0, 0, b, 0, 0], A.corner) + g([-b, 0, 0, b, w, 0], A.corner) + g([b, 0, 0, -b, 0, h], A.corner) + g([-b, 0, 0, -b, w, h], A.corner);
+    return `<g fill="currentColor">${s}</g>`;
+  }
+
+  function lvRenderArt(d, o, art) {
+    const t = Math.max(1, +art.width || 16) * PX;
+    const svg = document.createElementNS(SVGNS, 'svg');
+    svg.setAttribute('class', 'lv-art');
+    svg.style.color = art.color || '#000000';
+    svg.innerHTML = lvArtMarkup(art.name, Math.max(o.w, 0.5) * PX, Math.max(o.h, 0.5) * PX, t);
+    d.appendChild(svg);
+    if (o.type === 'text' && !o.wordart) {
+      const wd = Math.min(+art.width || 16, o.w / 2, o.h / 2);
+      d.style.padding = (o.pad || [3.6, 3.6, 3.6, 3.6]).map((v) => (v + wd) * PX + 'px').join(' ');
+    }
+  }
+
+  // --- applying line settings ---
+  function lvTargets(needOpen) {
+    const sel = selObjs();
+    if (!sel.length) { status('Bitte zuerst ein Objekt oder eine Linie markieren.'); return null; }
+    if (needOpen) {
+      const lines = sel.filter(lvIsOpen);
+      if (!lines.length) { status('Pfeilspitzen gibt es nur bei Linien und offenen Formen.'); return null; }
+      return lines;
+    }
+    return sel;
+  }
+
+  function lvSetProps(objs, fn) {
+    if (!objs) return;
+    checkpoint();
+    for (const o of objs) {
+      fn(o);
+      if (!lvHasLine(o) && !o.borderArt) { o.stroke = o.stroke && o.stroke !== 'none' ? o.stroke : '#000000'; o.strokeWidth = o.strokeWidth || 1; }
+      for (const k of ['cap', 'compound', 'arrowStart', 'arrowEnd']) if (!o[k] || (typeof o[k] === 'object' && !o[k].type)) delete o[k];
+    }
+    renderCanvas(); renderThumbs();
+  }
+
+  // --- previews for menus and dialogs ---
+  function lvLinePreview(o, w, h) {
+    const t = { type: 'shape', x: 0, y: 0, w: w / PX, h: h / PX, vw: w, vh: h, d: `M6,${h / 2} L${w - 6},${h / 2}`, fill: 'none', stroke: '#1f1f1f', strokeWidth: 2, ...o };
+    const d = renderObj(t, {});
+    d.style.position = 'relative'; d.style.left = '0'; d.style.top = '0';
+    d.classList.add('lv-preview');
+    return d;
+  }
+
+  function lvMenu(btn, title, items) {
+    let m = $('#lv-menu');
+    if (!m) {
+      m = el('div', null, document.body); m.id = 'lv-menu';
+      document.addEventListener('mousedown', (e) => { if (!e.target.closest('#lv-menu') && !e.target.closest('[data-cmd^="lv-"][data-cmd$="-menu"]')) m.hidden = true; });
+      window.addEventListener('keydown', (e) => { if (e.key === 'Escape') m.hidden = true; });
+    }
+    if (!m.hidden && m.dataset.for === title) { m.hidden = true; return; }
+    m.dataset.for = title;
+    m.innerHTML = '';
+    el('div', 'lv-menu-title', m).textContent = title;
+    for (const it of items) {
+      if (it === '-') { el('div', 'sep', m); continue; }
+      const b = el('button', null, m);
+      if (it.preview) b.appendChild(it.preview);
+      el('span', 'lbl', b).textContent = it.label;
+      if (it.on) b.classList.add('on');
+      b.addEventListener('click', () => { m.hidden = true; it.run(); });
+    }
+    m.hidden = false;
+    const r = btn.getBoundingClientRect();
+    m.style.left = Math.max(4, Math.min(r.left, innerWidth - m.offsetWidth - 4)) + 'px';
+    m.style.top = r.bottom + 2 + 'px';
+  }
+
+  const lvBtn = (cmd) => $(`.panel.active [data-cmd="${cmd}"]`) || $(`[data-cmd="${cmd}"]`);
+
+  function lvDashMenu() {
+    const o = selObjs()[0] || {};
+    const items = LV_DASHES.map(([v, n]) => ({ label: n, on: (o.dash || 'solid') === v, preview: lvLinePreview({ dash: v }, 96, 14), run: () => lvSetProps(lvTargets(), (x) => { x.dash = v; }) }));
+    items.push('-');
+    for (const [v, n] of LV_COMPOUNDS) items.push({ label: n === 'Einfach' ? 'Einfache Linie' : n === 'Doppelt' ? 'Doppellinie' : 'Dreifachlinie', on: (o.compound || '') === v, preview: lvLinePreview({ compound: v, strokeWidth: v ? 4.5 : 2 }, 96, 14), run: () => lvSetProps(lvTargets(), (x) => { x.compound = v; if (v && (x.strokeWidth || 0) < 3) x.strokeWidth = 3; }) });
+    items.push('-');
+    for (const [v, n] of LV_CAPS) items.push({ label: 'Linienenden: ' + n, on: (o.cap || '') === v, run: () => lvSetProps(lvTargets(), (x) => { x.cap = v; }) });
+    items.push('-', { label: 'Weitere Linien …', run: formatObjectDialog });
+    lvMenu(lvBtn('lv-dash-menu'), 'Strichart', items);
+  }
+
+  const LV_ARROW_PRESETS = [
+    ['Kein Pfeil', null, null], ['Pfeil am Ende', null, 'arrow'], ['Pfeil am Anfang', 'arrow', null], ['Pfeile an beiden Enden', 'arrow', 'arrow'],
+    ['Offener Pfeil am Ende', null, 'open'], ['Spitzer Pfeil am Ende', null, 'stealth'], ['Offene Pfeile an beiden Enden', 'open', 'open'],
+    ['Raute an beiden Enden', 'diamond', 'diamond'], ['Kreis an beiden Enden', 'circle', 'circle'], ['Kreis und Pfeil', 'circle', 'arrow'],
+  ];
+
+  function lvArrowMenu() {
+    const items = LV_ARROW_PRESETS.map(([n, s, e]) => ({
+      label: n,
+      preview: lvLinePreview({ arrowStart: s ? { type: s, size: 'M' } : undefined, arrowEnd: e ? { type: e, size: 'M' } : undefined, strokeWidth: 1.5 }, 96, 16),
+      run: () => lvSetProps(lvTargets(true), (x) => {
+        x.arrowStart = s ? { type: s, size: (x.arrowStart && x.arrowStart.size) || 'M' } : null;
+        x.arrowEnd = e ? { type: e, size: (x.arrowEnd && x.arrowEnd.size) || 'M' } : null;
+      }),
+    }));
+    items.push('-');
+    for (const [v, n] of LV_SIZES) items.push({ label: 'Pfeilgröße: ' + n, run: () => lvSetProps(lvTargets(true), (x) => { for (const k of ['arrowStart', 'arrowEnd']) if (x[k]) x[k] = { ...x[k], size: v }; }) });
+    items.push('-', { label: 'Weitere Pfeile …', run: formatObjectDialog });
+    lvMenu(lvBtn('lv-arrow-menu'), 'Pfeile', items);
+  }
+
+  // --- Objekt formatieren: line type, arrowheads, BorderArt ---
+  function lvDialogHtml(sel) {
+    const o = sel[0];
+    const open = sel.some(lvIsOpen);
+    const sel2 = (id, list, cur) => `<select id="${id}" class="lv-narrow">${lvOpts(list, cur)}</select>`;
+    let h = `<h3>Linienart</h3><div class="fmt-row"><label>Linientyp ${sel2('lv-compound', LV_COMPOUNDS, o.compound)}</label><label>Enden ${sel2('lv-cap', LV_CAPS, o.cap)}</label></div>`;
+    if (open) {
+      const a = sel.find(lvIsOpen);
+      const as = a.arrowStart || {}, ae = a.arrowEnd || {};
+      h += `<h3>Pfeile</h3><div class="fmt-row"><label>Anfang ${sel2('lv-as-type', LV_ARROWS, as.type)}</label><label>Größe ${sel2('lv-as-size', LV_SIZES, as.size || 'M')}</label></div>
+        <div class="fmt-row"><label>Ende ${sel2('lv-ae-type', LV_ARROWS, ae.type)}</label><label>Größe ${sel2('lv-ae-size', LV_SIZES, ae.size || 'M')}</label></div>`;
+    }
+    const art = o.borderArt || {};
+    h += `<h3>Rahmenart</h3><div class="fmt-row"><label>Muster <select id="lv-art">${lvOpts([['', 'Keine'], ...Object.entries(LV_ART).map(([k, v]) => [k, v.name])], art.name)}</select></label></div>
+      <div class="fmt-row"><label>Breite (pt) <input id="lv-art-w" type="number" min="4" max="72" step="1" value="${art.width || 16}"></label><label>Farbe <input id="lv-art-c" type="color" value="${toHex(art.color || o.stroke, '#000000')}"></label></div>`;
+    return h;
+  }
+
+  function lvDialogApply(sel, touched) {
+    const has = (id) => touched.has(id) && $('#' + id);
+    for (const x of sel) {
+      if (has('lv-compound')) { const v = $('#lv-compound').value; if (v) x.compound = v; else delete x.compound; }
+      if (has('lv-cap')) { const v = $('#lv-cap').value; if (v) x.cap = v; else delete x.cap; }
+      if (lvIsOpen(x)) {
+        for (const [k, t, s] of [['arrowStart', 'lv-as-type', 'lv-as-size'], ['arrowEnd', 'lv-ae-type', 'lv-ae-size']]) {
+          if (!has(t) && !has(s)) continue;
+          const type = $('#' + t).value;
+          if (type) x[k] = { type, size: $('#' + s).value || 'M' }; else delete x[k];
+        }
+      }
+      if (has('lv-art') || has('lv-art-w') || has('lv-art-c')) {
+        const name = $('#lv-art').value;
+        if (name) x.borderArt = { name, width: Math.min(72, Math.max(4, +$('#lv-art-w').value || 16)), color: $('#lv-art-c').value };
+        else delete x.borderArt;
+      }
+    }
+  }
+
+  // --- "Rahmenart" dialog with a gallery ---
+  async function lvBorderArtDialog() {
+    if (state.editing) finishEditing();
+    const sel = selObjs().filter((o) => o.type !== 'table');
+    if (!sel.length) { status('Bitte zuerst ein Textfeld, eine Form oder ein Bild markieren.'); return; }
+    const cur = sel[0].borderArt || {};
+    let pick = cur.name && LV_ART[cur.name] ? cur.name : '';
+    const color = toHex(cur.color || sel[0].stroke, '#000000');
+    const tiles = [['', 'Keine'], ...Object.entries(LV_ART).map(([k, v]) => [k, v.name])].map(([k, n]) =>
+      `<button type="button" data-art="${k}" title="${n}"${k === pick ? ' class="on"' : ''}>${k ? `<svg width="76" height="52">${lvArtMarkup(k, 76, 52, 13)}</svg>` : '<span class="none">Keine</span>'}<span class="lbl">${n}</span></button>`).join('');
+    const body = `<div class="lv-art-dlg"><div class="lv-art-grid" style="color:${color}">${tiles}</div>
+      <div class="fmt-row"><label>Breite (pt) <input id="lv-artd-w" type="number" min="4" max="72" step="1" value="${cur.width || 16}"></label><label>Farbe <input id="lv-artd-c" type="color" value="${color}"></label></div>
+      <div class="hint">Die Rahmenart wird innerhalb des Rahmens gezeichnet und ersetzt die einfache Linie. Sie wird mit gedruckt.</div></div>`;
+    const r = await dialog('Rahmenart', body, ['OK', 'Abbrechen'], (b) => {
+      b.addEventListener('click', (e) => {
+        const t = e.target.closest('[data-art]');
+        if (!t) return;
+        pick = t.dataset.art;
+        $$('[data-art]', b).forEach((x) => x.classList.toggle('on', x === t));
+      });
+      b.addEventListener('dblclick', (e) => { if (e.target.closest('[data-art]')) $('#dialog .buttons button.primary').click(); });
+      $('#lv-artd-c', b).addEventListener('input', (e) => { $('.lv-art-grid', b).style.color = e.target.value; });
+    });
+    if (r !== 0) return;
+    const width = Math.min(72, Math.max(4, +$('#lv-artd-w').value || 16)), c = $('#lv-artd-c').value;
+    checkpoint();
+    for (const o of sel) { if (pick) o.borderArt = { name: pick, width, color: c }; else delete o.borderArt; }
+    renderCanvas(); renderThumbs();
+  }
+
+  // --- ruler guides dialog ---
+  async function lvGuidesDialog() {
+    if (!state.doc) return;
+    if (state.editing) finishEditing();
+    const g = state.doc.guides || {};
+    const work = { x: [...(g.x || [])], y: [...(g.y || [])] };
+    const pg = curPage();
+    const cm = (pt) => (pt / 72 * 2.54).toFixed(2).replace('.', ',');
+    let pending = false;
+    const list = (b) => {
+      const s = $('#lv-g-list', b);
+      s.innerHTML = '';
+      for (const ax of ['y', 'x']) {
+        work[ax].map((v, i) => [v, i]).sort((p, q) => p[0] - q[0]).forEach(([v, i]) => s.add(new Option(`${ax === 'y' ? 'Waagerecht' : 'Senkrecht'}: ${cm(v)} cm ${ax === 'y' ? 'von oben' : 'von links'}`, ax + ':' + i)));
+      }
+      $('#lv-g-count', b).textContent = `${work.x.length + work.y.length} Führungslinien`;
+    };
+    const add = (b) => {
+      const ax = $('#lv-g-axis', b).value;
+      const v = parseFloat(String($('#lv-g-pos', b).value).replace(',', '.')) / 2.54 * 72;
+      const max = ax === 'x' ? pg.w : pg.h;
+      pending = false;
+      if (!(v >= 0 && v <= max)) { $('#lv-g-msg', b).textContent = `Bitte eine Position zwischen 0 und ${cm(max)} cm eingeben.`; return; }
+      $('#lv-g-msg', b).textContent = '';
+      if (!work[ax].some((x) => Math.abs(x - v) < 0.01)) work[ax].push(Math.round(v * 100) / 100);
+      list(b);
+    };
+    const body = `<div class="lv-guides">
+      <div class="fmt-row"><label>Richtung <select id="lv-g-axis"><option value="y">Waagerecht</option><option value="x">Senkrecht</option></select></label></div>
+      <div class="fmt-row"><label>Position (cm) <input id="lv-g-pos" type="number" step="0.1" min="0" value="1"></label><button type="button" id="lv-g-add">Hinzufügen</button></div>
+      <div id="lv-g-msg" class="hint"></div>
+      <select id="lv-g-list" size="8"></select>
+      <div class="lv-g-btns"><span id="lv-g-count"></span><button type="button" id="lv-g-del">Entfernen</button><button type="button" id="lv-g-clear">Alle entfernen</button></div>
+      <div class="hint">Position von der oberen (waagerecht) bzw. linken (senkrecht) Seitenkante. Führungslinien werden nicht gedruckt. Sie lassen sich auch aus den Linealen ziehen und zum Löschen von der Seite ziehen.</div></div>`;
+    const r = await dialog('Linealführungslinien', body, ['OK', 'Abbrechen'], (b) => {
+      list(b);
+      $('#lv-g-pos', b).addEventListener('input', () => { pending = true; });
+      $('#lv-g-add', b).addEventListener('click', () => add(b));
+      $('#lv-g-del', b).addEventListener('click', () => {
+        const s = $('#lv-g-list', b);
+        const picked = [...s.selectedOptions].map((op) => op.value.split(':')).sort((p, q) => q[1] - p[1]);
+        for (const [ax, i] of picked) work[ax].splice(+i, 1);
+        list(b);
+      });
+      $('#lv-g-clear', b).addEventListener('click', () => { work.x = []; work.y = []; list(b); });
+      $('#lv-g-list', b).addEventListener('change', (e) => {
+        const [ax, i] = e.target.value.split(':');
+        $('#lv-g-axis', b).value = ax; $('#lv-g-pos', b).value = (work[ax][+i] / 72 * 2.54).toFixed(2);
+      });
+    });
+    if (r !== 0) return;
+    if (pending) add($('#dialog .body'));
+    const old = JSON.stringify({ x: g.x || [], y: g.y || [] });
+    if (old === JSON.stringify(work)) return;
+    checkpoint();
+    state.doc.guides = work;
+    $('#show-guides').checked = true; document.body.classList.remove('hide-guides');
+    renderCanvas();
+    status(`${work.x.length + work.y.length} Führungslinien.`);
+  }
+
+  // --- zoom levels, go to page ---
+  function lvZoomSelection() {
+    const sel = selObjs();
+    if (!sel.length) { status('Bitte zuerst Objekte markieren.'); return; }
+    const b = bboxOf(sel), wrap = $('#canvas-wrap');
+    setZoom(Math.min((wrap.clientWidth - 80) / (Math.max(b.w, 12) * PX), (wrap.clientHeight - 80) / (Math.max(b.h, 12) * PX)));
+    const pr = $('#current-page').getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+    const z = PX * state.zoom;
+    wrap.scrollLeft += pr.left - wr.left + (b.x + b.w / 2) * z - wrap.clientWidth / 2;
+    wrap.scrollTop += pr.top - wr.top + (b.y + b.h / 2) * z - wrap.clientHeight / 2;
+    drawRulers();
+  }
+
+  function lvZoomTo(v) {
+    if (v === 'page') zoomToPage();
+    else if (v === 'width') zoomToWidth();
+    else if (v === 'sel') lvZoomSelection();
+    else if (+v > 0) setZoom(+v / 100);
+  }
+
+  async function lvGotoDialog() {
+    if (!state.doc) return;
+    if (state.editing) finishEditing();
+    const n = state.doc.pages.length;
+    const r = await dialog('Gehe zu Seite', `<label>Seitenzahl (1–${n}) <input id="lv-goto" type="number" min="1" max="${n}" step="1" value="${state.page + 1}"></label>`, ['OK', 'Abbrechen'], (b) => { $('#lv-goto', b).select(); });
+    if (r !== 0) return;
+    const v = Math.round(+$('#lv-goto').value);
+    if (!(v >= 1 && v <= n)) { status(`Diese Seite gibt es nicht (1–${n}).`); return; }
+    if (state.editMaster) toggleMaster();
+    gotoPage(v - 1);
+    lvScrollToCurrent();
+  }
+
+  function lvScrollToCurrent() {
+    const p = $('#current-page'), wrap = $('#canvas-wrap');
+    if (!p) return;
+    const pr = p.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+    if (pr.top < wr.top || pr.bottom > wr.bottom) wrap.scrollTop += pr.top - wr.top - 20;
+  }
+
+  // --- two-page view: page 1 alone, then 2|3, 4|5 … like a brochure ---
+  function lvFacingIndex() {
+    if (!state.lvSpread || state.editMaster || !state.doc) return -1;
+    const i = state.page, n = state.doc.pages.length;
+    if (i === 0) return -1;
+    const j = i % 2 ? i + 1 : i - 1;
+    return j >= 1 && j < n ? j : -1;
+  }
+
+  // Factor for the page width when zooming to fit (two pages side by side).
+  function lvViewPages() { return lvFacingIndex() >= 0 ? 2 : 1; }
+
+  // Hook in renderCanvas(), right after the current page was added.
+  function lvSpreadCanvas(canvas, p) {
+    canvas.classList.toggle('lv-spread', !!state.lvSpread && !state.editMaster);
+    const j = lvFacingIndex();
+    if (j < 0) return;
+    const n = state.doc.pages.length, rec = previewRecord();
+    const fp = renderPage(state.doc.pages[j], state.zoom, false);
+    fp.classList.add('lv-facing');
+    fp.dataset.page = j;
+    fp.title = `Seite ${j + 1} (zum Bearbeiten klicken)`;
+    const row = el('div', 'lv-spread-row');
+    canvas.insertBefore(row, p);
+    if (j < state.page) row.append(fp, p); else row.append(p, fp);
+    fillFields(fp, rec);
+    fillPageNumbers(fp, j + 1, n);
+    layoutFlow(fp, rec);
+    layoutTabs(fp);
+  }
+
+  function lvToggleSpread() {
+    if (state.editing) finishEditing();
+    state.lvSpread = !state.lvSpread;
+    $$('[data-cmd="lv-spread"]').forEach((b) => b.classList.toggle('on', state.lvSpread));
+    renderCanvas();
+    zoomToPage();
+    status(state.lvSpread ? 'Zwei-Seiten-Ansicht: Seite 1 einzeln, dann 2|3, 4|5 … Auf die Nachbarseite klicken, um sie zu bearbeiten.' : 'Einzelseitenansicht.');
+  }
+
+  function initLinesView() {
+    Object.assign(commands, {
+      'lv-dash-menu': lvDashMenu,
+      'lv-arrow-menu': lvArrowMenu,
+      'lv-borderart': lvBorderArtDialog,
+      'lv-guides': lvGuidesDialog,
+      'lv-goto': lvGotoDialog,
+      'lv-spread': lvToggleSpread,
+      'lv-zoom-sel': lvZoomSelection,
+    });
+    SHORTCUTS.splice(SHORTCUTS.length - 1, 0, ['Strg+G', 'Gehe zu Seite']);
+    const zs = $('#lv-zoom');
+    if (zs) zs.addEventListener('change', () => { const v = zs.value; zs.value = ''; if (v) lvZoomTo(v); });
+    const wrap = $('#canvas-wrap');
+    // A click on the facing page makes it the current page (and selects the object there).
+    wrap.addEventListener('mousedown', (ev) => {
+      const fp = ev.button === 0 && ev.target.closest('.lv-facing');
+      if (!fp) return;
+      ev.preventDefault(); ev.stopPropagation();
+      const x = ev.clientX, y = ev.clientY;
+      gotoPage(+fp.dataset.page);
+      const t = document.elementFromPoint(x, y);
+      const od = t && t.closest('#current-page .obj:not(.from-master)');
+      if (od) select(od.dataset.id);
+    }, true);
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'g') { e.preventDefault(); lvGotoDialog(); }
+    });
+  }
+  // ---------- end of lines and view ----------
 
   // ---------- wiring ----------
 
@@ -8356,7 +8976,7 @@
     $('#line-spacing').addEventListener('change', (e) => { if (e.target.value) setParaStyle('lineHeight', e.target.value); e.target.value = ''; });
     $('#para-after').addEventListener('change', (e) => { if (e.target.value !== '') setParaStyle('marginBottom', e.target.value + 'pt'); e.target.value = ''; });
     $('#line-width').addEventListener('change', (e) => { if (e.target.value !== '') setLine('strokeWidth', +e.target.value); e.target.value = ''; });
-    $('#line-dash').addEventListener('change', (e) => { if (e.target.value) setLine('dash', e.target.value); e.target.value = ''; });
+    if ($('#line-dash')) $('#line-dash').addEventListener('change', (e) => { if (e.target.value) setLine('dash', e.target.value); e.target.value = ''; });
     $('#fill-color').addEventListener('input', (e) => applyColor('fill', e.target.value));
     $('#fill-color2').addEventListener('input', (e) => applyColor('fill', e.target.value));
     $('#line-color2').addEventListener('input', (e) => applyColor('line', e.target.value));
@@ -8391,6 +9011,7 @@
     initTextFlow();
     initTextFormatting();
     initPublishing();
+    initLinesView();
 
     window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();
