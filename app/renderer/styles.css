@@ -255,3 +255,23 @@ body.editing-master #master-banner { display: block; }
 /* text that does not fit its box (screen only) */
 .page.interactive .obj.text.overflow::after { content: '…'; position: absolute; right: -1px; bottom: -13px; height: 12px; line-height: 8px; padding: 0 4px; font: bold 12px sans-serif; color: #c00000; background: #fff; border: 1px solid #c00000; pointer-events: none; }
 .ic-fontdl{-webkit-mask-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M2%2018L7%204h2l5%2014h-2.4l-1.2-3.5H5.6L4.4%2018z%20M6.3%2012.5h3.4L8%207.4z%22%20fill%3D%22%23000%22/%3E%3Cpath%20d%3D%22M18%204v10%20M14.5%2010.5L18%2014l3.5-3.5%20M14%2019h8%22%20fill%3D%22none%22%20stroke%3D%22%23000%22%20stroke-width%3D%222%22/%3E%3C/svg%3E")}
+
+/* ---------- groups and tables ---------- */
+#selection.multi.group { border-style: solid; }
+#selection.multi.group .h, #selection.multi.group .rot { display: block; }
+#ribbon-tabs .tab.ctx-tab { color: #ffe9a8; font-weight: 600; }
+#ribbon-tabs .tab.ctx-tab.active { color: var(--accent); }
+.obj.table { overflow: visible; }
+.obj.table > .cell { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; overflow: visible; }
+.obj.table .content { outline: none; word-wrap: break-word; overflow-wrap: break-word; white-space: pre-wrap; font-family: 'Calibri', sans-serif; font-size: 11pt; line-height: 1.2; flex: none; }
+.obj.table .content p { margin: 0; }
+.obj.table .content .tab { display: inline-block; white-space: pre; }
+.obj.table .content ul, .obj.table .content ol { margin: 0; padding-left: 1.4em; }
+.obj.table .content .field { background: rgba(43,123,214,.14); border-radius: 2px; }
+body.merge-preview .obj.table .content .field, #print-root .obj.table .field { background: none; }
+.obj.table:not(.editing) .content { user-select: none; }
+.obj.table.editing .content[contenteditable="true"] { cursor: text; }
+.obj.table > svg.tlines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.obj.table > svg.tlines line.tgrid { stroke: #9bb7d8; stroke-width: 1px; stroke-dasharray: 3 3; }
+.page:not(.interactive) .obj.table > svg.tlines line.tgrid, body.hide-guides .obj.table > svg.tlines line.tgrid { display: none; }
+.page.interactive .obj.table > .cell.tsel { box-shadow: inset 0 0 0 999px rgba(43,123,214,.22); }

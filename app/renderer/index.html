@@ -27,6 +27,7 @@
     <button class="tab" data-tab="mail">Sendungen</button>
     <button class="tab" data-tab="view">Ansicht</button>
     <button class="tab" data-tab="format">Format</button>
+    <button class="tab ctx-tab" data-tab="table" id="table-tab" hidden>Tabellenlayout</button>
   </nav>
 
   <section id="ribbon">
@@ -120,6 +121,10 @@
             </div>
           </div>
           <div class="col">
+            <button data-cmd="group" title="Markierte Objekte gruppieren (Strg+Umschalt+G)"><i class="ic ic-group"></i>Gruppieren</button>
+            <button data-cmd="ungroup" title="Gruppierung aufheben (Strg+Umschalt+G)"><i class="ic ic-ungroup"></i>Aufheben</button>
+          </div>
+          <div class="col">
             <div class="row">
               <button data-cmd="rotate-left" title="90° nach links drehen"><i class="ic ic-rl"></i></button>
               <button data-cmd="rotate-right" title="90° nach rechts drehen"><i class="ic ic-rr"></i></button>
@@ -161,6 +166,12 @@
           </div>
         </div>
         <label>Text und Bilder</label>
+      </div>
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="table-insert" title="Tabelle mit Zeilen und Spalten einfügen"><i class="ic ic-table"></i><span>Tabelle</span></button>
+        </div>
+        <label>Tabellen</label>
       </div>
       <div class="group">
         <div class="row">
@@ -208,6 +219,10 @@
             <button data-cmd="forward" title="Eine Ebene nach vorne"><i class="ic ic-front"></i>Ebene nach vorne</button>
             <button data-cmd="backward" title="Eine Ebene nach hinten"><i class="ic ic-back"></i>Ebene nach hinten</button>
           </div>
+          <div class="col">
+            <button data-cmd="group" title="Markierte Objekte gruppieren (Strg+Umschalt+G)"><i class="ic ic-group"></i>Gruppieren</button>
+            <button data-cmd="ungroup" title="Gruppierung aufheben (Strg+Umschalt+G)"><i class="ic ic-ungroup"></i>Gruppierung aufheben</button>
+          </div>
           <button class="big" data-cmd="format-object" title="Größe, Position, Füllung, Linie und Ränder genau einstellen"><i class="ic ic-fill"></i><span>Objekt<br>formatieren</span></button>
         </div>
         <label>Anordnen</label>
@@ -218,6 +233,75 @@
           <button class="big" data-cmd="crop-image"><i class="ic ic-crop"></i><span>Zuschneiden</span></button>
         </div>
         <label>Bild</label>
+      </div>
+    </div>
+
+    <div class="panel" data-panel="table">
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="table-select-all" title="Alle Zellen markieren"><i class="ic ic-table"></i><span>Alle Zellen<br>markieren</span></button>
+          <div class="col">
+            <button data-cmd="table-del-rows" title="Markierte Zeilen löschen"><i class="ic ic-tdelrow"></i>Zeilen löschen</button>
+            <button data-cmd="table-del-cols" title="Markierte Spalten löschen"><i class="ic ic-tdelcol"></i>Spalten löschen</button>
+            <button data-cmd="table-delete" title="Ganze Tabelle löschen"><i class="ic ic-delete"></i>Tabelle löschen</button>
+          </div>
+        </div>
+        <label>Tabelle</label>
+      </div>
+      <div class="group">
+        <div class="row">
+          <div class="col">
+            <button data-cmd="table-row-above" title="Zeile oberhalb einfügen"><i class="ic ic-trowabove"></i>Oberhalb einfügen</button>
+            <button data-cmd="table-row-below" title="Zeile unterhalb einfügen"><i class="ic ic-trowbelow"></i>Unterhalb einfügen</button>
+          </div>
+          <div class="col">
+            <button data-cmd="table-col-left" title="Spalte links einfügen"><i class="ic ic-tcolleft"></i>Links einfügen</button>
+            <button data-cmd="table-col-right" title="Spalte rechts einfügen"><i class="ic ic-tcolright"></i>Rechts einfügen</button>
+          </div>
+        </div>
+        <label>Zeilen und Spalten</label>
+      </div>
+      <div class="group">
+        <div class="col">
+          <button data-cmd="table-merge" title="Markierte Zellen zu einer verbinden"><i class="ic ic-tmerge"></i>Zellen verbinden</button>
+          <button data-cmd="table-split" title="Verbundene Zellen wieder teilen"><i class="ic ic-tsplit"></i>Zellen teilen</button>
+        </div>
+        <label>Zusammenführen</label>
+      </div>
+      <div class="group">
+        <div class="col">
+          <button data-cmd="table-size" title="Zeilenhöhe und Spaltenbreite genau einstellen"><i class="ic ic-ruler"></i>Höhe und Breite …</button>
+          <button data-cmd="table-dist-cols" title="Markierte (oder alle) Spalten gleich breit machen"><i class="ic ic-odh"></i>Spalten verteilen</button>
+          <button data-cmd="table-dist-rows" title="Markierte (oder alle) Zeilen gleich hoch machen"><i class="ic ic-odv"></i>Zeilen verteilen</button>
+        </div>
+        <label>Zellengröße</label>
+      </div>
+      <div class="group">
+        <div class="col">
+          <div class="row">
+            <button data-cmd="table-valign-top" title="Text oben in der Zelle"><i class="ic ic-vt"></i></button>
+            <button data-cmd="table-valign-middle" title="Text mittig in der Zelle"><i class="ic ic-vm"></i></button>
+            <button data-cmd="table-valign-bottom" title="Text unten in der Zelle"><i class="ic ic-vb"></i></button>
+          </div>
+          <label class="color wide" title="Füllfarbe der markierten Zellen"><i class="ic ic-fill"></i>Zellfarbe<input type="color" id="tb-fill" value="#ffff99"></label>
+          <button data-cmd="table-fill-none">Keine Zellfarbe</button>
+        </div>
+        <label>Zellen</label>
+      </div>
+      <div class="group">
+        <div class="col">
+          <select id="tb-border-mode" title="Rahmen der markierten Zellen (ohne Markierung: ganze Tabelle)">
+            <option value="">Rahmen …</option><option value="all">Alle Rahmen</option><option value="outer">Außenrahmen</option><option value="inner">Innere Rahmen</option>
+            <option value="innerH">Innen waagerecht</option><option value="innerV">Innen senkrecht</option><option value="top">Rahmen oben</option><option value="bottom">Rahmen unten</option>
+            <option value="left">Rahmen links</option><option value="right">Rahmen rechts</option><option value="none">Kein Rahmen</option>
+          </select>
+          <div class="row">
+            <label class="color" title="Rahmenfarbe"><i class="ic ic-line"></i><input type="color" id="tb-border-color" value="#000000"></label>
+            <select id="tb-border-width" title="Rahmenstärke"><option value="0.5">½ pt</option><option value="0.75" selected>¾ pt</option><option value="1">1 pt</option><option value="1.5">1½ pt</option><option value="2.25">2¼ pt</option><option value="3">3 pt</option><option value="4.5">4½ pt</option></select>
+          </div>
+          <button data-cmd="table-borders" title="Gewählten Rahmen mit Farbe und Stärke anwenden">Rahmen anwenden</button>
+        </div>
+        <label>Rahmen</label>
       </div>
     </div>
 
