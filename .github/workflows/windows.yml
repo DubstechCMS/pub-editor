@@ -54,6 +54,18 @@ jobs:
         with:
           node-version: 22
 
+      - name: Google-Fonts-Cache
+        uses: actions/cache@v4
+        with:
+          path: app/fonts-bundle
+          key: google-fonts-${{ hashFiles('tools/google-fonts-families.json', 'tools/fetch-google-fonts.mjs', 'tools/google-fonts-lib.mjs') }}
+
+      # Downloads the bundled fonts (tools/google-fonts-families.json) from
+      # github.com/google/fonts; files already in the cache are kept.
+      - name: Google Fonts laden
+        shell: pwsh
+        run: node tools/fetch-google-fonts.mjs --out app/fonts-bundle
+
       - name: Installer bauen
         shell: pwsh
         working-directory: app

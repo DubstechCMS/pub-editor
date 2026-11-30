@@ -1,7 +1,7 @@
 {
   "name": "pub-editor",
   "productName": "Publitor",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Kostenloses DTP-Programm, das .pub-Dateien öffnet und bearbeitet",
   "main": "main.js",
   "scripts": {
@@ -20,12 +20,17 @@
       "preload.js",
       "data.js",
       "updater.js",
+      "fonts.js",
       "renderer/**"
     ],
     "extraResources": [
       {
         "from": "bin",
         "to": "bin"
+      },
+      {
+        "from": "fonts-bundle",
+        "to": "fonts"
       }
     ],
     "fileAssociations": [

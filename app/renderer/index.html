@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data: pubfont:">
 <title>Publitor</title>
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="icons.css">
@@ -62,6 +62,7 @@
             <button data-cmd="superscript" title="Hochgestellt">x²</button>
             <button data-cmd="subscript" title="Tiefgestellt">x₂</button>
             <label class="color" title="Schriftfarbe"><span class="A">A</span><input type="color" id="font-color" value="#c00000"></label>
+            <button data-cmd="google-fonts" title="Alle Google Fonts herunterladen"><i class="ic ic-fontdl"></i></button>
           </div>
         </div>
         <label>Schriftart</label>
@@ -370,6 +371,8 @@
 <input type="file" id="file-input" accept=".pbe,.json" hidden>
 <input type="file" id="image-input" accept="image/*" hidden>
 <div id="print-root"></div>
+<!-- Sets window.FONT_SUBSTITUTES (Office font -> metric-compatible Google font); a missing file only logs a 404. -->
+<script src="font-substitutes.js"></script>
 <script src="importer.js"></script>
 <script src="templates.js"></script>
 <script src="editor.js"></script>
