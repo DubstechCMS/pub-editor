@@ -60,3 +60,5 @@ Dieses Projekt ist nicht mit Microsoft verbunden. „Microsoft“ und „Publish
 Publitor steht unter der **PolyForm Shield License 1.0.0** (siehe [`LICENSE`](LICENSE)). Kurz gesagt: Du darfst das Programm kostenlos nutzen, weitergeben und verändern, auch in deiner Firma. Nicht erlaubt ist, Publitor oder eine veränderte Fassung als konkurrierendes Produkt anzubieten oder zu verkaufen. Maßgeblich ist der Lizenztext.
 
 Ausnahme: Der Ordner `import/libmspub/` steht weiterhin unter der Mozilla Public License 2.0 (siehe `import/libmspub/COPYING.MPL`). Electron und weitere Bibliotheken behalten ihre eigenen Lizenzen.
+
+Die Synonymdaten in `app/renderer/thesaurus/openthesaurus.txt` stammen unverändert aus OpenThesaurus (© Daniel Naber, https://www.openthesaurus.de) und stehen unter der GNU Lesser General Public License 2.1 oder später (siehe `app/renderer/thesaurus/COPYING.LGPL-2.1.txt`). Die Datei wird nur zur Laufzeit gelesen und kann durch eine neuere Fassung im selben Format ersetzt werden.

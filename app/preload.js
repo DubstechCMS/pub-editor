@@ -39,4 +39,14 @@ contextBridge.exposeInMainWorld('api', {
   tplLoad: (id) => ipcRenderer.invoke('tpl-load', id),
   tplSave: (name, data) => ipcRenderer.invoke('tpl-save', name, data),
   tplDelete: (id) => ipcRenderer.invoke('tpl-delete', id),
+  // 1.8: several windows, clipboard between windows, spelling, thesaurus
+  winOpen: (req) => ipcRenderer.invoke('win-open', req),
+  winList: () => ipcRenderer.invoke('win-list'),
+  winFocus: (id) => ipcRenderer.invoke('win-focus', id),
+  onWindowsChanged: (cb) => ipcRenderer.on('windows-changed', (_e, l) => cb(l)),
+  onOpenDoc: (cb) => ipcRenderer.on('open-doc', (_e, d) => cb(d)),
+  clipWrite: (json, text) => ipcRenderer.invoke('clip-write', json, text),
+  clipRead: () => ipcRenderer.invoke('clip-read'),
+  spellSet: (lang) => ipcRenderer.invoke('spell-set', lang),
+  thesaurusLoad: () => ipcRenderer.invoke('thesaurus-load'),
 });

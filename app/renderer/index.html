@@ -26,6 +26,7 @@
     <button class="tab" data-tab="layout">Seitenentwurf</button>
     <button class="tab" data-tab="mail">Sendungen</button>
     <button class="tab" data-tab="view">Ansicht</button>
+    <button class="tab" data-tab="review">Überprüfen</button>
     <button class="tab" data-tab="format">Format</button>
     <button class="tab ctx-tab" data-tab="table" id="table-tab" hidden>Tabellenlayout</button>
     <button class="tab ctx-tab" data-tab="wordart" id="wordart-tab" hidden>WordArt</button>
@@ -475,6 +476,7 @@
           <div class="col">
             <label class="check"><input type="checkbox" id="show-guides" checked> Führungslinien anzeigen</label>
             <label class="check"><input type="checkbox" id="show-boundaries"> Objektbegrenzungen</label>
+            <button data-cmd="pol-baseline" title="Grundlinienraster: Abstand und Versatz der Grundlinien einstellen"><i class="ic ic-baseline"></i>Grundlinien …</button>
           </div>
         </div>
         <label>Layout</label>
@@ -566,6 +568,39 @@
           <button class="big" data-cmd="design-check" title="Dokument auf Probleme prüfen: Überlauf, Ränder, Bildauflösung, Schriften"><i class="ic ic-check"></i><span>Design-<br>prüfung</span></button>
         </div>
         <label>Prüfen</label>
+      </div>
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="pol-windows" title="Zu einem anderen geöffneten Dokument wechseln (Strg+F6)"><i class="ic ic-windows"></i><span>Fenster<br>wechseln ▾</span></button>
+          <div class="col">
+            <button data-cmd="pol-new-window" title="Leeres Dokument in einem neuen Fenster öffnen"><i class="ic ic-page"></i><span class="cl">Neues Fenster</span></button>
+          </div>
+        </div>
+        <label>Fenster</label>
+      </div>
+    </div>
+    <div class="panel" data-panel="review">
+      <div class="group">
+        <div class="row">
+          <button class="big on" data-cmd="pol-spell" title="Rechtschreibprüfung für dieses Dokument ein- oder ausschalten (Rechtsklick auf ein rot unterstrichenes Wort zeigt Vorschläge)"><i class="ic ic-spell"></i><span>Rechtschreib-<br>prüfung</span></button>
+          <div class="col">
+            <select id="pol-spell-lang" title="Sprache für die Rechtschreibprüfung"><option value="de-DE">Deutsch (Deutschland)</option><option value="en-US">Englisch (USA)</option></select>
+          </div>
+        </div>
+        <label>Rechtschreibung</label>
+      </div>
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="design-check" title="Dokument auf Probleme prüfen: Überlauf, Ränder, Bildauflösung, Schriften"><i class="ic ic-check"></i><span>Design-<br>prüfung</span></button>
+        </div>
+        <label>Prüfen</label>
+      </div>
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="pol-thesaurus" title="Synonyme für das markierte Wort nachschlagen (Umschalt+F7)"><i class="ic ic-thesaurus"></i><span>Thesaurus</span></button>
+          <button class="big" data-cmd="pol-wordcount" title="Wörter und Zeichen im Dokument, auf der Seite und in der Auswahl zählen"><i class="ic ic-wordcount"></i><span>Wörter<br>zählen</span></button>
+        </div>
+        <label>Sprache und Text</label>
       </div>
     </div>
     <div class="panel" data-panel="obpic">
