@@ -461,3 +461,71 @@ body.hide-guides .page.interactive .obj.text.chain-next::before { display: none;
 #canvas .page.lv-facing { cursor: pointer; }
 #canvas .page.lv-facing:hover { outline: 2px solid rgba(43,123,214,.45); outline-offset: -2px; }
 #ribbon select#lv-zoom { width: 150px; }
+
+/* ---- objects (1.7): selection pane, smart guides, text in shapes, picture effects ---- */
+#ob-pane { width: 230px; flex: none; background: #f3f3f3; border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; font-size: 12px; }
+#ob-pane[hidden] { display: none; }
+#ob-pane .ob-head { display: flex; align-items: center; padding: 6px 6px 4px 10px; color: #444; }
+#ob-pane .ob-head b { flex: 1; }
+#ob-pane .ob-close { border: 0; background: none; font-size: 18px; line-height: 1; cursor: pointer; color: #555; padding: 0 4px; }
+#ob-pane .ob-tools { display: flex; gap: 4px; padding: 0 8px 6px; }
+#ob-pane .ob-tools button, #ob-pane .ob-foot button { font: inherit; font-size: 11px; border: 1px solid #c8c8c8; background: #fff; padding: 2px 6px; cursor: pointer; border-radius: 2px; }
+#ob-pane .ob-tools button:hover, #ob-pane .ob-foot button:hover { background: var(--accent-light); }
+#ob-pane .ob-list { flex: 1; overflow-y: auto; background: #fff; border-top: 1px solid #ddd; border-bottom: 1px solid #ddd; }
+#ob-pane .ob-empty { padding: 10px; color: #777; }
+#ob-pane .ob-row { display: flex; align-items: center; gap: 2px; height: 24px; padding: 0 4px; border-top: 2px solid transparent; border-bottom: 2px solid transparent; cursor: default; user-select: none; }
+#ob-pane .ob-row:hover { background: #eef4fb; }
+#ob-pane .ob-row.sel { background: #cfe0f4; }
+#ob-pane .ob-row.child { padding-left: 20px; }
+#ob-pane .ob-row.grp .ob-name { font-weight: 600; }
+#ob-pane .ob-row.hid .ob-name { color: #999; font-style: italic; }
+#ob-pane .ob-row.dragging { opacity: .5; }
+#ob-pane .ob-row.drop-above { border-top-color: var(--accent); }
+#ob-pane .ob-row.drop-below { border-bottom-color: var(--accent); }
+#ob-pane .ob-twisty { width: 14px; flex: none; text-align: center; cursor: pointer; color: #555; }
+#ob-pane .ob-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#ob-pane .ob-rename { flex: 1; min-width: 0; font: inherit; padding: 1px 3px; }
+#ob-pane .ob-row button { width: 22px; height: 20px; border: 0; background: none; padding: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; flex: none; }
+#ob-pane .ob-row button:hover { background: rgba(0,0,0,.08); }
+#ob-pane .ob-row .ic { width: 15px; height: 15px; }
+#ob-pane .ob-foot { display: flex; align-items: center; gap: 4px; padding: 5px 8px; color: #777; font-size: 11px; }
+#ob-pane .ob-foot span { flex: 1; }
+.page .obj.ob-hidden, .page .obj.ob-hidden * { visibility: hidden !important; }
+#current-page .obj.ob-locked { pointer-events: none; }
+#selection.ob-locked .h, #selection.ob-locked .rot { display: none; }
+#selection.ob-locked { border-color: #888; }
+#selection.ob-locked::after { content: ''; position: absolute; right: -8px; top: -8px; width: 14px; height: 14px; border-radius: 50%; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='5' y='10.5' width='14' height='10' rx='1.5' fill='%23555'/%3E%3Cpath d='M8 10.5V7.5a4 4 0 0 1 8 0v3' fill='none' stroke='%23555' stroke-width='2.4'/%3E%3C/svg%3E") center / 10px no-repeat; box-shadow: 0 0 0 1px #888; }
+.ob-guides { position: absolute; inset: 0; pointer-events: none; z-index: 23; }
+.ob-guide { position: absolute; }
+.ob-guide.x { width: 0; border-left: 1px solid #e0338a; }
+.ob-guide.y { height: 0; border-top: 1px solid #e0338a; }
+.ob-guide.full { border-color: rgba(224,51,138,.75); }
+.ob-guide.full.x { border-left-style: dashed; }
+.ob-guide.full.y { border-top-style: dashed; }
+.ob-guide.centre.x { border-left-style: solid; }
+.ob-guide.centre.y { border-top-style: solid; }
+.obj .ob-stext { position: absolute; display: flex; flex-direction: column; box-sizing: border-box; overflow: visible; }
+.obj .ob-stext .content { outline: none; word-wrap: break-word; overflow-wrap: break-word; white-space: pre-wrap; font-family: 'Calibri', sans-serif; font-size: 11pt; line-height: 1.2; }
+.obj .ob-stext .content p { margin: 0; }
+.obj .ob-stext .content .tab { display: inline-block; white-space: pre; }
+.obj.shape:not(.editing) .ob-stext .content { user-select: none; }
+.page.interactive .obj.shape.editing { cursor: text; }
+.obj svg.ob-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+.obj.ob-pic .ob-fx { position: absolute; left: 0; top: 0; width: 100%; height: 100%; box-sizing: border-box; }
+.obj.ob-pic .ob-clip { position: absolute; overflow: hidden; }
+.obj.ob-pic .ob-inner { position: absolute; transform-origin: 0 0; overflow: hidden; }
+.obj.ob-pic .ob-refl { transform: scaleY(-1); filter: none !important; pointer-events: none; }
+.ob-fx.ob-frame-white { background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.35), 0 3px 8px rgba(0,0,0,.25); }
+.ob-fx.ob-frame-polaroid { background: #fbfbf8; box-shadow: 0 1px 3px rgba(0,0,0,.3), 0 6px 12px rgba(0,0,0,.18); }
+.ob-fx.ob-frame-rounded { background: #fff; border: 1px solid #c9c9c9; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
+.ob-fx.ob-frame-dark { background: #2b2b2b; box-shadow: inset 0 0 0 1px #000, 0 2px 5px rgba(0,0,0,.3); }
+.ob-fx.ob-frame-dark .ob-clip { box-shadow: 0 0 0 2px #e8e2d0; }
+.ob-fx { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.obj.ob-placeholder { background: rgba(240,244,250,.85); outline: 1px dashed #8aa4c4; outline-offset: -1px; }
+.ob-ph { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.ob-ph-btn { display: flex; flex-direction: column; align-items: center; gap: 3px; border: 1px solid transparent; background: none; color: #4a6a92; font: 12px 'Segoe UI', sans-serif; cursor: pointer; padding: 6px 10px; border-radius: 3px; }
+.ob-ph-btn:hover { background: #fff; border-color: #a9c1dc; }
+.ob-ph-btn .ic { width: 30px; height: 30px; background: #4a6a92; }
+#print-root .obj.ob-placeholder { background: none; outline: none; }
+#print-root .ob-ph { display: none; }
+.thumb .ob-ph-btn span { display: none; }

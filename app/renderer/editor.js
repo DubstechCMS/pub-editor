@@ -202,6 +202,7 @@
       d.appendChild(svg);
     }
     lvDecorate(d, o);
+    obDecorate(d, o);
     return d;
   }
 
@@ -892,7 +893,7 @@
     const g = state.doc.guides || {};
     xs.push(...(g.x || [])); ys.push(...(g.y || []));
     for (const o of pg.objects) {
-      if (exclude.includes(o)) continue;
+      if (exclude.includes(o) || o.hidden) continue;
       xs.push(o.x, o.x + o.w / 2, o.x + o.w);
       ys.push(o.y, o.y + o.h / 2, o.y + o.h);
     }
@@ -915,6 +916,7 @@
     const lx = $('#current-page .snap-line.x'), ly = $('#current-page .snap-line.y');
     if (lx) { lx.hidden = !sx; if (sx) lx.style.left = sx.at * z + 'px'; }
     if (ly) { ly.hidden = !sy; if (sy) ly.style.top = sy.at * z + 'px'; }
+    obSnapShown(sx, sy);
   }
 
   function startEditing(o, ev) {
@@ -1144,7 +1146,7 @@
       const x0 = Math.min(pt.x, dd.start.x), y0 = Math.min(pt.y, dd.start.y);
       const x1 = Math.max(pt.x, dd.start.x), y1 = Math.max(pt.y, dd.start.y);
       if (x1 - x0 < 2 && y1 - y0 < 2) return;
-      const ids = curPage().objects.filter((o) => o.x >= x0 && o.y >= y0 && o.x + o.w <= x1 && o.y + o.h <= y1).map((o) => o.id);
+      const ids = curPage().objects.filter((o) => !o.locked && !o.hidden && o.x >= x0 && o.y >= y0 && o.x + o.w <= x1 && o.y + o.h <= y1).map((o) => o.id);
       setSelection(ids);
       return;
     }
@@ -1168,6 +1170,7 @@
       } else {
         o = { id: freshId(), type: 'shape', x, y, w, h, vw: w, vh: h, d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: '#dce6f1', stroke: '#2d4a6b', strokeWidth: 1 };
       }
+      if (SHAPES[dd.tool] && o.type === 'shape') o.shape = dd.tool;
       curPage().objects.push(o);
       setTool(null);
       state.selected = o.id;
@@ -1200,7 +1203,7 @@
   function withText(fn) {
     const o = state.selected && findObj(state.selected);
     if (o && o.type === 'table') return tableWithText(o, fn);
-    if (!o || o.type !== 'text') return false;
+    if (!o || (o.type !== 'text' && !obShapeText(o))) return false;
     if (state.editing === o.id) {
       fn($('.content', objEl(o.id)));
       layoutTabs(objEl(o.id));
@@ -1238,7 +1241,7 @@
 
   function currentFontSize() {
     const o = state.selected && findObj(state.selected);
-    if (!o || (o.type !== 'text' && o.type !== 'table') || !objEl(o.id)) return null;
+    if (!o || (o.type !== 'text' && o.type !== 'table' && !obShapeText(o)) || !objEl(o.id)) return null;
     let node = state.editing === o.id && getSelection().anchorNode;
     if (!node || !objEl(o.id).contains(node)) node = $('.content span', objEl(o.id)) || $('.content', objEl(o.id));
     if (node.nodeType === 3) node = node.parentElement;
@@ -1247,6 +1250,7 @@
   }
 
   function updateRibbonState() {
+    obSync();
     effectsSync();
     tfSync();
     syncAutofitUi();
@@ -1516,7 +1520,7 @@
     if (!sel.length || alignUnits(how)) return;
     checkpoint();
     const pg = curPage();
-    const ref = sel.length > 1 ? bboxOf(sel) : layoutLines(pg).box;
+    const ref = obAlignRef() || (sel.length > 1 ? bboxOf(sel) : layoutLines(pg).box);
     if (how === 'dist-h' || how === 'dist-v') {
       const hz = how === 'dist-h';
       const objs = [...sel].sort((a, b) => hz ? a.x - b.x : a.y - b.y);
@@ -2128,7 +2132,7 @@
   function setValign(v) {
     const o = state.selected && findObj(state.selected);
     if (o && o.type === 'table') { tableValign(v); return; }
-    if (!o || o.type !== 'text') return;
+    if (!o || (o.type !== 'text' && !obShapeText(o))) return;
     if (state.editing) finishEditing();
     checkpoint();
     o.valign = v;
@@ -2710,6 +2714,7 @@
       ...tableMenuItems(),
       ...effectsMenuItems(),
       ...flowMenuItems(),
+      ...obMenuItems(),
       '-',
       { label: one ? objKindName(one) + ' formatieren …' : 'Objekte formatieren …', run: formatObjectDialog },
     ];
@@ -2728,6 +2733,7 @@
       { label: 'Hintergrund …', run: backgroundDialog },
       !state.editMaster && { label: 'Neue Seite danach', run: commands['add-page'] },
       !state.editMaster && { label: 'Seite löschen', disabled: n < 2, run: deletePageWithNote },
+      ...obPageMenuItems(),
     ];
   }
 
@@ -3585,7 +3591,7 @@
     if ((how === 'dist-h' || how === 'dist-v') && units.length < 3) { status('Zum Verteilen mindestens drei Objekte auswählen.'); return true; }
     checkpoint();
     const pg = curPage();
-    const ref = units.length > 1 ? bboxOf(units) : { x: 36, y: 36, w: pg.w - 72, h: pg.h - 72 };
+    const ref = obAlignRef() || (units.length > 1 ? bboxOf(units) : { x: 36, y: 36, w: pg.w - 72, h: pg.h - 72 });
     const moveTo = (u, x, y) => { const dx = x - u.x, dy = y - u.y; for (const o of u.objs) { o.x += dx; o.y += dy; } };
     if (how === 'dist-h' || how === 'dist-v') {
       units.sort((a, b) => hz ? a.x - b.x : a.y - b.y);
@@ -3612,7 +3618,7 @@
 
   // Text of any object that holds text (for fonts and merge fields).
   function objHtml(o) {
-    if (o.type === 'text') return o.html || '';
+    if (o.type === 'text' || o.type === 'shape') return o.html || '';
     if (o.type === 'table' && Array.isArray(o.cells)) return o.cells.map((row) => (row || []).map((c) => (c && c.html) || '').join('')).join('');
     return '';
   }
@@ -8941,6 +8947,709 @@
   }
   // ---------- end of lines and view ----------
 
+  // ---------- objects (1.7) ----------
+  // Auswahlbereich (selection pane), smart guides, text in shapes, picture
+  // effects, picture placeholders and more alignment.
+  // Model (all optional; old documents load unchanged):
+  //   o.name      own name shown in the selection pane (missing: automatic
+  //               name like "Bild 2"; names are stored once the pane changes
+  //               something on the page)
+  //   o.hidden    not shown and not printed
+  //   o.locked    cannot be selected, moved or resized on the canvas (the
+  //               selection pane still selects it)
+  //   shape: o.html, o.pad [t, r, b, l] pt, o.valign ('middle' default),
+  //          o.shape (SHAPES key, used for the text area of the shape)
+  //   image: o.clipShape  SHAPES key the picture is cropped to
+  //          o.frame      'white' | 'polaroid' | 'rounded' | 'dark'
+  //          o.reflect = { size: 0..1, opacity: 0..1, gap: pt }
+  //          o.glow = { color, size: pt }
+  //          o.soft       soft edges in pt
+  //          o.placeholder  true: an empty picture frame ("Bild einfügen")
+  //   Align commands use the whole page instead of the selection / margins
+  //   while state.obAlignPage is on (view setting).
+
+  let obSeq = 0;
+  const obImgSrc = (o) => (state.doc && state.doc.assets && state.doc.assets[o.asset]) || o.src || '';
+  const obIsShapeText = (o) => !!o && o.type === 'shape' && !lvIsOpen(o);
+  const obShapeText = (o) => obIsShapeText(o) && typeof o.html === 'string';
+
+  // --- names ---
+  function obKind(o) {
+    if (o.type === 'image') return o.placeholder && !obImgSrc(o) ? 'Bildplatzhalter' : 'Bild';
+    if (o.type === 'text') return o.wordart ? 'WordArt' : 'Textfeld';
+    if (o.type === 'table') return 'Tabelle';
+    if (o.type === 'shape') {
+      if (lvIsOpen(o) && /^M[^A-Za-z]*L[^A-Za-z]*$/.test(String(o.d || '').trim())) return 'Linie';
+      const s = o.shape && SHAPES[o.shape];
+      return s ? s.name : 'Form';
+    }
+    return 'Objekt';
+  }
+
+  function obAutoNames(page) {
+    const count = {}, out = new Map();
+    for (const o of page.objects) { const k = obKind(o); count[k] = (count[k] || 0) + 1; out.set(o, k + ' ' + count[k]); }
+    return out;
+  }
+
+  function obName(o, auto) { return o.name || (auto && auto.get(o)) || obKind(o); }
+
+  // Store the automatic names so that they stay when the order changes.
+  function obEnsureNames(page) {
+    const auto = obAutoNames(page);
+    for (const o of page.objects) if (!o.name) o.name = auto.get(o);
+  }
+
+  // --- selection pane ---
+  const obExpanded = new Set();
+  let obDragIds = null, obRenaming = false, obPaneSig = '';
+
+  function obPaneEl() {
+    let p = $('#ob-pane');
+    if (p) return p;
+    p = el('aside', null, $('#workspace')); p.id = 'ob-pane'; p.hidden = true;
+    p.innerHTML = `<div class="ob-head"><b>Auswahl</b><button class="ob-close" data-ob="close" title="Schließen">&times;</button></div>
+      <div class="ob-tools"><button data-ob="showall">Alle einblenden</button><button data-ob="hideall">Alle ausblenden</button></div>
+      <div class="ob-list"></div>
+      <div class="ob-foot"><span>Ziehen ändert die Reihenfolge</span><button data-ob="up" title="Eine Ebene nach vorne">&#9650;</button><button data-ob="down" title="Eine Ebene nach hinten">&#9660;</button></div>`;
+    p.addEventListener('click', obPaneClick);
+    p.addEventListener('dblclick', (e) => { const r = e.target.closest('.ob-row[data-id]'); if (r && e.target.closest('.ob-name')) obRename(r); });
+    const list = $('.ob-list', p);
+    list.addEventListener('dragstart', (e) => {
+      const r = e.target.closest('.ob-row');
+      if (!r) return;
+      obDragIds = r.dataset.group ? groupMembers(r.dataset.group).map((o) => o.id) : [r.dataset.id];
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', obDragIds.join(',')); } catch (_) { /* ignore */ }
+      r.classList.add('dragging');
+    });
+    list.addEventListener('dragover', (e) => {
+      const r = e.target.closest('.ob-row');
+      if (!r || !obDragIds) return;
+      e.preventDefault();
+      const above = e.clientY < r.getBoundingClientRect().top + r.offsetHeight / 2;
+      $$('.ob-row', list).forEach((x) => x.classList.remove('drop-above', 'drop-below'));
+      r.classList.add(above ? 'drop-above' : 'drop-below');
+    });
+    list.addEventListener('dragleave', (e) => { const r = e.target.closest('.ob-row'); if (r) r.classList.remove('drop-above', 'drop-below'); });
+    list.addEventListener('drop', (e) => {
+      const r = e.target.closest('.ob-row');
+      e.preventDefault();
+      const ids = obDragIds;
+      obDragIds = null;
+      if (!r || !ids) return;
+      const above = e.clientY < r.getBoundingClientRect().top + r.offsetHeight / 2;
+      const target = r.dataset.group ? groupMembers(r.dataset.group).map((o) => o.id) : [r.dataset.id];
+      obMoveZ(ids, target, above);
+    });
+    list.addEventListener('dragend', () => { obDragIds = null; $$('.ob-row', list).forEach((x) => x.classList.remove('dragging', 'drop-above', 'drop-below')); });
+    return p;
+  }
+
+  function obTogglePane(on) {
+    const p = obPaneEl();
+    state.obPane = on === undefined ? !state.obPane : !!on;
+    p.hidden = !state.obPane;
+    $$('[data-cmd="ob-pane"]').forEach((b) => b.classList.toggle('on', state.obPane));
+    try { localStorage.setItem('ob-pane', state.obPane ? '1' : ''); } catch (_) { /* ignore */ }
+    obPaneSig = '';
+    obPaneRefresh();
+    requestAnimationFrame(drawRulers);
+  }
+
+  // Rows top-first (front-most object first); a group is one row with its members below.
+  function obRows(page) {
+    const objs = page.objects, rows = [], done = new Set();
+    for (let i = objs.length - 1; i >= 0; i--) {
+      const o = objs[i];
+      if (o.group && groupMembers(o.group).length > 1) {
+        if (done.has(o.group)) continue;
+        done.add(o.group);
+        const mem = objs.filter((x) => x.group === o.group).reverse();
+        rows.push({ group: o.group, members: mem });
+        if (obExpanded.has(o.group)) for (const m of mem) rows.push({ obj: m, child: true });
+      } else rows.push({ obj: o });
+    }
+    return rows;
+  }
+
+  function obPaneRefresh() {
+    const p = $('#ob-pane');
+    if (!p || p.hidden || !state.doc || obRenaming || obDragIds) return;
+    const page = curPage();
+    const auto = obAutoNames(page);
+    const sel = new Set(selObjs().map((o) => o.id));
+    const rows = obRows(page);
+    let gi = 0;
+    const gnames = {};
+    for (let i = 0; i < page.objects.length; i++) { const g = page.objects[i].group; if (g && !gnames[g] && groupMembers(g).length > 1) gnames[g] = 'Gruppe ' + (++gi); }
+    const data = rows.map((r) => (r.group
+      ? { g: r.group, n: gnames[r.group], h: r.members.every((m) => m.hidden), l: r.members.every((m) => m.locked), s: r.members.every((m) => sel.has(m.id)), x: obExpanded.has(r.group) }
+      : { id: r.obj.id, n: obName(r.obj, auto), h: !!r.obj.hidden, l: !!r.obj.locked, s: sel.has(r.obj.id), c: !!r.child }));
+    const sig = JSON.stringify([state.page, !!state.editMaster, data]);
+    if (sig === obPaneSig) return;
+    obPaneSig = sig;
+    const list = $('.ob-list', p);
+    list.innerHTML = '';
+    if (!data.length) { el('div', 'ob-empty', list).textContent = 'Keine Objekte auf dieser Seite.'; return; }
+    for (const d of data) {
+      const r = el('div', 'ob-row' + (d.s ? ' sel' : '') + (d.h ? ' hid' : '') + (d.l ? ' lock' : '') + (d.c ? ' child' : '') + (d.g ? ' grp' : ''), list);
+      r.draggable = true;
+      if (d.g) r.dataset.group = d.g; else r.dataset.id = d.id;
+      const tw = el('span', 'ob-twisty', r);
+      if (d.g) { tw.textContent = d.x ? '▾' : '▸'; tw.dataset.ob = 'expand'; tw.title = d.x ? 'Zuklappen' : 'Aufklappen'; }
+      const nm = el('span', 'ob-name', r); nm.textContent = d.n; nm.title = d.g ? d.n : d.n + ' (Doppelklick: umbenennen)';
+      const eye = el('button', 'ob-eye', r); eye.dataset.ob = 'eye'; eye.title = d.h ? 'Einblenden' : 'Ausblenden';
+      el('i', 'ic ' + (d.h ? 'ic-obeyeoff' : 'ic-obeye'), eye);
+      const lk = el('button', 'ob-lock', r); lk.dataset.ob = 'lock'; lk.title = d.l ? 'Entsperren' : 'Sperren (auf der Seite nicht mehr anklick- und verschiebbar)';
+      el('i', 'ic ' + (d.l ? 'ic-oblock' : 'ic-obunlock'), lk);
+    }
+  }
+
+  function obRowIds(r) { return r.dataset.group ? groupMembers(r.dataset.group).map((o) => o.id) : [r.dataset.id]; }
+
+  function obPaneClick(e) {
+    const act = e.target.closest('[data-ob]');
+    const a = act && act.dataset.ob;
+    if (a === 'close') { obTogglePane(false); return; }
+    if (a === 'showall' || a === 'hideall') { obSetFlag(curPage().objects, 'hidden', a === 'hideall'); return; }
+    if (a === 'up' || a === 'down') { if (selObjs().length) reorderStep(a === 'up' ? 1 : -1); return; }
+    const r = e.target.closest('.ob-row');
+    if (!r) return;
+    const objs = obRowIds(r).map(findObj).filter(Boolean);
+    if (a === 'expand') { const g = r.dataset.group; if (obExpanded.has(g)) obExpanded.delete(g); else obExpanded.add(g); obPaneSig = ''; obPaneRefresh(); return; }
+    if (a === 'eye') { obSetFlag(objs, 'hidden', !objs.every((o) => o.hidden)); return; }
+    if (a === 'lock') { obSetFlag(objs, 'locked', !objs.every((o) => o.locked)); return; }
+    if (state.editing) finishEditing();
+    let ids = objs.map((o) => o.id);
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {
+      const cur = selObjs().map((o) => o.id);
+      const all = ids.every((id) => cur.includes(id));
+      ids = all ? cur.filter((id) => !ids.includes(id)) : cur.concat(ids.filter((id) => !cur.includes(id)));
+    }
+    state.selected = ids[0] || null;
+    state.extra = ids.slice(1);
+    updateSelection();
+  }
+
+  function obSetFlag(objs, key, on) {
+    if (!objs.length) return;
+    checkpoint();
+    obEnsureNames(curPage());
+    for (const o of objs) { if (on) o[key] = true; else delete o[key]; }
+    renderCanvas(); renderThumbs();
+    if (key === 'hidden') status(on ? 'Ausgeblendet: wird weder angezeigt noch gedruckt.' : 'Eingeblendet.');
+    else status(on ? 'Gesperrt: auf der Seite nicht mehr anklick- und verschiebbar. Entsperren im Auswahlbereich.' : 'Entsperrt.');
+  }
+
+  function obRename(r) {
+    const o = findObj(r.dataset.id);
+    const nm = $('.ob-name', r);
+    if (!o || !nm) return;
+    obRenaming = true;
+    const inp = el('input', 'ob-rename');
+    inp.value = nm.textContent;
+    nm.replaceWith(inp);
+    inp.focus(); inp.select();
+    let done = false;
+    const end = (ok) => {
+      if (done) return;
+      done = true;
+      obRenaming = false;
+      const v = inp.value.trim();
+      if (ok && v !== nm.textContent) {
+        checkpoint();
+        obEnsureNames(curPage());
+        o.name = v || obAutoNames(curPage()).get(o);
+        if (!v) delete o.name;
+        renderThumbs();
+      }
+      obPaneSig = '';
+      obPaneRefresh();
+    };
+    inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') end(true); if (e.key === 'Escape') end(false); });
+    inp.addEventListener('blur', () => end(true));
+  }
+
+  // Move ids directly above (in front of) or below the target objects.
+  function obMoveZ(ids, targetIds, above) {
+    const arr = curPage().objects;
+    const moving = arr.filter((o) => ids.includes(o.id));
+    const tgt = arr.filter((o) => targetIds.includes(o.id) && !ids.includes(o.id));
+    if (!moving.length || !tgt.length) return;
+    checkpoint();
+    obEnsureNames(curPage());
+    for (const o of moving) arr.splice(arr.indexOf(o), 1);
+    const idx = above ? Math.max(...tgt.map((o) => arr.indexOf(o))) + 1 : Math.min(...tgt.map((o) => arr.indexOf(o)));
+    arr.splice(idx, 0, ...moving);
+    renderCanvas(); renderThumbs();
+  }
+
+  // --- smart guides ---
+  let obSnap = null;
+  function obSnapShown(sx, sy) {
+    if (!sx && !sy) { obSnap = null; const g = $('#current-page .ob-guides'); if (g) g.remove(); return; }
+    obSnap = { sx, sy };
+    $$('#current-page .snap-line').forEach((l) => { l.hidden = true; });
+  }
+
+  function obDrawGuides() {
+    const page = $('#current-page');
+    if (!page || !obSnap || !drag || !drag.moved) return;
+    let g = $(':scope > .ob-guides', page);
+    if (!g) g = el('div', 'ob-guides', page);
+    g.innerHTML = '';
+    const moving = selObjs();
+    if (!moving.length) return;
+    const b = bboxOf(moving), pg = curPage(), z = state.zoom * PX, eps = 0.05;
+    const others = pg.objects.filter((o) => !moving.includes(o) && !o.hidden);
+    const pos = (o, ax) => (ax === 'x' ? [o.x, o.x + o.w / 2, o.x + o.w] : [o.y, o.y + o.h / 2, o.y + o.h]);
+    for (const ax of ['x', 'y']) {
+      const s = ax === 'x' ? obSnap.sx : obSnap.sy;
+      if (!s) continue;
+      const mine = pos(b, ax);
+      const vals = [s.at];
+      for (const o of others) for (const v of pos(o, ax)) for (const m of mine) if (Math.abs(v - m) < eps && !vals.some((x) => Math.abs(x - m) < eps)) vals.push(m);
+      for (const v of vals) {
+        let lo = ax === 'x' ? b.y : b.x, hi = ax === 'x' ? b.y + b.h : b.x + b.w, hit = false;
+        for (const o of others) {
+          if (!pos(o, ax).some((p) => Math.abs(p - v) < eps)) continue;
+          hit = true;
+          lo = Math.min(lo, ax === 'x' ? o.y : o.x); hi = Math.max(hi, ax === 'x' ? o.y + o.h : o.x + o.w);
+        }
+        if (!hit) { lo = 0; hi = ax === 'x' ? pg.h : pg.w; }
+        const centre = Math.abs(v - (ax === 'x' ? pg.w : pg.h) / 2) < eps;
+        const line = el('div', 'ob-guide ' + ax + (hit ? '' : ' full') + (centre ? ' centre' : ''), g);
+        if (ax === 'x') Object.assign(line.style, { left: v * z + 'px', top: (lo - 4) * z + 'px', height: (hi - lo + 8) * z + 'px' });
+        else Object.assign(line.style, { top: v * z + 'px', left: (lo - 4) * z + 'px', width: (hi - lo + 8) * z + 'px' });
+      }
+    }
+  }
+
+  // --- text in shapes ---
+  // Text area of a shape as fractions of the box [top, right, bottom, left].
+  const OB_TEXT_INSET = {
+    ellipse: [0.146, 0.146, 0.146, 0.146], triangle: [0.5, 0.25, 0, 0.25], diamond: [0.25, 0.25, 0.25, 0.25],
+    star: [0.3, 0.3, 0.22, 0.3], star4: [0.3, 0.3, 0.3, 0.3], star6: [0.25, 0.25, 0.25, 0.25], star8: [0.2, 0.2, 0.2, 0.2],
+    star16: [0.18, 0.18, 0.18, 0.18], star24: [0.16, 0.16, 0.16, 0.16], star32: [0.15, 0.15, 0.15, 0.15], seal: [0.15, 0.15, 0.15, 0.15],
+    explosion1: [0.25, 0.25, 0.25, 0.25], explosion2: [0.28, 0.28, 0.28, 0.28], heart: [0.2, 0.2, 0.3, 0.2], round: [0.04, 0.04, 0.04, 0.04],
+    hexagon: [0, 0.12, 0, 0.12], octagon: [0.08, 0.08, 0.08, 0.08], pentagon: [0.25, 0.15, 0, 0.15], plus: [0.33, 0, 0.33, 0],
+    arrow: [0.3, 0.2, 0.3, 0], arrowl: [0.3, 0, 0.3, 0.2], bubble: [0, 0, 0.25, 0], rtriangle: [0.5, 0.5, 0, 0],
+    parallelogram: [0, 0.15, 0, 0.15], trapezoid: [0, 0.12, 0, 0.12], donut: [0.2, 0.2, 0.2, 0.2], can: [0.3, 0, 0.1, 0],
+    cloud: [0.15, 0.12, 0.25, 0.12], moon: [0.25, 0.3, 0.25, 0.1],
+  };
+  const OB_DEFAULT_TEXT = `<p style="text-align:center"><span style="font-family:'Calibri';font-size:11pt;color:#000000"><br></span></p>`;
+
+  function obTextInset(o) {
+    let k = o.shape;
+    if (!k && /^M0,[-\d.e]+ A/.test(String(o.d || '').trim())) k = 'ellipse';
+    return OB_TEXT_INSET[k] || [0, 0, 0, 0];
+  }
+
+  function obRenderShapeText(d, o) {
+    const ins = obTextInset(o);
+    const w = el('div', 'ob-stext', d);
+    Object.assign(w.style, { top: ins[0] * 100 + '%', right: ins[1] * 100 + '%', bottom: ins[2] * 100 + '%', left: ins[3] * 100 + '%' });
+    w.style.padding = (o.pad || [3.6, 3.6, 3.6, 3.6]).map((v) => v * PX + 'px').join(' ');
+    const va = o.valign || 'middle';
+    w.style.justifyContent = va === 'top' ? 'flex-start' : va === 'bottom' ? 'flex-end' : 'center';
+    const c = el('div', 'content', w);
+    c.innerHTML = o.html || '<p><br></p>';
+  }
+
+  function obEditShape(o, ev) {
+    if (!obIsShapeText(o) || state.editing === o.id) return;
+    if (state.editing) finishEditing();
+    const snap = snapshot();
+    if (typeof o.html !== 'string') {
+      o.html = OB_DEFAULT_TEXT;
+      if (!o.valign) o.valign = 'middle';
+      const old = objEl(o.id);
+      if (old) old.replaceWith(renderObj(o, state.doc.assets));
+    }
+    startEditing(o, ev);
+    state.editSnap = snap;
+    if (ev && !$('.content', objEl(o.id)).contains(getSelection().anchorNode)) {
+      const c = $('.content', objEl(o.id)), r = document.createRange();
+      r.selectNodeContents(c); r.collapse(false);
+      getSelection().removeAllRanges(); getSelection().addRange(r);
+    }
+  }
+
+  // --- pictures ---
+  const OB_CLIP_SHAPES = ['ellipse', 'round', 'triangle', 'diamond', 'pentagon', 'hexagon', 'octagon', 'star', 'star6', 'star8', 'seal', 'heart', 'cloud', 'moon', 'arrow', 'bubble', 'wavebanner', 'plus'];
+  const OB_FRAMES = [['', 'Kein Bildrahmen'], ['white', 'Weißer Rand mit Schatten'], ['polaroid', 'Sofortbild'], ['rounded', 'Abgerundet mit Rand'], ['dark', 'Dunkler Rahmen']];
+  const obHasFx = (o) => o.type === 'image' && !!((o.clipShape && SHAPES[o.clipShape]) || (o.frame && o.frame !== '') || (o.reflect && o.reflect.size > 0) || (o.glow && o.glow.size > 0) || o.soft > 0);
+
+  function obClipDef(d, k) {
+    const id = 'obc' + (++obSeq);
+    const svg = document.createElementNS(SVGNS, 'svg');
+    svg.setAttribute('class', 'ob-defs');
+    svg.innerHTML = `<defs><clipPath id="${id}" clipPathUnits="objectBoundingBox"><path transform="scale(0.01)" d="${SHAPES[k].d(100, 100)}"/></clipPath></defs>`;
+    d.appendChild(svg);
+    return id;
+  }
+
+  function obFrameBox(o) {
+    const s = Math.min(o.w, o.h);
+    const b = Math.max(3, Math.min(16, s * 0.05));
+    if (o.frame === 'polaroid') return { t: b, r: b, b: Math.min(s * 0.3, b * 3.6), l: b };
+    if (o.frame === 'dark') { const t = Math.max(4, Math.min(20, s * 0.07)); return { t, r: t, b: t, l: t }; }
+    if (o.frame) return { t: b, r: b, b, l: b };
+    return { t: 0, r: 0, b: 0, l: 0 };
+  }
+
+  function obDecorateImage(d, o) {
+    const img = $(':scope > img', d);
+    if (!img) return;
+    if (o.placeholder && !obImgSrc(o)) {
+      img.removeAttribute('src'); img.hidden = true;
+      d.classList.add('ob-placeholder');
+      const ph = el('div', 'ob-ph', d);
+      const b = el('button', 'ob-ph-btn', ph);
+      b.title = 'Bild einfügen: Bild auswählen, es füllt den Rahmen';
+      el('i', 'ic ic-obph', b);
+      el('span', null, b).textContent = 'Bild einfügen';
+      return;
+    }
+    if (!obHasFx(o)) return;
+    d.classList.add('ob-pic');
+    d.dataset.obsz = o.w + ',' + o.h;
+    d.style.overflow = 'visible';
+    const fx = el('div', 'ob-fx');
+    d.insertBefore(fx, img);
+    const clip = el('div', 'ob-clip', fx);
+    const fb = obFrameBox(o);
+    const W = o.w * PX, H = o.h * PX;
+    const cw = Math.max(1, W - (fb.l + fb.r) * PX), ch = Math.max(1, H - (fb.t + fb.b) * PX);
+    Object.assign(clip.style, { left: fb.l * PX + 'px', top: fb.t * PX + 'px', width: cw + 'px', height: ch + 'px' });
+    // The picture keeps the geometry of the whole box (crop, old rotation)
+    // and is scaled to cover the area inside the frame.
+    const inner = el('div', 'ob-inner', clip);
+    const sc = Math.max(cw / W, ch / H);
+    Object.assign(inner.style, { width: W + 'px', height: H + 'px', left: (cw - W * sc) / 2 + 'px', top: (ch - H * sc) / 2 + 'px', transform: sc !== 1 ? `scale(${sc})` : '' });
+    inner.appendChild(img);
+    if (o.frame) fx.classList.add('ob-frame-' + o.frame);
+    if (o.frame === 'rounded') { const r = Math.min(cw, ch) * 0.08; fx.style.borderRadius = r + fb.l * PX + 'px'; clip.style.borderRadius = r + 'px'; }
+    if (o.clipShape && SHAPES[o.clipShape]) {
+      const id = obClipDef(d, o.clipShape);
+      clip.style.clipPath = `url(#${id})`;
+      if (!o.frame) {
+        const b = $(':scope > svg.border', d);
+        if (b) {
+          const sw = (o.strokeWidth || 1) * PX;
+          b.setAttribute('viewBox', '0 0 100 100'); b.setAttribute('preserveAspectRatio', 'none');
+          b.innerHTML = `<path d="${SHAPES[o.clipShape].d(100, 100)}" fill="none" stroke="${o.stroke}" stroke-width="${f2(sw)}" vector-effect="non-scaling-stroke"${dashArray(o) ? ` stroke-dasharray="${dashArray(o)}"` : ''}/>`;
+        }
+      }
+    }
+    if (o.soft > 0) {
+      const s = Math.min(o.soft * PX, Math.min(cw, ch) / 2);
+      let m;
+      if (o.clipShape === 'ellipse') m = `radial-gradient(closest-side, #000 calc(100% - ${f2(s * 1.4)}px), transparent 100%)`;
+      else m = `linear-gradient(to right, transparent, #000 ${f2(s)}px, #000 calc(100% - ${f2(s)}px), transparent), linear-gradient(to bottom, transparent, #000 ${f2(s)}px, #000 calc(100% - ${f2(s)}px), transparent)`;
+      clip.style.setProperty('-webkit-mask-image', m);
+      clip.style.setProperty('mask-image', m);
+      if (o.clipShape !== 'ellipse') { clip.style.setProperty('-webkit-mask-composite', 'source-in'); clip.style.setProperty('mask-composite', 'intersect'); }
+    }
+    if (o.reflect && o.reflect.size > 0) {
+      const r = fx.cloneNode(true);
+      r.classList.add('ob-refl');
+      const size = Math.min(1, o.reflect.size), op = o.reflect.opacity === undefined ? 0.5 : o.reflect.opacity;
+      r.style.top = `calc(100% + ${f2((o.reflect.gap || 0) * PX)}px)`;
+      const m = `linear-gradient(to top, rgba(0,0,0,${f2(op)}) 0%, rgba(0,0,0,0) ${f2(size * 100)}%)`;
+      r.style.setProperty('-webkit-mask-image', m);
+      r.style.setProperty('mask-image', m);
+      d.insertBefore(r, fx);
+    }
+    if (o.glow && o.glow.size > 0) {
+      const s = o.glow.size * PX, c = toHex(o.glow.color, '#ffc000');
+      fx.style.filter = `drop-shadow(0 0 ${f2(s * 0.5)}px ${fxRgba(c, 0.9)}) drop-shadow(0 0 ${f2(s * 0.5)}px ${fxRgba(c, 0.7)})`;
+    }
+  }
+
+  // Called from renderObj.
+  function obDecorate(d, o) {
+    if (o.hidden) d.classList.add('ob-hidden');
+    if (o.locked) d.classList.add('ob-locked');
+    if (o.type === 'shape' && obShapeText(o)) { d.classList.add('ob-has-text'); obRenderShapeText(d, o); }
+    if (o.type === 'image') obDecorateImage(d, o);
+  }
+
+  async function obPickImage() {
+    if (api) return api.pickImage();
+    return new Promise((resolve) => {
+      const inp = $('#image-input');
+      const old = inp.onchange;
+      inp.onchange = (e) => { const f = e.target.files[0]; inp.onchange = old; if (!f) return resolve(null); const r = new FileReader(); r.onload = () => resolve(r.result); r.readAsDataURL(f); };
+      inp.click();
+    });
+  }
+
+  // The picture fills the frame (cut to the frame's proportions, centred).
+  function obFillFrame(o, src) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        checkpoint();
+        const key = 'img' + (Object.keys(state.doc.assets).length + 1) + '_' + Date.now();
+        state.doc.assets[key] = src;
+        o.asset = key; o.rot = 0; delete o.src; delete o.placeholder;
+        const ia = img.naturalWidth / img.naturalHeight, fa = o.w / o.h;
+        delete o.crop;
+        if (ia > fa * 1.001) { const c = (1 - fa / ia) / 2; o.crop = { l: c, t: 0, r: c, b: 0 }; } else if (fa > ia * 1.001) { const c = (1 - ia / fa) / 2; o.crop = { l: 0, t: c, r: 0, b: c }; }
+        renderCanvas(); renderThumbs();
+        resolve(true);
+      };
+      img.onerror = () => resolve(false);
+      img.src = src;
+    });
+  }
+
+  async function obFillPlaceholder(o) {
+    if (!o) return;
+    const src = await obPickImage();
+    if (src) await obFillFrame(o, src);
+  }
+
+  function obInsertPlaceholder() {
+    if (state.editing) finishEditing();
+    const pg = curPage();
+    const w = Math.min(216, pg.w * 0.5), h = w * 0.75;
+    checkpoint();
+    const o = { id: freshId(), type: 'image', x: (pg.w - w) / 2, y: (pg.h - h) / 2, w, h, rot: 0, placeholder: true };
+    pg.objects.push(o);
+    state.selected = o.id; state.extra = [];
+    renderCanvas(); renderThumbs();
+    status('Bildplatzhalter eingefügt: auf „Bild einfügen“ klicken, um ein Bild zu wählen.');
+  }
+
+  const obImages = () => selObjs().filter((o) => o.type === 'image');
+
+  function obSetImages(fn, msg) {
+    const sel = obImages();
+    if (!sel.length) { status('Bitte zuerst ein Bild markieren.'); return; }
+    if (state.editing) finishEditing();
+    checkpoint();
+    for (const o of sel) fn(o);
+    renderCanvas(); renderThumbs();
+    if (msg) status(msg);
+  }
+
+  function obShapePreview(k) {
+    const s = document.createElementNS(SVGNS, 'svg');
+    s.setAttribute('viewBox', '-2 -2 24 24'); s.setAttribute('width', '20'); s.setAttribute('height', '20'); s.setAttribute('class', 'lv-preview');
+    s.innerHTML = k ? `<path d="${SHAPES[k].d(20, 20)}" fill="#dce6f1" stroke="#2d4a6b" stroke-width="1.2"/>` : '<rect x="0" y="0" width="20" height="20" fill="#dce6f1" stroke="#2d4a6b" stroke-width="1.2"/>';
+    return s;
+  }
+
+  function obClipMenu() {
+    const cur = (obImages()[0] || {}).clipShape || '';
+    const items = [{ label: 'Rechteck (nicht zuschneiden)', on: !cur, preview: obShapePreview(''), run: () => obSetImages((o) => { delete o.clipShape; }) }];
+    for (const k of OB_CLIP_SHAPES) if (SHAPES[k]) items.push({ label: SHAPES[k].name, on: cur === k, preview: obShapePreview(k), run: () => obSetImages((o) => { o.clipShape = k; }) });
+    lvMenu(lvBtn('ob-clip-menu'), 'Auf Form zuschneiden', items);
+  }
+
+  function obFrameMenu() {
+    const cur = (obImages()[0] || {}).frame || '';
+    lvMenu(lvBtn('ob-frame-menu'), 'Bildrahmen', OB_FRAMES.map(([k, n]) => ({ label: n, on: cur === k, run: () => obSetImages((o) => { if (k) o.frame = k; else delete o.frame; }) })));
+  }
+
+  function obReflectMenu() {
+    const cur = (obImages()[0] || {}).reflect;
+    const P = [['Keine Spiegelung', 0, 0, 0], ['Knapp, berührend', 0.3, 0.5, 0], ['Halb, berührend', 0.55, 0.5, 0], ['Voll, berührend', 0.9, 0.45, 0], ['Knapp, 4 pt Abstand', 0.3, 0.5, 4], ['Halb, 4 pt Abstand', 0.55, 0.5, 4], ['Voll, 8 pt Abstand', 0.9, 0.45, 8]];
+    lvMenu(lvBtn('ob-reflect-menu'), 'Spiegelung', P.map(([n, size, opacity, gap]) => ({
+      label: n, on: size ? !!(cur && cur.size === size && (cur.gap || 0) === gap) : !cur,
+      run: () => obSetImages((o) => { if (size) o.reflect = { size, opacity, gap }; else delete o.reflect; }, size ? 'Spiegelung unter dem Bild.' : ''),
+    })));
+  }
+
+  const OB_GLOW_COLORS = [['#ffc000', 'Gold'], ['#4f81bd', 'Blau'], ['#9bbb59', 'Grün'], ['#c0504d', 'Rot'], ['#8064a2', 'Lila'], ['#ffffff', 'Weiß']];
+  function obGlowMenu() {
+    const cur = (obImages()[0] || {}).glow;
+    const sw = (c) => { const s = document.createElementNS(SVGNS, 'svg'); s.setAttribute('viewBox', '0 0 20 20'); s.setAttribute('width', '20'); s.setAttribute('height', '20'); s.setAttribute('class', 'lv-preview'); s.innerHTML = `<rect x="1" y="1" width="18" height="18" rx="4" fill="${c}" stroke="#999"/>`; return s; };
+    const items = [{ label: 'Kein Leuchten', on: !cur, run: () => obSetImages((o) => { delete o.glow; }) }, '-'];
+    for (const [c, n] of OB_GLOW_COLORS) items.push({ label: `${n}, 8 pt`, preview: sw(c), on: !!(cur && cur.color === c && cur.size === 8), run: () => obSetImages((o) => { o.glow = { color: c, size: 8 }; }) });
+    items.push('-', { label: 'Farbe und Größe …', run: obGlowDialog });
+    lvMenu(lvBtn('ob-glow-menu'), 'Leuchten', items);
+  }
+
+  async function obGlowDialog() {
+    const sel = obImages();
+    if (!sel.length) { status('Bitte zuerst ein Bild markieren.'); return; }
+    const g = sel[0].glow || { color: '#ffc000', size: 8 };
+    const r = await dialog('Leuchten', `<label>Farbe <input id="ob-gc" type="color" value="${toHex(g.color, '#ffc000')}"></label>
+      <label>Größe (pt) <input id="ob-gs" type="number" min="0" max="72" step="1" value="${g.size}"></label>
+      <div class="hint">Ein farbiger Schein um das Bild. 0 pt entfernt das Leuchten.</div>`, ['OK', 'Abbrechen']);
+    if (r !== 0) return;
+    const size = Math.max(0, Math.min(72, +$('#ob-gs').value || 0)), color = $('#ob-gc').value;
+    obSetImages((o) => { if (size) o.glow = { color, size }; else delete o.glow; });
+  }
+
+  function obSoftMenu() {
+    const cur = (obImages()[0] || {}).soft || 0;
+    lvMenu(lvBtn('ob-soft-menu'), 'Weiche Kanten', [0, 2.5, 5, 10, 25, 50].map((v) => ({
+      label: v ? `${String(v).replace('.', ',')} pt` : 'Keine weichen Kanten', on: cur === v,
+      run: () => obSetImages((o) => { if (v) o.soft = v; else delete o.soft; }),
+    })));
+  }
+
+  function obResetFx() {
+    obSetImages((o) => { for (const k of ['clipShape', 'frame', 'reflect', 'glow', 'soft']) delete o[k]; }, 'Bildeffekte entfernt.');
+  }
+
+  // --- align and size ---
+  function obAlignRef() {
+    if (!state.obAlignPage || !state.doc) return null;
+    const pg = curPage();
+    return { x: 0, y: 0, w: pg.w, h: pg.h };
+  }
+
+  function obToggleAlignPage() {
+    state.obAlignPage = !state.obAlignPage;
+    $$('[data-cmd="ob-align-page"]').forEach((b) => b.classList.toggle('on', state.obAlignPage));
+    status(state.obAlignPage ? 'Ausrichten an der Seite: Objekte werden an den Seitenkanten bzw. der Seitenmitte ausgerichtet.' : 'Ausrichten aneinander (ein einzelnes Objekt an den Seitenrändern).');
+  }
+
+  function obSameSize(which) {
+    const sel = selObjs().filter((o) => o.type !== 'table');
+    if (sel.length < 2) { status('Für gleiche Größe mindestens zwei Objekte markieren (das zuerst markierte gibt die Größe vor).'); return; }
+    const ref = sel.find((o) => o.id === state.selected) || sel[0];
+    checkpoint();
+    for (const o of sel) {
+      if (o === ref) continue;
+      if (which !== 'h') o.w = ref.w;
+      if (which !== 'w') o.h = ref.h;
+    }
+    renderCanvas(); renderThumbs();
+  }
+
+  function obSizeMenu() {
+    lvMenu(lvBtn('ob-size-menu'), 'Gleiche Größe', [
+      { label: 'Gleiche Breite', run: () => obSameSize('w') },
+      { label: 'Gleiche Höhe', run: () => obSameSize('h') },
+      { label: 'Gleiche Breite und Höhe', run: () => obSameSize('wh') },
+      '-',
+      { label: 'An Seite ausrichten', on: !!state.obAlignPage, run: obToggleAlignPage },
+    ]);
+  }
+
+  // --- menus, ribbon state ---
+  function obMenuItems() {
+    const sel = selObjs();
+    const one = sel.length === 1 ? sel[0] : null;
+    const locked = sel.length && sel.every((o) => o.locked);
+    return [
+      '-',
+      one && obIsShapeText(one) && { label: obShapeText(one) ? 'Text bearbeiten' : 'Text hinzufügen', key: 'F2', run: () => obEditShape(one) },
+      one && one.type === 'image' && one.placeholder && !obImgSrc(one) && { label: 'Bild einfügen …', run: () => obFillPlaceholder(one) },
+      sel.length && { label: locked ? 'Objekt entsperren' : 'Objekt sperren', run: () => obSetFlag(sel, 'locked', !locked) },
+      sel.length && { label: 'Ausblenden', run: () => obSetFlag(sel, 'hidden', true) },
+      sel.length > 1 && { label: 'Gleiche Größe', run: () => obSameSize('wh') },
+      { label: 'Auswahlbereich', run: () => obTogglePane(true) },
+    ];
+  }
+
+  function obPageMenuItems() {
+    const objs = curPage().objects;
+    return [
+      '-',
+      objs.some((o) => o.locked) && { label: 'Alle Objekte entsperren', run: () => obSetFlag(objs.filter((o) => o.locked), 'locked', false) },
+      objs.some((o) => o.hidden) && { label: 'Alle Objekte einblenden', run: () => obSetFlag(objs.filter((o) => o.hidden), 'hidden', false) },
+      { label: 'Auswahlbereich', run: () => obTogglePane(true) },
+    ];
+  }
+
+  // Called from updateRibbonState().
+  function obSync() {
+    const sel = $('#selection');
+    const objs = state.doc ? selObjs() : [];
+    if (sel) sel.classList.toggle('ob-locked', objs.length > 0 && objs.some((o) => o.locked));
+    // pictures with effects are drawn in px: redraw them when the size changed
+    for (const o of objs) {
+      if (!obHasFx(o)) continue;
+      const d = objEl(o.id);
+      if (d && d.dataset.obsz !== o.w + ',' + o.h) d.replaceWith(renderObj(o, state.doc.assets));
+    }
+    const tab = $('#ob-pic-tab');
+    if (tab) {
+      const on = objs.some((o) => o.type === 'image');
+      tab.hidden = !on;
+      if (!on && tab.classList.contains('active')) { const home = $('#ribbon-tabs .tab[data-tab="home"]'); if (home) home.click(); }
+    }
+    obDrawGuides();
+    if (state.obPane) requestAnimationFrame(obPaneRefresh);
+  }
+
+  function initObjects() {
+    Object.assign(commands, {
+      'ob-pane': () => obTogglePane(),
+      'ob-placeholder': obInsertPlaceholder,
+      'ob-clip-menu': obClipMenu,
+      'ob-frame-menu': obFrameMenu,
+      'ob-reflect-menu': obReflectMenu,
+      'ob-glow-menu': obGlowMenu,
+      'ob-soft-menu': obSoftMenu,
+      'ob-fx-reset': obResetFx,
+      'ob-align-page': obToggleAlignPage,
+      'ob-size-menu': obSizeMenu,
+      'ob-same-w': () => obSameSize('w'),
+      'ob-same-h': () => obSameSize('h'),
+      'ob-same-size': () => obSameSize('wh'),
+    });
+    const replace = commands['replace-image'];
+    commands['replace-image'] = () => { const o = state.selected && findObj(state.selected); if (o && o.type === 'image' && o.placeholder && !obImgSrc(o)) obFillPlaceholder(o); else replace(); };
+    SHORTCUTS.splice(SHORTCUTS.length - 1, 0, ['Alt+F10', 'Auswahlbereich ein/aus'], ['Doppelklick auf Form', 'Text in die Form schreiben']);
+    const wrap = $('#canvas-wrap');
+    // "Bild einfügen" on an empty picture frame
+    wrap.addEventListener('mousedown', (ev) => {
+      const b = ev.button === 0 && ev.target.closest('#current-page .ob-ph-btn');
+      if (!b) return;
+      ev.preventDefault(); ev.stopPropagation();
+      const d = b.closest('.obj');
+      if (d.classList.contains('from-master')) return;
+      const o = findObj(d.dataset.id);
+      select(o.id);
+      obFillPlaceholder(o);
+    }, true);
+    // Runs after onMouseDown: locked objects stay where they are.
+    wrap.addEventListener('mousedown', () => {
+      if (!drag) return;
+      if (drag.mode === 'move' && drag.objs) {
+        const keep = drag.objs.map((o, i) => [o, drag.origs[i]]).filter(([o]) => !o.locked);
+        if (!keep.length) { drag = null; return; }
+        drag.objs = keep.map((x) => x[0]); drag.origs = keep.map((x) => x[1]);
+      } else if ((drag.mode === 'resize' || drag.mode === 'rotate') && drag.o && drag.o.locked) drag = null;
+    });
+    wrap.addEventListener('dblclick', (ev) => {
+      if (state.tool) return;
+      const d = ev.target.closest('#current-page .obj:not(.from-master)');
+      if (!d) return;
+      const o = findObj(d.dataset.id);
+      if (!o || o.locked) return;
+      if (o.type === 'image' && o.placeholder && !obImgSrc(o)) { obFillPlaceholder(o); return; }
+      if (obIsShapeText(o) && state.editing !== o.id) obEditShape(o, ev);
+    });
+    window.addEventListener('mousemove', (ev) => { if (ev.altKey && obSnap) obSnapShown(null, null); }, true);
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'F10' && e.altKey) { e.preventDefault(); obTogglePane(); return; }
+      if (state.editing || !state.doc || e.target.closest('input, select, textarea')) return;
+      const sel = selObjs();
+      if (!sel.length) return;
+      if (sel.some((o) => o.locked) && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Delete', 'Backspace'].includes(e.key)) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        status('Das Objekt ist gesperrt. Entsperren im Auswahlbereich oder mit Rechtsklick.');
+        return;
+      }
+      if (e.key === 'F2' && sel.length === 1 && obIsShapeText(sel[0])) { e.preventDefault(); e.stopImmediatePropagation(); obEditShape(sel[0]); }
+    }, true);
+    if (window.pubEditor) window.pubEditor.obFillFrame = (id, src) => obFillFrame(findObj(id), src);
+    let open = false;
+    try { open = localStorage.getItem('ob-pane') === '1'; } catch (_) { /* ignore */ }
+    if (open) obTogglePane(true);
+  }
+  // ---------- end of objects ----------
+
   // ---------- wiring ----------
 
   function init() {
@@ -9012,6 +9721,7 @@
     initTextFormatting();
     initPublishing();
     initLinesView();
+    initObjects();
 
     window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();

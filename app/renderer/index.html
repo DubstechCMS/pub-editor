@@ -29,6 +29,7 @@
     <button class="tab" data-tab="format">Format</button>
     <button class="tab ctx-tab" data-tab="table" id="table-tab" hidden>Tabellenlayout</button>
     <button class="tab ctx-tab" data-tab="wordart" id="wordart-tab" hidden>WordArt</button>
+    <button class="tab ctx-tab" data-tab="obpic" id="ob-pic-tab" hidden>Bildformat</button>
   </nav>
 
   <section id="ribbon">
@@ -137,6 +138,7 @@
           <div class="col">
             <button data-cmd="group" title="Markierte Objekte gruppieren (Strg+Umschalt+G)"><i class="ic ic-group"></i><span class="cl">Gruppieren</span></button>
             <button data-cmd="ungroup" title="Gruppierung aufheben (Strg+Umschalt+G)"><i class="ic ic-ungroup"></i><span class="cl">Aufheben</span></button>
+            <button data-cmd="ob-pane" title="Auswahlbereich: alle Objekte der Seite auflisten, benennen, ausblenden, sperren und ordnen (Alt+F10)"><i class="ic ic-obpane"></i><span class="cl">Auswahl</span></button>
           </div>
           <div class="col">
             <div class="row">
@@ -174,6 +176,7 @@
         <div class="row">
           <button class="big" data-cmd="tool-text"><i class="ic ic-textbox"></i><span>Textfeld<br>zeichnen</span></button>
           <button class="big" data-cmd="insert-image"><i class="ic ic-image"></i><span>Bilder</span></button>
+          <button class="big" data-cmd="ob-placeholder" title="Leeren Bildrahmen einfügen; ein Klick auf „Bild einfügen“ füllt ihn mit einem Bild"><i class="ic ic-obph"></i><span>Bild-<br>platzhalter</span></button>
           <div class="col">
             <button data-cmd="insert-symbol" title="Sonderzeichen wie €, ©, ☐ oder ✓ einfügen"><b>&Omega;</b> Symbol</button>
             <button data-cmd="insert-date" title="Heutiges Datum oder Uhrzeit einfügen">&#128197; Datum und Uhrzeit</button>
@@ -272,6 +275,14 @@
           <button class="big" data-cmd="format-object" title="Größe, Position, Füllung, Linie und Ränder genau einstellen"><i class="ic ic-fill"></i><span>Objekt<br>formatieren</span></button>
         </div>
         <label>Anordnen</label>
+      </div>
+      <div class="group">
+        <div class="col">
+          <button data-cmd="ob-align-page" title="An Seite ausrichten: Ausrichten und Verteilen beziehen sich auf die ganze Seite"><i class="ic ic-obpage"></i><span class="cl">An Seite</span></button>
+          <button data-cmd="ob-size-menu" title="Gleiche Breite, gleiche Höhe oder gleiche Größe für mehrere Objekte"><i class="ic ic-obsize"></i><span class="cl">Größe</span> ▾</button>
+          <button data-cmd="ob-pane" title="Auswahlbereich ein- oder ausblenden (Alt+F10)"><i class="ic ic-obpane"></i><span class="cl">Auswahl</span></button>
+        </div>
+        <label>Ausrichten</label>
       </div>
       <div class="group">
         <div class="col">
@@ -537,6 +548,7 @@
         <div class="row">
           <button class="big" data-cmd="toggle-rulers"><i class="ic ic-ruler"></i><span>Lineale</span></button>
           <button class="big" data-cmd="lv-guides" title="Linealführungslinien an genauen Positionen setzen, anzeigen und löschen (werden nicht gedruckt)"><i class="ic ic-guides"></i><span>Führungs-<br>linien …</span></button>
+          <button class="big" data-cmd="ob-pane" title="Auswahlbereich: alle Objekte der Seite auflisten, benennen, ausblenden, sperren und ordnen (Alt+F10)"><i class="ic ic-obpane"></i><span>Auswahl-<br>bereich</span></button>
         </div>
         <label>Anzeigen</label>
       </div>
@@ -545,6 +557,40 @@
           <button class="big" data-cmd="design-check" title="Dokument auf Probleme prüfen: Überlauf, Ränder, Bildauflösung, Schriften"><i class="ic ic-check"></i><span>Design-<br>prüfung</span></button>
         </div>
         <label>Prüfen</label>
+      </div>
+    </div>
+    <div class="panel" data-panel="obpic">
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="replace-image" title="Anderes Bild in diesen Rahmen setzen"><i class="ic ic-image"></i><span>Bild<br>ersetzen</span></button>
+          <button class="big" data-cmd="crop-image"><i class="ic ic-crop"></i><span>Zuschneiden</span></button>
+          <button class="big" data-cmd="ob-clip-menu" title="Bild auf eine Form zuschneiden: Ellipse, Stern, Herz …"><i class="ic ic-obclip"></i><span>Auf Form<br>zuschneiden ▾</span></button>
+        </div>
+        <label>Bild</label>
+      </div>
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="ob-frame-menu" title="Bildrahmen: weißer Rand, Sofortbild, abgerundet, dunkel"><i class="ic ic-obframe"></i><span>Bild-<br>rahmen ▾</span></button>
+        </div>
+        <label>Bildformatvorlagen</label>
+      </div>
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="ob-reflect-menu" title="Spiegelung unter dem Bild"><i class="ic ic-obreflect"></i><span>Spiegelung ▾</span></button>
+          <button class="big" data-cmd="ob-glow-menu" title="Farbiges Leuchten um das Bild"><i class="ic ic-obglow"></i><span>Leuchten ▾</span></button>
+          <button class="big" data-cmd="ob-soft-menu" title="Weiche Kanten: das Bild läuft zum Rand hin aus"><i class="ic ic-obsoft"></i><span>Weiche<br>Kanten ▾</span></button>
+          <div class="col">
+            <select class="fx-shadow" title="Schatten für das markierte Bild"></select>
+            <button data-cmd="ob-fx-reset" title="Form, Rahmen und Bildeffekte entfernen"><i class="ic ic-delete"></i>Effekte entfernen</button>
+          </div>
+        </div>
+        <label>Bildeffekte</label>
+      </div>
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="img-adjust" title="Helligkeit, Kontrast und Farbe des Bildes einstellen"><i class="ic ic-adjust"></i><span>Grafik-<br>Korrekturen</span></button>
+        </div>
+        <label>Anpassen</label>
       </div>
     </div>
   </section>
