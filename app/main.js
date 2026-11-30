@@ -293,6 +293,27 @@ ipcMain.handle('save-text-as', async (_e, suggestedName, data, filterName, ext) 
   return r.filePath;
 });
 
+// Pages and templates (1.7): own templates are .pbe files in userData/vorlagen.
+const tplDir = () => path.join(app.getPath('userData'), 'vorlagen');
+const tplFile = (id) => path.join(tplDir(), String(id).replace(/[\\/:*?"<>|]/g, '_').replace(/^\.+/, '') + '.pbe');
+ipcMain.handle('tpl-list', () => {
+  try {
+    return fs.readdirSync(tplDir()).filter((f) => /\.pbe$/i.test(f)).map((f) => {
+      const st = fs.statSync(path.join(tplDir(), f));
+      return { id: f.replace(/\.pbe$/i, ''), name: f.replace(/\.pbe$/i, ''), time: st.mtimeMs };
+    }).sort((a, b) => b.time - a.time);
+  } catch (_) { return []; }
+});
+ipcMain.handle('tpl-load', (_e, id) => fs.readFileSync(tplFile(id), 'utf8'));
+ipcMain.handle('tpl-save', (_e, name, data) => {
+  fs.mkdirSync(tplDir(), { recursive: true });
+  const f = tplFile(name);
+  fs.writeFileSync(f + '.tmp', data, 'utf8');
+  fs.renameSync(f + '.tmp', f);
+  return path.basename(f, '.pbe');
+});
+ipcMain.handle('tpl-delete', (_e, id) => { try { fs.unlinkSync(tplFile(id)); return true; } catch (_) { return false; } });
+
 // Keep the settings folder from before the rename (recent files, backups).
 app.setPath('userData', path.join(app.getPath('appData'), 'pub-editor'));
 

@@ -461,3 +461,35 @@ body.hide-guides .page.interactive .obj.text.chain-next::before { display: none;
 #canvas .page.lv-facing { cursor: pointer; }
 #canvas .page.lv-facing:hover { outline: 2px solid rgba(43,123,214,.45); outline-offset: -2px; }
 #ribbon select#lv-zoom { width: 150px; }
+
+/* ---------- pages and templates (1.7) ---------- */
+#ribbon select#pg-msel { width: 96px; }
+.pg-gallery { display: block !important; }
+.pg-gallery .pg-cat { font-size: 13px; font-weight: 600; color: #555; margin: 14px 0 4px; }
+.pg-gallery .pg-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.pg-gallery .tpl { position: relative; }
+.pg-gallery .tpl .mini { min-height: 40px; }
+.pg-gallery .pg-plus { width: 84px; height: 110px; display: flex; align-items: center; justify-content: center; font-size: 44px; color: #8aa3c0; box-shadow: none; border: 2px dashed #b9c7d8; background: #fff; }
+.pg-gallery .pg-del { position: absolute; top: 2px; right: 6px; font-size: 16px; color: #999; padding: 0 4px; display: none; }
+.pg-gallery .tpl:hover .pg-del { display: block; }
+.pg-gallery .pg-del:hover { color: #c00; }
+.pg-mdlg { display: flex; gap: 10px; align-items: flex-start; }
+#pg-mlist { flex: 1; max-height: 260px; overflow-y: auto; border: 1px solid #ccc; background: #fff; min-width: 260px; }
+.pg-mrow { display: flex; gap: 8px; align-items: center; width: 100%; background: none; border: 0; border-bottom: 1px solid #eee; padding: 5px 8px; text-align: left; cursor: pointer; }
+.pg-mrow.on { background: var(--accent-light); }
+.pg-mthumb { position: relative; display: inline-block; flex: none; background: #fff; box-shadow: 0 0 0 1px #bbb; overflow: hidden; }
+.pg-mthumb .page { position: absolute; left: 0; top: 0; box-shadow: none; }
+.pg-mtxt { display: flex; flex-direction: column; }
+.pg-mtxt span { color: #777; font-size: 11px; }
+.pg-mbtns { display: flex; flex-direction: column; gap: 4px; }
+.pg-mbtns button { min-width: 100px; }
+.pg-apply { border-top: 1px solid #ddd; margin-top: 8px; padding-top: 6px; }
+#dialog .body .pg-hf input[type="text"] { width: 320px; }
+.pg-hf-fields { margin: 6px 0; display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+#thumbs .thumb { position: relative; }
+.pg-badge { position: absolute; top: 4px; left: 6px; font-size: 10px; background: #2d4a6b; color: #fff; border-radius: 3px; padding: 0 4px; line-height: 15px; }
+#master-banner button { margin-left: 4px; }
+#dialog .body label.pg-check { justify-content: flex-start; }
+#dialog .body label.pg-check input { width: auto; }
+#dialog .body #pg-ar input { width: 60px; }
+#dialog .body .pg-hf-fields button { padding: 2px 8px; border: 1px solid #aaa; background: #fff; cursor: pointer; }

@@ -167,6 +167,11 @@
           <button class="big" data-cmd="add-page"><i class="ic ic-page"></i><span>Seite</span></button>
           <button class="big" data-cmd="dup-page"><i class="ic ic-pages"></i><span>Seite<br>duplizieren</span></button>
           <button class="big" data-cmd="page-number"><i class="ic ic-pagenum"></i><span>Seitenzahl</span></button>
+          <div class="col">
+            <button data-cmd="pg-headfoot" title="Kopf- und Fußzeile auf der Masterseite (mit Seitenzahl, Seitenanzahl, Datum, Dateiname)"><i class="ic ic-headfoot"></i><span class="cl">Kopf-/Fußzeile</span></button>
+            <button data-cmd="pg-numformat" title="Seitenzahlen formatieren: 1, 2, 3 / i, ii / a, b, Startnummer, erste Seite ohne Zahl"><i class="ic ic-numformat"></i><span class="cl">Zahlenformat</span></button>
+            <button data-cmd="pg-field-menu" title="Feld einfügen: Seitenzahl, Seitenanzahl, Datum, Dateiname"><i class="ic ic-field"></i><span class="cl">Feld</span> ▾</button>
+          </div>
         </div>
         <label>Seiten</label>
       </div>
@@ -417,15 +422,19 @@
     <div class="panel" data-panel="layout">
       <div class="group">
         <div class="row">
-          <button class="big" data-cmd="page-size"><i class="ic ic-page"></i><span>Größe</span></button>
-          <button class="big" data-cmd="orient"><i class="ic ic-orient"></i><span>Ausrichtung</span></button>
+          <button class="big" data-cmd="page-size" title="Seitengröße wählen: A3, A4, A5, A6, DIN lang, Visitenkarte, Postkarte, US Letter, Banner oder eigene Größe"><i class="ic ic-page"></i><span>Größe ▾</span></button>
+          <button class="big" data-cmd="orient" title="Hochformat oder Querformat (Objekte behalten ihre Position)"><i class="ic ic-orient"></i><span>Ausrich-<br>tung ▾</span></button>
         </div>
         <label>Seite einrichten</label>
       </div>
       <div class="group">
         <div class="row">
-          <button class="big" data-cmd="edit-master" id="master-btn"><i class="ic ic-master"></i><span>Masterseite<br>bearbeiten</span></button>
-          <button class="big" data-cmd="no-master"><i class="ic ic-nomaster"></i><span>Master auf<br>Seite aus</span></button>
+          <button class="big" data-cmd="pg-masters" title="Masterseiten verwalten: neu, duplizieren, umbenennen, löschen, zweiseitig, Seiten zuweisen"><i class="ic ic-masters"></i><span>Master-<br>seiten</span></button>
+          <button class="big" data-cmd="edit-master" id="master-btn" title="Masterseite der aktuellen Seite bearbeiten"><i class="ic ic-master"></i><span>Master<br>bearbeiten</span></button>
+          <div class="col">
+            <select id="pg-msel" title="Masterseite der aktuellen Seite"></select>
+            <button data-cmd="no-master" title="Masterseite auf dieser Seite aus- oder einblenden"><i class="ic ic-nomaster"></i><span class="cl">Auf Seite aus</span></button>
+          </div>
         </div>
         <label>Masterseite</label>
       </div>
@@ -556,6 +565,7 @@
       <button data-cmd="open">Öffnen</button>
       <button data-cmd="save">Speichern</button>
       <button data-cmd="save-as">Speichern unter</button>
+      <button data-cmd="pg-save-template">Als Vorlage speichern</button>
       <button data-cmd="export-pdf">Als PDF speichern</button>
       <button data-cmd="pdf-press">Für Druckerei speichern</button>
       <button data-cmd="pdf-email">PDF für E-Mail</button>

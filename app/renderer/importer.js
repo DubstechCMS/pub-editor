@@ -562,19 +562,28 @@
       }
     }
     if (!doc.pages.length) doc.pages.push({ w: 595.3, h: 841.9, objects: [] });
-    // Master pages: the editor has one master. The one the first page uses
-    // becomes it; pages on another master get a copy of its objects instead.
+    // Master pages: the one the first page uses becomes master A (doc.master),
+    // further masters in use become B, C … in doc.masters (page.master = id).
     const names = Object.keys(mastersByName);
     if (names.length) {
       const mainName = (doc.pages.find((pg) => pg.masterName && mastersByName[pg.masterName]) || {}).masterName || names[0];
       const main = mastersByName[mainName];
       doc.master = { w: main.w, h: main.h, objects: main.objects };
+      const extra = new Map();
       for (const pg of doc.pages) {
         const m = pg.masterName ? mastersByName[pg.masterName] : null;
         if (!m) pg.noMaster = true;
         else if (m !== main) {
-          pg.objects = m.objects.map((o) => ({ ...JSON.parse(JSON.stringify(o)), id: id() })).concat(pg.objects);
-          pg.noMaster = true;
+          if (!extra.has(m) && extra.size < 25) {
+            const mid = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[extra.size + 1];
+            extra.set(m, mid);
+            doc.masters.push({ id: mid, w: m.w, h: m.h, objects: m.objects });
+          }
+          if (extra.has(m)) pg.master = extra.get(m);
+          else {
+            pg.objects = m.objects.map((o) => ({ ...JSON.parse(JSON.stringify(o)), id: id() })).concat(pg.objects);
+            pg.noMaster = true;
+          }
         }
       }
     }
