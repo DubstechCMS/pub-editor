@@ -255,3 +255,26 @@ body.editing-master #master-banner { display: block; }
 /* text that does not fit its box (screen only) */
 .page.interactive .obj.text.overflow::after { content: '…'; position: absolute; right: -1px; bottom: -13px; height: 12px; line-height: 8px; padding: 0 4px; font: bold 12px sans-serif; color: #c00000; background: #fff; border: 1px solid #c00000; pointer-events: none; }
 .ic-fontdl{-webkit-mask-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M2%2018L7%204h2l5%2014h-2.4l-1.2-3.5H5.6L4.4%2018z%20M6.3%2012.5h3.4L8%207.4z%22%20fill%3D%22%23000%22/%3E%3Cpath%20d%3D%22M18%204v10%20M14.5%2010.5L18%2014l3.5-3.5%20M14%2019h8%22%20fill%3D%22none%22%20stroke%3D%22%23000%22%20stroke-width%3D%222%22/%3E%3C/svg%3E")}
+
+/* Seitenentwurf: background, layout grid, picture corrections, company fields */
+.page .page-bg { position: absolute; left: 0; top: 0; pointer-events: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.page .grid-line { position: absolute; pointer-events: none; }
+.page .grid-line.x { width: 0; border-left: 1px dashed rgba(64,128,220,.45); }
+.page .grid-line.y { height: 0; border-top: 1px dashed rgba(64,128,220,.45); }
+body.hide-guides .page .grid-line { display: none; }
+#print-root .grid-line { display: none; }
+.obj.text .content .field.company.empty { color: #888; }
+#print-root .field.company.empty { display: none; }
+#bg-preview { width: 120px; margin: 8px auto; border: 1px solid #bbb; background: #fff; }
+.bg-dlg .bg-c, .bg-dlg .bg-g, .bg-dlg .bg-i { display: none !important; }
+.bg-dlg[data-type="color"] .bg-c, .bg-dlg[data-type="gradient"] .bg-c, .bg-dlg[data-type="gradient"] .bg-g, .bg-dlg[data-type="image"] .bg-i { display: flex !important; }
+#dialog .body .bg-dlg button { font: inherit; padding: 3px 10px; border: 1px solid #aaa; background: #fff; cursor: pointer; }
+#dialog .body .adj { display: flex; align-items: center; gap: 6px; }
+#dialog .body .adj input[type=range] { width: 160px; border: none; padding: 0; }
+#dialog .body .adj output { width: 32px; text-align: right; font-variant-numeric: tabular-nums; }
+#dialog .body .company-dlg textarea { font: inherit; padding: 3px 5px; border: 1px solid #bbb; width: 240px; resize: vertical; }
+#dialog .body .company-dlg input[type=text] { width: 240px; }
+#dialog .body .ci-logo { display: flex; align-items: center; gap: 6px; }
+#dialog .body .ci-logo img { max-width: 60px; max-height: 40px; border: 1px solid #ddd; }
+#dialog .body .ci-logo button { font: inherit; padding: 3px 8px; border: 1px solid #aaa; background: #fff; cursor: pointer; }
+.panel select.company-field { width: 150px; }

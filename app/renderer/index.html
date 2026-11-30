@@ -158,6 +158,7 @@
           <div class="col">
             <button data-cmd="insert-symbol" title="Sonderzeichen wie €, ©, ☐ oder ✓ einfügen"><b>&Omega;</b> Symbol</button>
             <button data-cmd="insert-date" title="Heutiges Datum oder Uhrzeit einfügen">&#128197; Datum und Uhrzeit</button>
+            <select class="company-field" title="Unternehmensfeld einfügen"></select>
           </div>
         </div>
         <label>Text und Bilder</label>
@@ -219,6 +220,22 @@
         </div>
         <label>Bild</label>
       </div>
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="img-adjust" title="Helligkeit, Kontrast und Farbe des Bildes einstellen"><i class="ic ic-adjust"></i><span>Grafik-<br>Korrekturen</span></button>
+          <div class="col">
+            <div class="row">
+              <button data-cmd="img-bright-up" title="Helligkeit erhöhen">&#9728;+</button>
+              <button data-cmd="img-bright-down" title="Helligkeit verringern">&#9728;−</button>
+              <button data-cmd="img-contrast-up" title="Kontrast erhöhen">&#9680;+</button>
+              <button data-cmd="img-contrast-down" title="Kontrast verringern">&#9680;−</button>
+            </div>
+            <select id="img-color" title="Farbmodus des Bildes"><option value="x">Farbe …</option><option value="">Originalfarben</option><option value="gray">Graustufen</option><option value="bw">Schwarzweiß</option><option value="wash">Ausgewaschen</option></select>
+            <button data-cmd="img-reset" title="Alle Korrekturen des Bildes aufheben">Bild zurücksetzen</button>
+          </div>
+        </div>
+        <label>Anpassen</label>
+      </div>
     </div>
 
     <div class="panel" data-panel="layout">
@@ -237,11 +254,32 @@
         <label>Masterseite</label>
       </div>
       <div class="group">
-        <div class="col">
-          <label class="check"><input type="checkbox" id="show-guides" checked> Ränder anzeigen</label>
-          <label class="check"><input type="checkbox" id="show-boundaries"> Objektbegrenzungen</label>
+        <div class="row">
+          <button class="big" data-cmd="page-bg" title="Farbe, Farbverlauf oder Bild als Seitenhintergrund"><i class="ic ic-pagebg"></i><span>Hintergrund</span></button>
+          <div class="col">
+            <button data-cmd="page-bg-none" title="Hintergrund der aktuellen Seite entfernen"><i class="ic ic-delete"></i>Entfernen</button>
+          </div>
+        </div>
+        <label>Seitenhintergrund</label>
+      </div>
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="layout-guides" title="Ränder, Spalten und Zeilen als Führungslinien einstellen"><i class="ic ic-grid"></i><span>Führungs-<br>linien</span></button>
+          <div class="col">
+            <label class="check"><input type="checkbox" id="show-guides" checked> Führungslinien anzeigen</label>
+            <label class="check"><input type="checkbox" id="show-boundaries"> Objektbegrenzungen</label>
+          </div>
         </div>
         <label>Layout</label>
+      </div>
+      <div class="group">
+        <div class="row">
+          <button class="big" data-cmd="company-info" title="Firmenname, Adresse, Telefon, Logo einmal hinterlegen"><i class="ic ic-company"></i><span>Unternehmens-<br>informationen</span></button>
+          <div class="col">
+            <select class="company-field" title="Unternehmensfeld in das markierte Textfeld einfügen"></select>
+          </div>
+        </div>
+        <label>Unternehmensinformationen</label>
       </div>
     </div>
 

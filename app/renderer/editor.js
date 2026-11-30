@@ -97,7 +97,7 @@
   }
 
   function snapshot() {
-    return JSON.stringify({ pages: state.doc.pages, masters: state.doc.masters, master: state.doc.master || null, guides: state.doc.guides || null });
+    return JSON.stringify({ pages: state.doc.pages, masters: state.doc.masters, master: state.doc.master || null, guides: state.doc.guides || null, layout: state.doc.layout || null });
   }
 
   function checkpoint() {
@@ -114,6 +114,7 @@
     state.doc.masters = s.masters;
     state.doc.master = s.master || undefined;
     state.doc.guides = s.guides || undefined;
+    state.doc.layout = s.layout || undefined;
     state.page = Math.min(state.page, state.doc.pages.length - 1);
     if (state.selected && !findObj(state.selected)) state.selected = null;
     state.editing = null;
@@ -168,6 +169,7 @@
       img.src = (assets && assets[o.asset]) || o.src || '';
       img.draggable = false;
       placeImage(img, o);
+      applyImageAdjust(img, o);
     } else if (o.type === 'text') {
       if (o.fill && o.fill !== 'none') d.style.background = o.fill;
       d.style.padding = (o.pad || [3.6, 3.6, 3.6, 3.6]).map((v) => v * PX + 'px').join(' ');
@@ -247,11 +249,8 @@
     p.style.height = page.h * PX * zoom + 'px';
     const inner = el('div', 'inner', p);
     inner.style.transform = `scale(${zoom})`;
-    if (interactive) {
-      const g = el('div', 'guides', inner);
-      const m = 36;
-      Object.assign(g.style, { left: m * PX + 'px', top: m * PX + 'px', width: (page.w - 2 * m) * PX + 'px', height: (page.h - 2 * m) * PX + 'px' });
-    }
+    renderPageBg(inner, page);
+    if (interactive) renderLayoutGuides(inner, page);
     if (interactive && state.doc.guides) {
       for (const [axis, list] of Object.entries(state.doc.guides)) {
         list.forEach((v, i) => {
@@ -375,7 +374,7 @@
       if (o.type !== 'text') continue;
       for (const m of (o.html || '').matchAll(/data-field="([^"]*)"/g)) {
         const n = m[1].replace(/&quot;/g, '"');
-        if (!names.includes(n) && !n.startsWith('#')) names.push(n);
+        if (!names.includes(n) && !n.startsWith('#') && !n.startsWith('@')) names.push(n);
       }
     }
     return names;
@@ -384,6 +383,7 @@
   function fillFields(root, record) {
     for (const f of $$('.field', root)) {
       const name = f.dataset.field;
+      if (name.startsWith('@')) { fillCompanyField(f, name); continue; }
       if (name.startsWith('#')) { if (!record) f.textContent = name === '#Seite' ? '#' : '##'; continue; }
       f.textContent = record ? (record[name] ?? '') : `«${name}»`;
     }
@@ -864,8 +864,9 @@
 
   function snapTargets(exclude) {
     const pg = curPage();
-    const xs = [0, pg.w / 2, pg.w, 36, pg.w - 36];
-    const ys = [0, pg.h / 2, pg.h, 36, pg.h - 36];
+    const lg = layoutLines(pg);
+    const xs = [0, pg.w / 2, pg.w, ...lg.xs];
+    const ys = [0, pg.h / 2, pg.h, ...lg.ys];
     const g = state.doc.guides || {};
     xs.push(...(g.x || [])); ys.push(...(g.y || []));
     for (const o of pg.objects) {
@@ -1472,7 +1473,7 @@
     if (!sel.length) return;
     checkpoint();
     const pg = curPage();
-    const ref = sel.length > 1 ? bboxOf(sel) : { x: 36, y: 36, w: pg.w - 72, h: pg.h - 72 };
+    const ref = sel.length > 1 ? bboxOf(sel) : layoutLines(pg).box;
     if (how === 'dist-h' || how === 'dist-v') {
       const hz = how === 'dist-h';
       const objs = [...sel].sort((a, b) => hz ? a.x - b.x : a.y - b.y);
@@ -2631,6 +2632,7 @@
       one && one.type === 'text' && { label: 'Text bearbeiten', key: 'F2', run: () => startEditing(one) },
       one && one.type === 'image' && { label: 'Bild ersetzen …', run: replaceImage },
       one && one.type === 'image' && { label: 'Zuschneiden …', run: cropImage },
+      one && one.type === 'image' && { label: 'Grafik-Korrekturen …', run: imageAdjustDialog },
       '-',
       { label: 'In den Vordergrund', run: () => reorder(true) },
       { label: 'Eine Ebene nach vorne', run: () => reorderStep(1) },
@@ -2651,6 +2653,7 @@
       { label: 'Bild einfügen …', run: insertImage },
       '-',
       { label: 'Seitengröße …', run: pageSizeDialog },
+      { label: 'Hintergrund …', run: backgroundDialog },
       !state.editMaster && { label: 'Neue Seite danach', run: commands['add-page'] },
       !state.editMaster && { label: 'Seite löschen', disabled: n < 2, run: deletePageWithNote },
     ];
@@ -2986,6 +2989,338 @@
     'insert-date': dateDialog,
   });
 
+  // ======================================================================
+  // Seitenentwurf (1.4): Hintergrund, Layoutführungslinien,
+  // Grafik-Korrekturen und Unternehmensinformationen.
+  // ======================================================================
+
+  const cmToPt = (v) => v / 2.54 * 72;
+  const ptToCm = (v) => (Math.round(v / 72 * 2.54 * 100) / 100).toString();
+
+  // Let the user pick a picture; resolves with a data: URL or null.
+  function pickPicture() {
+    if (api) return api.pickImage();
+    return new Promise((resolve) => {
+      const inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = 'image/*';
+      inp.addEventListener('change', () => {
+        const f = inp.files[0]; if (!f) { resolve(null); return; }
+        const r = new FileReader(); r.onload = () => resolve(r.result); r.readAsDataURL(f);
+      });
+      inp.click();
+    });
+  }
+
+  function storeAsset(src) {
+    const assets = state.doc.assets = state.doc.assets || {};
+    for (const [k, v] of Object.entries(assets)) if (v === src) return k;
+    const key = 'bg' + (Object.keys(assets).length + 1) + '_' + Date.now();
+    assets[key] = src;
+    return key;
+  }
+
+  // ---- (1) page background: page.bg = { type: 'color'|'gradient'|'image', color, color2, dir, asset, mode } ----
+
+  const BG_DIRS = [['to bottom', 'von oben nach unten'], ['to right', 'von links nach rechts'], ['135deg', 'diagonal'], ['radial', 'von der Mitte aus']];
+
+  function bgStyle(bg, assets) {
+    if (!bg || !bg.type) return null;
+    if (bg.type === 'color') return { backgroundColor: bg.color || '#ffffff' };
+    if (bg.type === 'gradient') {
+      const a = bg.color || '#ffffff', b = bg.color2 || '#000000';
+      const img = bg.dir === 'radial' ? `radial-gradient(circle, ${a}, ${b})` : `linear-gradient(${bg.dir || 'to bottom'}, ${a}, ${b})`;
+      return { backgroundImage: img };
+    }
+    if (bg.type === 'image') {
+      const src = (assets && assets[bg.asset]) || bg.src;
+      if (!src) return null;
+      const tile = bg.mode === 'tile';
+      return { backgroundImage: `url("${src.replace(/"/g, '%22')}")`, backgroundRepeat: tile ? 'repeat' : 'no-repeat',
+        backgroundSize: tile ? 'auto' : '100% 100%', backgroundColor: bg.color || 'transparent' };
+    }
+    return null;
+  }
+
+  function renderPageBg(inner, page) {
+    const st = bgStyle(page.bg, state.doc && state.doc.assets);
+    if (!st) return;
+    const d = el('div', 'page-bg', inner);
+    Object.assign(d.style, { width: page.w * PX + 'px', height: page.h * PX + 'px', printColorAdjust: 'exact', webkitPrintColorAdjust: 'exact' }, st);
+  }
+
+  async function backgroundDialog() {
+    if (state.editing) finishEditing();
+    const pg = curPage();
+    const bg = pg.bg || { type: '' };
+    let src = bg.type === 'image' ? ((state.doc.assets || {})[bg.asset] || bg.src) : null;
+    const dirOpts = BG_DIRS.map(([v, n]) => `<option value="${v}">${n}</option>`).join('');
+    const body = `<div class="fmt bg-dlg">
+      <div class="fmt-row"><label>Art <select id="bg-type"><option value="">Kein Hintergrund</option><option value="color">Farbe</option><option value="gradient">Farbverlauf (2 Farben)</option><option value="image">Bild</option></select></label></div>
+      <div class="fmt-row bg-c"><label>Farbe <input id="bg-c1" type="color" value="${toHex(bg.color, '#dbe8f5')}"></label><label class="bg-g">Zweite Farbe <input id="bg-c2" type="color" value="${toHex(bg.color2, '#2b579a')}"></label></div>
+      <div class="fmt-row bg-g"><label>Richtung <select id="bg-dir">${dirOpts}</select></label></div>
+      <div class="fmt-row bg-i"><label>Bild <button id="bg-pick" type="button">Bild wählen …</button></label><label>Darstellung <select id="bg-mode"><option value="stretch">strecken</option><option value="tile">kacheln</option></select></label></div>
+      <div id="bg-preview"></div>
+      <div class="fmt-row"><label>Anwenden auf <select id="bg-scope"><option value="one">diese Seite</option><option value="all">alle Seiten</option></select></label></div>
+    </div>`;
+    const read = () => ({ type: $('#bg-type').value, color: $('#bg-c1').value, color2: $('#bg-c2').value, dir: $('#bg-dir').value, mode: $('#bg-mode').value });
+    const r = await dialog('Hintergrund', body, ['OK', 'Abbrechen'], (b) => {
+      $('#bg-type', b).value = bg.type || '';
+      $('#bg-dir', b).value = bg.dir || 'to bottom';
+      $('#bg-mode', b).value = bg.mode || 'stretch';
+      const box = $('.bg-dlg', b);
+      const pv = $('#bg-preview', b);
+      pv.style.aspectRatio = `${pg.w} / ${pg.h}`;
+      const upd = () => {
+        const v = read();
+        box.dataset.type = v.type;
+        pv.removeAttribute('style');
+        pv.style.aspectRatio = `${pg.w} / ${pg.h}`;
+        const st = bgStyle({ ...v, src }, null);
+        if (st) Object.assign(pv.style, st);
+        if (v.type === 'image' && v.mode === 'tile') pv.style.backgroundSize = 'auto';
+        if (v.type === 'image') pv.style.backgroundColor = '#fff';
+      };
+      box.addEventListener('input', upd); box.addEventListener('change', upd);
+      $('#bg-pick', b).addEventListener('click', async () => {
+        const s = await pickPicture();
+        if (s) { src = s; $('#bg-type', b).value = 'image'; upd(); }
+      });
+      upd();
+    });
+    if (r !== 0) return;
+    const v = read();
+    if (v.type === 'image' && !src) { status('Kein Bild gewählt – Hintergrund unverändert.'); return; }
+    let nb = null;
+    if (v.type === 'color') nb = { type: 'color', color: v.color };
+    else if (v.type === 'gradient') nb = { type: 'gradient', color: v.color, color2: v.color2, dir: v.dir };
+    else if (v.type === 'image') nb = { type: 'image', asset: storeAsset(src), mode: v.mode };
+    checkpoint();
+    const targets = $('#bg-scope').value === 'all' && !state.editMaster ? state.doc.pages : [pg];
+    for (const p of targets) { if (nb) p.bg = { ...nb }; else delete p.bg; }
+    renderAll();
+  }
+
+  // ---- (2) layout guides: doc.layout = { m: [top, right, bottom, left], cols, rows, colGap, rowGap } (pt) ----
+
+  function docLayout() {
+    const l = (state.doc && state.doc.layout) || {};
+    return { m: Array.isArray(l.m) && l.m.length === 4 ? l.m : [36, 36, 36, 36], cols: Math.max(1, l.cols | 0 || 1), rows: Math.max(1, l.rows | 0 || 1), colGap: +l.colGap || 0, rowGap: +l.rowGap || 0 };
+  }
+
+  // Margin box plus the edges of every column and row, all in pt.
+  function layoutLines(pg) {
+    const L = docLayout();
+    const [t, r, b, l] = L.m;
+    const box = { x: l, y: t, w: Math.max(1, pg.w - l - r), h: Math.max(1, pg.h - t - b) };
+    const cells = (start, len, n, gap) => {
+      const size = (len - (n - 1) * gap) / n;
+      const out = [];
+      for (let i = 0; i < n; i++) out.push([start + i * (size + gap), start + i * (size + gap) + size]);
+      return out;
+    };
+    const cols = cells(box.x, box.w, L.cols, L.colGap), rows = cells(box.y, box.h, L.rows, L.rowGap);
+    return { box, cols, rows, xs: cols.flat(), ys: rows.flat() };
+  }
+
+  function renderLayoutGuides(inner, page) {
+    const lg = layoutLines(page);
+    const g = el('div', 'guides', inner);
+    Object.assign(g.style, { left: lg.box.x * PX + 'px', top: lg.box.y * PX + 'px', width: lg.box.w * PX + 'px', height: lg.box.h * PX + 'px' });
+    const line = (axis, v) => {
+      const d = el('div', 'grid-line ' + axis, inner);
+      if (axis === 'x') Object.assign(d.style, { left: v * PX + 'px', top: lg.box.y * PX + 'px', height: lg.box.h * PX + 'px' });
+      else Object.assign(d.style, { top: v * PX + 'px', left: lg.box.x * PX + 'px', width: lg.box.w * PX + 'px' });
+    };
+    lg.xs.slice(1, -1).forEach((v) => line('x', v));
+    lg.ys.slice(1, -1).forEach((v) => line('y', v));
+  }
+
+  async function layoutGuidesDialog() {
+    const L = docLayout();
+    const num = (id, label, val, extra = '') => `<label>${label} <input id="${id}" type="number" step="0.1" min="0" value="${val}"${extra}></label>`;
+    const presets = [['', 'Vorgabe wählen …'], ['1,1', 'Nur Ränder'], ['2,1', '2 Spalten'], ['3,1', '3 Spalten'], ['2,2', '2 × 2 Raster'], ['3,3', '3 × 3 Raster'], ['4,4', '4 × 4 Raster']];
+    const body = `<div class="fmt">
+      <h3>Ränder (cm)</h3>
+      <div class="fmt-row">${num('lg-t', 'Oben', ptToCm(L.m[0]))}${num('lg-b', 'Unten', ptToCm(L.m[2]))}</div>
+      <div class="fmt-row">${num('lg-l', 'Links', ptToCm(L.m[3]))}${num('lg-r', 'Rechts', ptToCm(L.m[1]))}</div>
+      <h3>Raster</h3>
+      <div class="fmt-row"><label>Vorgabe <select id="lg-preset">${presets.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select></label></div>
+      <div class="fmt-row"><label>Spalten <input id="lg-cols" type="number" min="1" max="24" step="1" value="${L.cols}"></label>${num('lg-cg', 'Abstand (cm)', ptToCm(L.colGap))}</div>
+      <div class="fmt-row"><label>Zeilen <input id="lg-rows" type="number" min="1" max="24" step="1" value="${L.rows}"></label>${num('lg-rg', 'Abstand (cm)', ptToCm(L.rowGap))}</div>
+    </div><div class="hint">Die Führungslinien gelten für alle Seiten. Objekte rasten beim Ziehen daran ein (Alt hält das Einrasten an).</div>`;
+    const r = await dialog('Layoutführungslinien', body, ['OK', 'Abbrechen'], (b) => {
+      $('#lg-preset', b).addEventListener('change', (e) => {
+        if (!e.target.value) return;
+        const [c, rw] = e.target.value.split(',');
+        $('#lg-cols', b).value = c; $('#lg-rows', b).value = rw;
+        if (+c > 1 && !+$('#lg-cg', b).value) $('#lg-cg', b).value = '0.5';
+        if (+rw > 1 && !+$('#lg-rg', b).value) $('#lg-rg', b).value = '0.5';
+      });
+    });
+    if (r !== 0) return;
+    const v = (id) => Math.max(0, +$('#' + id).value || 0);
+    const nl = { m: [cmToPt(v('lg-t')), cmToPt(v('lg-r')), cmToPt(v('lg-b')), cmToPt(v('lg-l'))],
+      cols: Math.min(24, Math.max(1, Math.round(v('lg-cols')) || 1)), rows: Math.min(24, Math.max(1, Math.round(v('lg-rows')) || 1)),
+      colGap: cmToPt(v('lg-cg')), rowGap: cmToPt(v('lg-rg')) };
+    checkpoint();
+    state.doc.layout = nl;
+    $('#show-guides').checked = true; document.body.classList.remove('hide-guides');
+    renderCanvas();
+  }
+
+  // ---- (3) picture corrections: o.adjust = { bright: -100..100, contrast: -100..100, color: ''|'gray'|'bw'|'wash' } ----
+
+  function imageFilter(a) {
+    if (!a) return '';
+    const f = [];
+    if (a.bright) f.push(`brightness(${(1 + a.bright / 100).toFixed(2)})`);
+    if (a.contrast) f.push(`contrast(${(1 + a.contrast / 100).toFixed(2)})`);
+    if (a.color === 'gray') f.push('grayscale(1)');
+    if (a.color === 'bw') f.push('grayscale(1)', 'contrast(50)');
+    if (a.color === 'wash') f.push('contrast(0.25)', 'brightness(1.55)');
+    return f.join(' ');
+  }
+
+  function applyImageAdjust(img, o) { img.style.filter = imageFilter(o.adjust); }
+
+  function setAdjust(objs, a) {
+    const n = { bright: Math.max(-100, Math.min(100, Math.round(a.bright || 0))), contrast: Math.max(-100, Math.min(100, Math.round(a.contrast || 0))), color: a.color || '' };
+    for (const o of objs) {
+      if (!n.bright && !n.contrast && !n.color) delete o.adjust; else o.adjust = { ...n };
+    }
+  }
+
+  function selImages() { return selObjs().filter((o) => o.type === 'image'); }
+
+  function adjustImages(fn) {
+    const imgs = selImages();
+    if (!imgs.length) { status('Bitte zuerst ein Bild auswählen.'); return; }
+    checkpoint();
+    for (const o of imgs) setAdjust([o], fn({ bright: 0, contrast: 0, color: '', ...(o.adjust || {}) }));
+    renderCanvas(); renderThumbs();
+  }
+
+  async function imageAdjustDialog() {
+    const imgs = selImages();
+    if (!imgs.length) { status('Bitte zuerst ein Bild auswählen.'); return; }
+    const a = { bright: 0, contrast: 0, color: '', ...(imgs[0].adjust || {}) };
+    const slider = (id, label, val) => `<label>${label} <span class="adj"><input id="${id}" type="range" min="-100" max="100" step="5" value="${val}"><output id="${id}-v">${val}</output></span></label>`;
+    const body = `<div class="fmt ia-dlg">${slider('ia-b', 'Helligkeit', a.bright)}${slider('ia-c', 'Kontrast', a.contrast)}
+      <div class="fmt-row"><label>Farbe <select id="ia-color"><option value="">Originalfarben</option><option value="gray">Graustufen</option><option value="bw">Schwarzweiß</option><option value="wash">Ausgewaschen</option></select></label></div></div>
+      <div class="hint">Das Original bleibt erhalten; „Zurücksetzen“ stellt es wieder her.</div>`;
+    const read = () => ({ bright: +$('#ia-b').value, contrast: +$('#ia-c').value, color: $('#ia-color').value });
+    const preview = (v) => { for (const o of imgs) { const img = objEl(o.id) && $('img', objEl(o.id)); if (img) img.style.filter = imageFilter(v); } };
+    const r = await dialog('Grafik-Korrekturen', body, ['OK', 'Zurücksetzen', 'Abbrechen'], (b) => {
+      $('#ia-color', b).value = a.color || '';
+      const box = $('.ia-dlg', b);
+      box.addEventListener('input', () => { $('#ia-b-v').textContent = $('#ia-b').value; $('#ia-c-v').textContent = $('#ia-c').value; preview(read()); });
+      box.addEventListener('change', () => preview(read()));
+    });
+    if (r === 2) { renderCanvas(); return; }
+    const v = r === 1 ? { bright: 0, contrast: 0, color: '' } : read();
+    checkpoint();
+    setAdjust(imgs, v);
+    renderCanvas(); renderThumbs();
+  }
+
+  // ---- (4) company information: stored once per computer, inserted as @-fields ----
+
+  const COMPANY_KEY = 'publitor.companyInfo';
+  const COMPANY_FIELDS = [
+    ['Firma', 'Firmenname'], ['Ansprechpartner', 'Name / Ansprechpartner'], ['Position', 'Position oder Titel'],
+    ['Adresse', 'Adresse', true], ['Telefon', 'Telefon'], ['Fax', 'Fax'], ['E-Mail', 'E-Mail'], ['Web', 'Internet'], ['Slogan', 'Slogan oder Motto'],
+  ];
+
+  function companyInfo() {
+    try { return JSON.parse(localStorage.getItem(COMPANY_KEY) || '{}') || {}; } catch (e) { return {}; }
+  }
+
+  function saveCompanyInfo(info) {
+    try { localStorage.setItem(COMPANY_KEY, JSON.stringify(info)); return true; } catch (e) { status('Unternehmensinformationen konnten nicht gespeichert werden: ' + e.message); return false; }
+  }
+
+  // Shows the stored value; empty values show the field name on screen only.
+  function fillCompanyField(f, name) {
+    const key = name.slice(1);
+    const val = companyInfo()[key] || '';
+    f.classList.add('company');
+    if (!val) { f.textContent = f.closest('.page.interactive') ? `«${key}»` : ''; f.classList.toggle('empty', true); return; }
+    f.classList.remove('empty');
+    f.innerHTML = String(val).split(/\r?\n/).map(escHtml).join('<br>');
+  }
+
+  async function companyDialog() {
+    const info = companyInfo();
+    let logo = info.logo || '';
+    const rows = COMPANY_FIELDS.map(([k, label, multi]) => multi
+      ? `<label>${label} <textarea id="ci-${k}" rows="3">${escHtml(info[k] || '')}</textarea></label>`
+      : `<label>${label} <input id="ci-${k}" type="text" value="${escHtml(info[k] || '')}"></label>`).join('');
+    const body = `<div class="company-dlg">${rows}
+      <label>Logo <span class="ci-logo"><img id="ci-logo-img" alt=""><button id="ci-logo-pick" type="button">Wählen …</button><button id="ci-logo-del" type="button">Entfernen</button></span></label></div>
+      <div class="hint">Wird einmal auf diesem Computer gespeichert und erscheint überall, wo ein Unternehmensfeld eingefügt ist – auch im Druck und PDF.</div>`;
+    const r = await dialog('Unternehmensinformationen', body, ['Speichern', 'Abbrechen'], (b) => {
+      const show = () => { const im = $('#ci-logo-img', b); im.hidden = !logo; if (logo) im.src = logo; };
+      $('#ci-logo-pick', b).addEventListener('click', async () => { const s = await pickPicture(); if (s) { logo = s; show(); } });
+      $('#ci-logo-del', b).addEventListener('click', () => { logo = ''; show(); });
+      show();
+    });
+    if (r !== 0) return;
+    const n = {};
+    for (const [k] of COMPANY_FIELDS) { const v = $('#ci-' + k).value.trim(); if (v) n[k] = v; }
+    if (logo) n.logo = logo;
+    if (saveCompanyInfo(n)) { renderAll(); status('Unternehmensinformationen gespeichert.'); }
+  }
+
+  function insertCompanyField(key) {
+    if (key === 'logo') {
+      const logo = companyInfo().logo;
+      if (!logo) { status('Noch kein Logo hinterlegt – bitte unter „Unternehmensinformationen“ wählen.'); companyDialog(); return; }
+      addImage(logo);
+      return;
+    }
+    const name = '@' + key;
+    const o = state.selected && findObj(state.selected);
+    if (o && o.type === 'text') { insertField(name); return; }
+    // No text box selected: put the field into a new one.
+    const pg = curPage();
+    const w = 220;
+    checkpoint();
+    const t = { id: freshId(), type: 'text', x: (pg.w - w) / 2, y: pg.h / 3, w, h: 20, pad: [3.6, 3.6, 3.6, 3.6], valign: 'top', autofit: 'grow',
+      html: `<p><span style="font-family:'Calibri';font-size:11pt;color:#000000"><span class="field" contenteditable="false" data-field="${escHtml(name)}">«${escHtml(key)}»</span>&#8203;</span></p>` };
+    pg.objects.push(t);
+    state.selected = t.id;
+    renderCanvas();
+    applyAutofit(t);
+    renderCanvas(); renderThumbs();
+  }
+
+  function initSeitenentwurf() {
+    const opts = COMPANY_FIELDS.map(([k, label]) => `<option value="${k}">${label}</option>`).join('') + '<option value="logo">Logo (als Bild)</option>';
+    for (const sel of $$('.company-field')) {
+      sel.innerHTML = '<option value="">Unternehmensfeld …</option>' + opts;
+      sel.addEventListener('change', (e) => { const v = e.target.value; e.target.value = ''; if (v) insertCompanyField(v); });
+    }
+    const ic = $('#img-color');
+    if (ic) ic.addEventListener('change', (e) => { const v = e.target.value; e.target.value = 'x'; if (v !== 'x') adjustImages((a) => ({ ...a, color: v })); });
+    // Settings changed in another window of the program.
+    window.addEventListener('storage', (e) => { if (e.key === COMPANY_KEY && state.doc) renderAll(); });
+  }
+
+  Object.assign(commands, {
+    'page-bg': backgroundDialog,
+    'page-bg-none': () => { const pg = curPage(); if (!pg.bg) return; checkpoint(); delete pg.bg; renderAll(); },
+    'layout-guides': layoutGuidesDialog,
+    'company-info': companyDialog,
+    'img-adjust': imageAdjustDialog,
+    'img-bright-up': () => adjustImages((a) => ({ ...a, bright: a.bright + 10 })),
+    'img-bright-down': () => adjustImages((a) => ({ ...a, bright: a.bright - 10 })),
+    'img-contrast-up': () => adjustImages((a) => ({ ...a, contrast: a.contrast + 10 })),
+    'img-contrast-down': () => adjustImages((a) => ({ ...a, contrast: a.contrast - 10 })),
+    'img-reset': () => adjustImages(() => ({})),
+  });
+
+  window.pubSeitenentwurf = { imageFilter, layoutLines, bgStyle, companyInfo, saveCompanyInfo };
+
   // ---------- wiring ----------
 
   function init() {
@@ -3050,6 +3385,7 @@
     });
 
     initExtras();
+    initSeitenentwurf();
 
     window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();
