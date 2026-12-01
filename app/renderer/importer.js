@@ -502,7 +502,7 @@
               id: id(), type: 'image', x: r.bbox.x, y: r.bbox.y, w: r.bbox.w, h: r.bbox.h,
               ...(fi.startsWith('asset:') ? { asset: fi.slice(6) }
                 : { src: (() => { const u = `data:${style['librevenge:mime-type'] || 'image/png'};base64,${fi}`; return metafileToSvg(u) || u; })() }),
-              rot: ((360 - rot) % 360),
+              rot: ((rot % 360) + 360) % 360,
               ...cropOf(style),
               ...recolorOf(style),
               ...effectsOf(style, false),
