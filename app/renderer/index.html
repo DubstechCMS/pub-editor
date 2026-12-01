@@ -48,6 +48,10 @@
             <button data-cmd="replace" title="Ersetzen (Strg+H)"><i class="ic ic-replace"></i></button>
             <button data-cmd="tf-paste-plain" title="Nur Text einfügen: ohne Formatierung (Strg+Umschalt+V)"><i class="ic ic-pastetext"></i></button>
           </div>
+          <div class="col">
+            <button data-cmd="format-painter" title="Format übertragen: Format des markierten Textes oder Objekts auf anderen Text oder ein anderes Objekt übertragen (Strg+Umschalt+C, dann Strg+Umschalt+V)"><i class="ic ic-painter"></i><span class="cl">Format übertragen</span></button>
+            <button data-cmd="select-menu" title="Markieren: alle Objekte, alle Textfelder, alle Bilder …"><i class="ic ic-select"></i><span class="cl">Markieren ▾</span></button>
+          </div>
         </div>
         <label>Zwischenablage</label>
       </div>
@@ -67,11 +71,12 @@
             <button data-cmd="superscript" title="Hochgestellt">x²</button>
             <button data-cmd="subscript" title="Tiefgestellt">x₂</button>
             <label class="color" title="Schriftfarbe"><span class="A">A</span><input type="color" id="font-color" value="#c00000"></label>
-            <button data-cmd="google-fonts" title="Alle Google Fonts herunterladen"><i class="ic ic-fontdl"></i></button>
           </div>
           <div class="row">
             <select id="tf-style" title="Formatvorlage"></select>
             <button data-cmd="tf-font-dialog" title="Schriftart: alle Zeichenformate mit Vorschau (Unterstreichung, Kapitälchen, Kontur, Schatten, Skalierung …)"><i class="ic ic-fontdlg"></i><span class="cl">Schriftart …</span></button>
+            <button data-cmd="case-menu" title="Groß-/Kleinschreibung ändern">Aa▾</button>
+            <button data-cmd="clear-format" title="Alle Zeichenformatierungen löschen"><i class="ic ic-clearfmt"></i></button>
           </div>
         </div>
         <label>Schriftart</label>
@@ -158,7 +163,6 @@
         <div class="col">
           <label class="color wide" title="Füllfarbe"><i class="ic ic-fill"></i>Füllung<input type="color" id="fill-color" value="#ffffff"></label>
           <label class="color wide" title="Linienfarbe"><i class="ic ic-line"></i>Linie<input type="color" id="line-color" value="#000000"></label>
-          <button data-cmd="no-fill">Keine Füllung</button>
         </div>
         <label>Füllung und Linie</label>
       </div>
@@ -264,6 +268,10 @@
             <button data-cmd="unlink-text" title="Verknüpfung zum nächsten Textfeld aufheben"><i class="ic ic-unlink"></i><span class="cl">Verknüpfung aufheben</span></button>
             <button data-cmd="hyphen-toggle" title="Automatische Silbentrennung im markierten Textfeld ein- oder ausschalten"><i class="ic ic-hyphen"></i><span class="cl">Silbentrennung</span></button>
           </div>
+          <div class="col">
+            <button data-cmd="text-dir" title="Textrichtung: Text im Textfeld von oben nach unten laufen lassen"><i class="ic ic-textdir"></i><span class="cl">Textrichtung</span></button>
+            <button data-cmd="text-cols" title="Spalten im Textfeld: Text fließt in mehreren Spalten"><i class="ic ic-textcols"></i><span class="cl">Spalten ▾</span></button>
+          </div>
         </div>
         <label>Text</label>
       </div>
@@ -295,32 +303,18 @@
           <select class="fx-shadow" id="fx-shadow" title="Schatten für das markierte Objekt"></select>
           <button data-cmd="fx-fill-effects" title="Fülleffekte: Farbverlauf und Transparenz"><i class="ic ic-filleffect"></i><span class="cl">Fülleffekte …</span></button>
           <button data-cmd="fx-change-shape" title="AutoForm ändern: andere Form, gleiche Größe und Farben"><i class="ic ic-chshape"></i><span class="cl">AutoForm ändern</span></button>
+          <button data-cmd="shape-styles" title="Formenarten: fertige Kombinationen aus Füllung, Linie und Schatten"><i class="ic ic-shapestyle"></i><span class="cl">Formenarten ▾</span></button>
         </div>
         <label>Effekte</label>
       </div>
       <div class="group">
-        <div class="row">
-          <button class="big" data-cmd="replace-image"><i class="ic ic-image"></i><span>Bild<br>ersetzen</span></button>
-          <button class="big" data-cmd="crop-image"><i class="ic ic-crop"></i><span>Zuschneiden</span></button>
+        <div class="col size-col">
+          <label title="Höhe des markierten Objekts in cm">Höhe <input id="size-h" type="text" inputmode="decimal"> cm</label>
+          <label title="Breite des markierten Objekts in cm">Breite <input id="size-w" type="text" inputmode="decimal"> cm</label>
         </div>
-        <label>Bild</label>
+        <label>Größe</label>
       </div>
-      <div class="group">
-        <div class="row">
-          <button class="big" data-cmd="img-adjust" title="Helligkeit, Kontrast und Farbe des Bildes einstellen"><i class="ic ic-adjust"></i><span>Grafik-<br>Korrekturen</span></button>
-          <div class="col">
-            <div class="row">
-              <button data-cmd="img-bright-up" title="Helligkeit erhöhen">&#9728;+</button>
-              <button data-cmd="img-bright-down" title="Helligkeit verringern">&#9728;−</button>
-              <button data-cmd="img-contrast-up" title="Kontrast erhöhen">&#9680;+</button>
-              <button data-cmd="img-contrast-down" title="Kontrast verringern">&#9680;−</button>
-            </div>
-            <select id="img-color" title="Farbmodus des Bildes"><option value="x">Farbe …</option><option value="">Originalfarben</option><option value="gray">Graustufen</option><option value="bw">Schwarzweiß</option><option value="wash">Ausgewaschen</option></select>
-            <button data-cmd="img-reset" title="Alle Korrekturen des Bildes aufheben">Zurücksetzen<span class="cl"> (Bild)</span></button>
-          </div>
-        </div>
-        <label>Anpassen</label>
-      </div>
+    
     </div>
 
     <div class="panel" data-panel="wordart">
@@ -478,6 +472,11 @@
             <label class="check"><input type="checkbox" id="show-boundaries"> Objektbegrenzungen</label>
             <button data-cmd="pol-baseline" title="Grundlinienraster: Abstand und Versatz der Grundlinien einstellen"><i class="ic ic-baseline"></i>Grundlinien …</button>
           </div>
+          <div class="col">
+            <span class="muted small">Ausrichten an</span>
+            <button data-cmd="snap-guides" title="Beim Verschieben an Führungslinien, Seitenrändern und Seitenmitte einrasten"><i class="ic ic-snapguides"></i><span class="cl">Führungslinien</span></button>
+            <button data-cmd="snap-objects" title="Beim Verschieben an den Kanten und Mitten anderer Objekte einrasten"><i class="ic ic-snapobj"></i><span class="cl">Objekten</span></button>
+          </div>
         </div>
         <label>Layout</label>
       </div>
@@ -498,6 +497,7 @@
           <button class="big" data-cmd="merge-numbers"><i class="ic ic-numbers"></i><span>Nummerierung</span></button>
           <button class="big" data-cmd="merge-load"><i class="ic ic-table"></i><span>Datenquelle<br>laden</span></button>
           <button class="big" data-cmd="merge-clear"><i class="ic ic-delete"></i><span>Datenquelle<br>entfernen</span></button>
+          <button class="big" data-cmd="merge-recipients" title="Empfängerliste bearbeiten: Empfänger suchen, auswählen oder ausschließen"><i class="ic ic-recipients"></i><span>Empfänger-<br>liste</span></button>
         </div>
         <label>Empfänger</label>
       </div>
@@ -505,6 +505,10 @@
         <div class="col">
           <select id="merge-field" title="Feld einfügen"><option value="">Feld einfügen …</option></select>
           <span id="merge-source" class="muted">Keine Datenquelle</span>
+        </div>
+        <div class="col">
+          <button data-cmd="merge-addrblock" title="Adressblock: Anrede, Name und Anschrift als Felder einfügen"><i class="ic ic-addrblock"></i><span class="cl">Adressblock</span></button>
+          <button data-cmd="merge-greeting" title="Grußzeile: z. B. „Liebe(r) «Vorname»,“ einfügen"><i class="ic ic-greeting"></i><span class="cl">Grußzeile</span></button>
         </div>
         <label>Felder</label>
       </div>
@@ -560,6 +564,11 @@
           <button class="big" data-cmd="toggle-rulers"><i class="ic ic-ruler"></i><span>Lineale</span></button>
           <button class="big" data-cmd="lv-guides" title="Linealführungslinien an genauen Positionen setzen, anzeigen und löschen (werden nicht gedruckt)"><i class="ic ic-guides"></i><span>Führungs-<br>linien …</span></button>
           <button class="big" data-cmd="ob-pane" title="Auswahlbereich: alle Objekte der Seite auflisten, benennen, ausblenden, sperren und ordnen (Alt+F10)"><i class="ic ic-obpane"></i><span>Auswahl-<br>bereich</span></button>
+          <div class="col">
+            <button data-cmd="view-pages" title="Seitennavigation (Seitenminiaturen links) ein- oder ausblenden"><i class="ic ic-viewpages"></i><span class="cl">Seitennavigation</span></button>
+            <button data-cmd="view-fields" title="Seriendruck- und andere Felder schattiert anzeigen"><i class="ic ic-viewfields"></i><span class="cl">Felder</span></button>
+            <button data-cmd="graphics-manager" title="Grafik-Manager: alle Bilder mit Seite, Größe und Auflösung"><i class="ic ic-graphics"></i><span class="cl">Grafik-Manager</span></button>
+          </div>
         </div>
         <label>Anzeigen</label>
       </div>
@@ -585,6 +594,7 @@
           <button class="big on" data-cmd="pol-spell" title="Rechtschreibprüfung für dieses Dokument ein- oder ausschalten (Rechtsklick auf ein rot unterstrichenes Wort zeigt Vorschläge)"><i class="ic ic-spell"></i><span>Rechtschreib-<br>prüfung</span></button>
           <div class="col">
             <select id="pol-spell-lang" title="Sprache für die Rechtschreibprüfung"><option value="de-DE">Deutsch (Deutschland)</option><option value="en-US">Englisch (USA)</option></select>
+            <button data-cmd="spell-dialog" title="Rechtschreibung: das ganze Dokument Wort für Wort prüfen (F7)"><i class="ic ic-spellcheck"></i><span class="cl">Dokument prüfen (F7)</span></button>
           </div>
         </div>
         <label>Rechtschreibung</label>
@@ -609,6 +619,15 @@
           <button class="big" data-cmd="replace-image" title="Anderes Bild in diesen Rahmen setzen"><i class="ic ic-image"></i><span>Bild<br>ersetzen</span></button>
           <button class="big" data-cmd="crop-image"><i class="ic ic-crop"></i><span>Zuschneiden</span></button>
           <button class="big" data-cmd="ob-clip-menu" title="Bild auf eine Form zuschneiden: Ellipse, Stern, Herz …"><i class="ic ic-obclip"></i><span>Auf Form<br>zuschneiden ▾</span></button>
+          <div class="col">
+            <button data-cmd="img-fit" title="Einpassen: das ganze Bild im Rahmen zeigen"><i class="ic ic-imgfit"></i><span class="cl">Einpassen</span></button>
+            <button data-cmd="img-fill" title="Ausfüllen: den Rahmen ganz mit dem Bild füllen, Überstand abschneiden"><i class="ic ic-imgfill"></i><span class="cl">Ausfüllen</span></button>
+            <button data-cmd="img-crop-reset" title="Zuschnitt löschen: ganzes Bild, Rahmen im Seitenverhältnis des Bildes"><i class="ic ic-cropreset"></i><span class="cl">Zuschnitt löschen</span></button>
+          </div>
+          <div class="col">
+            <button data-cmd="img-caption" title="Beschriftung unter dem Bild einfügen (mit dem Bild gruppiert)"><i class="ic ic-caption"></i><span class="cl">Beschriftung</span></button>
+            <button data-cmd="img-compress" title="Bilder komprimieren: große Bilder verkleinern, Datei wird kleiner"><i class="ic ic-compress"></i><span class="cl">Komprimieren …</span></button>
+          </div>
         </div>
         <label>Bild</label>
       </div>
@@ -633,6 +652,16 @@
       <div class="group">
         <div class="row">
           <button class="big" data-cmd="img-adjust" title="Helligkeit, Kontrast und Farbe des Bildes einstellen"><i class="ic ic-adjust"></i><span>Grafik-<br>Korrekturen</span></button>
+          <div class="col">
+            <div class="row">
+              <button data-cmd="img-bright-up" title="Helligkeit erhöhen">&#9728;+</button>
+              <button data-cmd="img-bright-down" title="Helligkeit verringern">&#9728;−</button>
+              <button data-cmd="img-contrast-up" title="Kontrast erhöhen">&#9680;+</button>
+              <button data-cmd="img-contrast-down" title="Kontrast verringern">&#9680;−</button>
+            </div>
+            <select id="img-color" title="Farbmodus des Bildes"><option value="x">Farbe …</option><option value="">Originalfarben</option><option value="gray">Graustufen</option><option value="bw">Schwarzweiß</option><option value="wash">Ausgewaschen</option></select>
+            <button data-cmd="img-reset" title="Alle Korrekturen des Bildes aufheben">Zurücksetzen<span class="cl"> (Bild)</span></button>
+          </div>
         </div>
         <label>Anpassen</label>
       </div>
@@ -654,6 +683,7 @@
       <button data-cmd="print">Drucken</button>
       <button data-cmd="tf-doc-props">Eigenschaften</button>
       <button data-cmd="batch-convert">Mehrere .pub umwandeln</button>
+      <button data-cmd="google-fonts">Alle Google Fonts herunterladen</button>
       <button data-cmd="check-updates">Nach Updates suchen</button>
       <button data-cmd="help">Hilfe</button>
       <button data-cmd="shortcuts">Tastenkürzel</button>

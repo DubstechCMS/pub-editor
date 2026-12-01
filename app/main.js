@@ -277,6 +277,10 @@ ipcMain.handle('spell-set', (e, lang) => {
   try { winOf(e).webContents.session.setSpellCheckerLanguages([lang || 'de-DE']); } catch (_) { /* Windows: system languages */ }
   return true;
 });
+ipcMain.handle('spell-add', (e, w) => {
+  try { winOf(e).webContents.session.addWordToSpellCheckerDictionary(String(w)); } catch (_) { /* ignore */ }
+  return true;
+});
 ipcMain.handle('thesaurus-load', () => {
   try { return fs.readFileSync(path.join(__dirname, 'renderer', 'thesaurus', 'openthesaurus.txt'), 'utf8'); } catch (_) { return null; }
 });

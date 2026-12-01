@@ -2,6 +2,22 @@
 
 Alle Versionen von Publitor mit den wichtigsten Neuerungen. Die Installer gibt es unter [Releases](https://github.com/DubstechCMS/pub-editor/releases); installierte Programme aktualisieren sich ab Version 0.7 selbst.
 
+## 1.10.0 – 01.12.2026
+
+Publisher-Menüband Registerkarte für Registerkarte mit Publitor verglichen; was fehlte, ist jetzt da:
+
+- **Farbauswahl wie in Publisher** für alle Farbfelder: Schemafarben mit Farbtönen, Standardfarben, zuletzt verwendete Farben, *Keine Füllung/Linie*, *Weitere Farben …* mit **RGB, CMYK und HSL** sowie **Pipette**.
+- **Format übertragen** (Pinsel, <kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>C</kbd>/<kbd>V</kbd>) für Text und Objekte.
+- **Groß-/Kleinschreibung ändern** und **Formatierung löschen**; **Markieren ▾** (alle Textfelder, Bilder, Formen …).
+- **Rechtschreibprüfung als Dialog** (<kbd>F7</kbd>): Wort für Wort mit Vorschlägen, Ändern, Alle ändern, Ignorieren, Hinzufügen.
+- **Textrichtung** (Text von oben nach unten) und **Spalten** im Textfeld.
+- Bildformat: **Einpassen**, **Ausfüllen**, **Zuschnitt löschen**, **Beschriftung**, **Bilder komprimieren**; Grafik-Korrekturen jetzt in *Bildformat*.
+- **Formenarten** (fertige Füllung/Linie/Schatten) und **Höhe/Breite in cm** direkt im Menüband.
+- Ansicht: **Seitennavigation** und **Felder** ein-/ausblenden, **Grafik-Manager** mit Auflösung aller Bilder.
+- Seitenentwurf: **Ausrichten an Führungslinien / Objekten** abschaltbar.
+- Sendungen: **Adressblock**, **Grußzeile** und **Empfängerliste** (suchen, Empfänger ausschließen).
+- Neuer automatischer Test: alle Befehle des Menübands an einem leeren Dokument in jedem Auswahlzustand.
+
 ## 1.9.1 – 01.12.2026
 
 Fehlerbehebungen nach einem Vergleich mit Microsoft Publisher an echten Vorlagen:
