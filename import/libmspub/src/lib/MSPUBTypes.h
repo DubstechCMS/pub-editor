@@ -148,7 +148,8 @@ struct CharacterStyle
 enum
 {
   TEXT_FIELD_NONE = 0,
-  TEXT_FIELD_PAGE_NUMBER = 1
+  TEXT_FIELD_PAGE_NUMBER = 1,
+  TEXT_FIELD_DATE = 10
 };
 
 enum LineSpacingType

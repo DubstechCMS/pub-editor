@@ -140,6 +140,15 @@ static void insertSpanText(librevenge::RVNGDrawingInterface *iface, const Charac
     iface->insertField(field);
     return;
   }
+  if (iface && (style.fieldType & 0xff) == TEXT_FIELD_DATE)
+  {
+    librevenge::RVNGPropertyList field;
+    field.insert("librevenge:field-type", "text:date");
+    field.insert("librevenge:field-format", int(style.fieldType >> 8));
+    field.insert("librevenge:field-value", text);
+    iface->insertField(field);
+    return;
+  }
   separateSpacesAndInsertText(iface, text);
 }
 

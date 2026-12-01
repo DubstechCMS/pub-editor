@@ -1237,7 +1237,10 @@ bool MSPUBParser::parseQuill(librevenge::RVNGInputStream *input)
 //   u32 count, u32 header length, u32 unknown,
 //   (count + 1) u32 character positions,
 //   then one property block per position: u32 block length, {u16 id, u32 value}...
-// Property 0x2201 is the token type; 1 is the page number ("#" in the text).
+// Property 0x2201 is the token type; 1 is the page number ("#" in the text),
+// 10 a date/time field that updates itself (0x2202: format number). A date
+// field has no length in TOKN: the stored text runs from the token position
+// to the next tab, line or paragraph break.
 std::map<unsigned, unsigned> MSPUBParser::parseTextTokens(librevenge::RVNGInputStream *input, const QuillChunkReference &chunk)
 {
   std::map<unsigned, unsigned> tokens;
@@ -1264,6 +1267,10 @@ std::map<unsigned, unsigned> MSPUBParser::parseTextTokens(librevenge::RVNGInputS
       const unsigned value = readU32(input);
       if (id == 0x2201 && value == TEXT_FIELD_PAGE_NUMBER)
         tokens[positions[k]] = TEXT_FIELD_PAGE_NUMBER;
+      else if (id == 0x2201 && value == TEXT_FIELD_DATE)
+        tokens[positions[k]] = TEXT_FIELD_DATE;
+      else if (id == 0x2202 && tokens.count(positions[k]) && tokens[positions[k]] == TEXT_FIELD_DATE)
+        tokens[positions[k]] = TEXT_FIELD_DATE | ((value & 0xff) << 8); // date format number
     }
     input->seek(blockStart + blockLength, librevenge::RVNG_SEEK_SET);
   }
@@ -1292,9 +1299,22 @@ void MSPUBParser::applyTextTokens(std::vector<TextParagraph> &paras, const std::
         if (!chars.empty())
           spans.push_back(TextSpan(chars, span.style));
         chars.clear();
-        TextSpan field(std::vector<unsigned char>(span.chars.begin() + c, span.chars.begin() + c + 2), span.style);
+        size_t e = c + 2;
+        if ((tok->second & 0xff) == TEXT_FIELD_DATE)
+        {
+          while (e + 1 < span.chars.size())
+          {
+            const unsigned ch = span.chars[e] | (span.chars[e + 1] << 8);
+            if (ch == 0x0d || ch == 0x0b || ch == 0x09 || ch == 0x0a)
+              break;
+            e += 2;
+          }
+        }
+        TextSpan field(std::vector<unsigned char>(span.chars.begin() + c, span.chars.begin() + e), span.style);
         field.style.fieldType = tok->second;
         spans.push_back(field);
+        pos += unsigned((e - c) / 2) - 1;
+        c = e - 2;
       }
       if (!chars.empty() || span.chars.empty())
         spans.push_back(TextSpan(chars, span.style));

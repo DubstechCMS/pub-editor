@@ -89,9 +89,33 @@
   // Bring a document's pictures into the shared table (content ids; inline
   // pictures of older files moved there) and register them for display.
   function extractAssets(doc, fromMain) {
+    const fresh = convertMetafiles(doc);
     PA.normalizeDoc(doc);
-    for (const [id, data] of Object.entries(doc.assets)) { PA.register(id, data); if (fromMain) assetsSent.add(id); }
+    for (const [id, data] of Object.entries(doc.assets)) { PA.register(id, data); if (fromMain && !fresh.has(data)) assetsSent.add(id); }
     return doc;
+  }
+
+  // WMF/EMF clip art (older Publisher files) becomes SVG, which the browser
+  // can show and print; also for .pbe files saved before 1.9.1. The objects
+  // get the SVG inline and normalizeDoc() stores it under its own id.
+  function convertMetafiles(doc) {
+    const fresh = new Set();
+    const conv = PubImporter.metafileToSvg;
+    const assets = doc && doc.assets;
+    if (!conv || !assets) return fresh;
+    const repl = {};
+    for (const [k, v] of Object.entries(assets)) {
+      const svg = typeof v === 'string' && conv(v);
+      if (svg) { repl[k] = svg; fresh.add(svg); }
+    }
+    if (!Object.keys(repl).length) return fresh;
+    const pages = (doc.pages || []).concat(doc.masters || [], doc.master ? [doc.master] : []);
+    for (const p of pages) {
+      for (const o of p.objects || []) if (o.asset && repl[o.asset]) { o.src = repl[o.asset]; delete o.asset; }
+      if (p.bg && p.bg.asset && repl[p.bg.asset]) { p.bg.src = repl[p.bg.asset]; delete p.bg.asset; }
+    }
+    for (const k of Object.keys(repl)) delete assets[k];
+    return fresh;
   }
 
   // Store a picture (data URL) in the current document, returns its id.
@@ -435,9 +459,12 @@
       const tabs = $$('.tab', p);
       if (!tabs.length) continue;
       p.style.position = 'relative';
-      const stops = parseTabStops(p);
       const cs = getComputedStyle(p);
       const indent = parseFloat(cs.marginLeft) || 0;
+      const right = indent + p.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+      // Publisher ignores tab stops beyond the text box's right edge and uses
+      // the default stops instead (e.g. a footer style copied into a narrower box).
+      const stops = parseTabStops(p).filter((s) => s.pos <= right + 0.5);
       // A hanging indent acts as an extra left stop (bullets, numbering).
       if ((parseFloat(cs.textIndent) || 0) < 0 && !stops.some((s) => Math.abs(s.pos - indent) < 1)) {
         stops.push({ pos: indent, align: 'l', leader: '' });
@@ -462,7 +489,6 @@
         }
         // A stop past the right edge ends the tab at the edge, so the tab
         // does not drag the word before it onto the next line.
-        const right = indent + p.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
         if (pos + width > right) width = right - pos;
         t.style.width = Math.max(width, 1) + 'px';
         if (stop.leader) t.setAttribute('data-leader', stop.leader);
@@ -513,7 +539,7 @@
     for (const f of $$('.field', root)) {
       const name = f.dataset.field;
       if (name.startsWith('@')) { fillCompanyField(f, name); continue; }
-      if (name.startsWith('#')) { if (!record) f.textContent = pgFieldPlaceholder(name); continue; }
+      if (name.startsWith('#')) { if (!record) f.textContent = pgFieldPlaceholder(name, f); continue; }
       f.textContent = record ? (record[name] ?? '') : `«${name}»`;
     }
   }
@@ -2229,7 +2255,7 @@
     if (missing.length) status('Diese Felder fehlen in der Datenquelle: ' + missing.join(', '));
   }
 
-  function insertField(name) {
+  function insertField(name, fmt) {
     const o = state.selected && findObj(state.selected);
     if (!o || o.type !== 'text') { status('Bitte zuerst in ein Textfeld klicken.'); return; }
     if (state.editing === o.id) {
@@ -2244,7 +2270,8 @@
       const r = document.createRange(); r.selectNodeContents(c); r.collapse(false);
       const s = getSelection(); s.removeAllRanges(); s.addRange(r);
     }
-    document.execCommand('insertHTML', false, `<span class="field" contenteditable="false" data-field="${escHtml(name)}">«${escHtml(name)}»</span>&#8203;`);
+    const fa = fmt ? ` data-fmt="${+fmt}"` : '';
+    document.execCommand('insertHTML', false, `<span class="field" contenteditable="false" data-field="${escHtml(name)}"${fa}>«${escHtml(name)}»</span>&#8203;`);
     fillFields(objEl(o.id), previewRecord());
   }
 
@@ -2795,10 +2822,13 @@
     const list = dateFormats(new Date());
     const r = await dialog('Datum und Uhrzeit', `
       <label>Format <select id="dt-format" size="8" style="height:auto">${list.map((t, i) => `<option value="${i}"${i ? '' : ' selected'}>${escHtml(t)}</option>`).join('')}</select></label>
-      <div class="hint">Fügt das heutige Datum als normalen Text ein.</div>`, ['Einfügen', 'Abbrechen']);
+      <label>Automatisch aktualisieren <input id="dt-auto" type="checkbox" style="width:auto"></label>
+      <div class="hint">Mit Häkchen zeigt das Feld beim Öffnen und Drucken immer das aktuelle Datum (wie in Publisher), sonst wird das heutige Datum als normaler Text eingefügt.</div>`, ['Einfügen', 'Abbrechen']);
     if (r !== 0) return;
     state.lastRange = saved;
-    insertTextAtCaret(list[+$('#dt-format').value || 0]);
+    const i = +$('#dt-format').value || 0;
+    if ($('#dt-auto').checked) insertField('#Datum', i);
+    else insertTextAtCaret(list[i]);
   }
 
   // ---- arrange ----
@@ -10082,9 +10112,15 @@
   function pgToday() { return new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }); }
   function pgFileName() { return String(state.name || '').replace(/\.pbe$/i, ''); }
 
-  function pgFieldPlaceholder(name) {
+  // A date field may carry data-fmt: index into dateFormats() (Datum und Uhrzeit dialog).
+  function pgDate(f) {
+    const i = f && f.dataset && f.dataset.fmt ? +f.dataset.fmt : 0;
+    return (i && dateFormats(new Date())[i]) || pgToday();
+  }
+
+  function pgFieldPlaceholder(name, f) {
     if (name === '#Seite') return '#';
-    if (name === '#Datum') return pgToday();
+    if (name === '#Datum') return pgDate(f);
     if (name === '#Dateiname') return pgFileName();
     return '##';
   }
@@ -10101,7 +10137,7 @@
       if (o) o.style.visibility = 'hidden';
     }
     for (const f of $$('.field[data-field="#Seiten"]', root)) f.textContent = String(total);
-    for (const f of $$('.field[data-field="#Datum"]', root)) f.textContent = pgToday();
+    for (const f of $$('.field[data-field="#Datum"]', root)) f.textContent = pgDate(f);
     for (const f of $$('.field[data-field="#Dateiname"]', root)) f.textContent = pgFileName();
     return true;
   }
