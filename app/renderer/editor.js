@@ -6123,7 +6123,8 @@
         }
       }
       res = [];
-      for (let p = 2; p <= lw.length - 2; p++) if (pts[p + 1] % 2) res.push(p);
+      // at least 3 letters stay on the next line, as Publisher does (wiede-rum, not wieder-um)
+      for (let p = 2; p <= lw.length - 3; p++) if (pts[p + 1] % 2) res.push(p);
       if (hyWords.size > 20000) hyWords.clear();
       hyWords.set(lw, res);
     }
