@@ -317,6 +317,7 @@
       d.style.justifyContent = o.valign === 'middle' ? 'center' : o.valign === 'bottom' ? 'flex-end' : 'flex-start';
       const c = el('div', 'content', d);
       c.innerHTML = o.html || '<p><br></p>';
+      if (o.vertical) { c.style.writingMode = 'vertical-rl'; c.style.height = '100%'; } // 1.10: Textrichtung
       if (o.cols > 1) {
         // Text flows into the next column at the bottom of the frame.
         Object.assign(c.style, { columnCount: o.cols, columnGap: (o.colGap || 0) * PX + 'px', columnFill: 'auto', height: '100%' });
@@ -519,7 +520,10 @@
 
   function mergeRows() {
     const m = state.doc && state.doc.merge;
-    return m && m.rows ? m.rows : [];
+    if (!m || !m.rows) return [];
+    // 1.10: recipients left out in "Empfängerliste bearbeiten"
+    if (m.exclude && m.exclude.length) { const ex = new Set(m.exclude); return m.rows.filter((_, i) => !ex.has(i)); }
+    return m.rows;
   }
 
   // Field names in document order (first occurrence).
@@ -1143,12 +1147,16 @@
 
   function snapTargets(exclude) {
     const pg = curPage();
-    const lg = layoutLines(pg);
-    const xs = [0, pg.w / 2, pg.w, ...lg.xs];
-    const ys = [0, pg.h / 2, pg.h, ...lg.ys];
-    const g = state.doc.guides || {};
-    xs.push(...(g.x || [])); ys.push(...(g.y || []));
-    for (const o of pg.objects) {
+    const xs = [], ys = [];
+    // 1.10: Seitenentwurf › Ausrichten an Führungslinien / Objekten
+    if (viewPref('snap-guides', true)) {
+      const lg = layoutLines(pg);
+      xs.push(0, pg.w / 2, pg.w, ...lg.xs);
+      ys.push(0, pg.h / 2, pg.h, ...lg.ys);
+      const g = state.doc.guides || {};
+      xs.push(...(g.x || [])); ys.push(...(g.y || []));
+    }
+    if (viewPref('snap-objects', true)) for (const o of pg.objects) {
       if (exclude.includes(o) || o.hidden) continue;
       xs.push(o.x, o.x + o.w / 2, o.x + o.w);
       ys.push(o.y, o.y + o.h / 2, o.y + o.h);
@@ -1514,6 +1522,7 @@
   }
 
   function updateRibbonState() {
+    paritySync();
     obSync();
     effectsSync();
     tfSync();
@@ -12036,6 +12045,773 @@
   if (api && api.onRunCommand) api.onRunCommand((c) => { if (PARA_MENU_CMDS.includes(c)) commands[c](); });
   document.addEventListener('selectionchange', () => { if (state.editing) requestAnimationFrame(drawRulers); });
   // ---------- end paragraph dialogs ----------
+
+  // ---------- Publisher parity (1.10) ----------
+  // Functions found missing when Publisher's ribbon was gone through tab by tab:
+  // colour menu (scheme colours, tints, recent, more colours with RGB/CMYK/HSL,
+  // eyedropper), format painter, clear formatting, change case, select menu,
+  // spelling dialog (F7), text direction and columns, picture fit/fill/reset
+  // crop, caption, compress, shape styles, size boxes, view options, snapping
+  // switches, address block, greeting line and recipient list.
+  // Model additions (optional): o.vertical (text box reads top to bottom),
+  // doc.merge.exclude [row indices left out of the merge].
+
+  const PT_CM = 72 / 2.54;
+  const STD_COLORS = ['#c00000', '#ff0000', '#ffc000', '#ffff00', '#92d050', '#00b050', '#00b0f0', '#0070c0', '#002060', '#7030a0'];
+  const BASE_COLORS = ['#ffffff', '#000000', '#e7e6e6', '#44546a', '#4472c4', '#ed7d31', '#a5a5a5', '#ffc000', '#5b9bd5', '#70ad47'];
+  const hex2 = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
+  const rgbHex = (r, g, b) => '#' + hex2(r) + hex2(g) + hex2(b);
+  function hexRgb(h) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(h || '');
+    if (!m) return null;
+    return [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16));
+  }
+  // lighter (t > 0) or darker (t < 0) shade, like Office's tint rows
+  function tint(h, t) {
+    const c = hexRgb(h);
+    if (!c) return h;
+    return rgbHex(...c.map((v) => (t > 0 ? v + (255 - v) * t : v * (1 + t))));
+  }
+  function rgbCmyk([r, g, b]) {
+    const k = 1 - Math.max(r, g, b) / 255;
+    if (k >= 1) return [0, 0, 0, 100];
+    const f = (v) => Math.round(((1 - v / 255 - k) / (1 - k)) * 100);
+    return [f(r), f(g), f(b), Math.round(k * 100)];
+  }
+  const cmykHex = (c, m, y, k) => rgbHex(...[c, m, y].map((v) => 255 * (1 - v / 100) * (1 - k / 100)));
+  function rgbHsl([r, g, b]) {
+    r /= 255; g /= 255; b /= 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2;
+    let h = 0, s = 0;
+    if (mx !== mn) {
+      const d = mx - mn;
+      s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+      h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      h *= 60;
+    }
+    return [Math.round(h), Math.round(s * 100), Math.round(l * 100)];
+  }
+  function hslHex(h, s, l) {
+    s /= 100; l /= 100;
+    const k = (n) => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);
+    const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+    return rgbHex(f(0) * 255, f(8) * 255, f(4) * 255);
+  }
+
+  function recentColors() { try { return JSON.parse(localStorage.getItem('recent-colors') || '[]').filter((c) => hexRgb(c)); } catch (_) { return []; } }
+  function addRecentColor(c) {
+    const l = [c, ...recentColors().filter((x) => x.toLowerCase() !== c.toLowerCase())].slice(0, 10);
+    try { localStorage.setItem('recent-colors', JSON.stringify(l)); } catch (_) { /* ignore */ }
+  }
+  // "Keine Farbe" for the colour inputs where it means something
+  const NO_COLOR = { 'fill-color': 'no-fill', 'fill-color2': 'no-fill', 'line-color': 'no-line', 'line-color2': 'no-line', 'tb-fill': 'table-fill-none' };
+
+  function closeColorMenu() { const m = $('#color-menu'); if (m) m.remove(); }
+
+  // Set the input and tell its listeners, keeping the text selection.
+  function pickColor(input, c, range) {
+    closeColorMenu();
+    if (range && state.editing) { const s = getSelection(); s.removeAllRanges(); s.addRange(range); }
+    input.value = c;
+    addRecentColor(c);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function colorMenu(input) {
+    closeColorMenu();
+    const s = getSelection();
+    const range = state.editing && s.rangeCount ? s.getRangeAt(0).cloneRange() : null;
+    const m = el('div', 'color-menu', document.body);
+    m.id = 'color-menu';
+    m.addEventListener('mousedown', (e) => { if (e.target.tagName !== 'INPUT') e.preventDefault(); });
+    const swatch = (parent, c, title) => {
+      const b = el('button', 'cm-sw', parent);
+      b.style.background = c; b.title = title || c.toUpperCase(); b.dataset.c = c;
+      if (input.value && input.value.toLowerCase() === c.toLowerCase() && !$('.cm-sw.on', m)) b.classList.add('on');
+      b.addEventListener('click', () => pickColor(input, c, range));
+    };
+    const cs = state.doc && state.doc.scheme && Array.isArray(state.doc.scheme.c) ? state.doc.scheme.c : DEFAULT_SCHEME;
+    el('div', 'cm-h', m).textContent = 'Schemafarben';
+    const grid = el('div', 'cm-grid', m);
+    const cols = [...BASE_COLORS.slice(0, 2), ...cs].slice(0, 7);
+    // like Office: white gets darker shades, black lighter ones, the rest both
+    const lum = (c) => { const v = hexRgb(c) || [0, 0, 0]; return (0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]) / 255; };
+    const steps = (c) => (lum(c) > 0.92 ? [0, -0.05, -0.15, -0.25, -0.35, -0.5] : lum(c) < 0.12 ? [0, 0.5, 0.35, 0.25, 0.15, 0.05] : [0, 0.8, 0.6, 0.4, -0.25, -0.5]);
+    for (let row = 0; row < 6; row++) {
+      for (const c of cols) {
+        const t = steps(c)[row];
+        swatch(grid, tint(c, t), t ? `${tint(c, t).toUpperCase()} (${t > 0 ? Math.round(t * 100) + ' % heller' : Math.round(-t * 100) + ' % dunkler'})` : `${c.toUpperCase()}${cs.includes(c) ? ' – ' + SCHEME_SLOTS[cs.indexOf(c)] : ''}`);
+      }
+    }
+    el('div', 'cm-h', m).textContent = 'Standardfarben';
+    const std = el('div', 'cm-row', m);
+    for (const c of STD_COLORS) swatch(std, c);
+    const rec = recentColors();
+    if (rec.length) {
+      el('div', 'cm-h', m).textContent = 'Zuletzt verwendete Farben';
+      const r = el('div', 'cm-row', m);
+      for (const c of rec) swatch(r, c);
+    }
+    const act = (label, ic, fn) => {
+      const b = el('button', 'cm-act', m);
+      if (ic) el('i', 'ic ic-' + ic, b);
+      el('span', null, b).textContent = label;
+      b.addEventListener('click', () => { closeColorMenu(); fn(); });
+    };
+    if (NO_COLOR[input.id] && commands[NO_COLOR[input.id]]) act(input.id.startsWith('line') ? 'Keine Linie' : 'Keine Füllung', null, () => commands[NO_COLOR[input.id]]());
+    act('Weitere Farben …', 'fill', () => moreColorsDialog(input, range));
+    if (window.EyeDropper) act('Pipette (Farbe vom Bildschirm)', 'eyedrop', async () => {
+      try { const r = await new window.EyeDropper().open(); if (r && r.sRGBHex) pickColor(input, hexRgb(r.sRGBHex) ? r.sRGBHex : '#000000', range); } catch (_) { /* cancelled */ }
+    });
+    const r = input.getBoundingClientRect();
+    m.style.left = Math.max(2, Math.min(r.left, innerWidth - m.offsetWidth - 4)) + 'px';
+    m.style.top = (r.bottom + m.offsetHeight + 4 > innerHeight ? Math.max(2, r.top - m.offsetHeight - 2) : r.bottom + 2) + 'px';
+    setTimeout(() => document.addEventListener('mousedown', function off(e) {
+      if (e.target.closest('#color-menu')) return;
+      closeColorMenu(); document.removeEventListener('mousedown', off, true);
+    }, true));
+  }
+
+  async function moreColorsDialog(input, range) {
+    const start = hexRgb(input.value) || [0, 0, 0];
+    const body = `<div class="mc-wrap"><div class="mc-prev"><div id="mc-new"></div><div id="mc-old" style="background:${rgbHex(...start)}"></div><small>Neu / Aktuell</small></div>
+      <div class="mc-fields">
+        <label>Farbmodell <select id="mc-model"><option value="rgb">RGB</option><option value="cmyk">CMYK</option><option value="hsl">HSL</option></select></label>
+        <div id="mc-vals"></div>
+        <label>Hex <input id="mc-hex" type="text" maxlength="7" style="width:90px"></label>
+        <label>Farbspektrum <input id="mc-native" type="color" data-native="1" style="width:60px"></label>
+      </div></div>
+      <div class="hint">CMYK-Werte werden für Bildschirm und PDF in RGB umgerechnet.</div>`;
+    let cur = start.slice();
+    const r = await dialog('Farben', body, ['OK', 'Abbrechen'], (b) => {
+      const model = $('#mc-model', b), vals = $('#mc-vals', b), hex = $('#mc-hex', b), nat = $('#mc-native', b);
+      const show = (skip) => {
+        const h = rgbHex(...cur);
+        $('#mc-new', b).style.background = h;
+        if (skip !== 'hex') hex.value = h.toUpperCase();
+        if (skip !== 'nat') nat.value = h;
+        if (skip === 'vals') return;
+        const mdl = model.value;
+        const spec = mdl === 'rgb' ? [['Rot', 255], ['Grün', 255], ['Blau', 255]] : mdl === 'cmyk' ? [['Cyan %', 100], ['Magenta %', 100], ['Gelb %', 100], ['Schwarz %', 100]] : [['Farbton °', 360], ['Sättigung %', 100], ['Helligkeit %', 100]];
+        const v = mdl === 'rgb' ? cur : mdl === 'cmyk' ? rgbCmyk(cur) : rgbHsl(cur);
+        vals.innerHTML = spec.map(([n, mx], i) => `<label>${n} <input type="number" min="0" max="${mx}" value="${v[i]}" data-i="${i}" style="width:70px"></label>`).join('');
+      };
+      vals.addEventListener('input', () => {
+        const v = $$('input', vals).map((x) => +x.value || 0);
+        const mdl = model.value;
+        cur = hexRgb(mdl === 'rgb' ? rgbHex(...v) : mdl === 'cmyk' ? cmykHex(...v) : hslHex(...v));
+        show('vals');
+      });
+      model.addEventListener('change', () => show());
+      hex.addEventListener('input', () => { const c = hexRgb(hex.value.trim().replace(/^([^#])/, '#$1')); if (c) { cur = c; show('hex'); } });
+      nat.addEventListener('input', () => { const c = hexRgb(nat.value); if (c) { cur = c; show('nat'); } });
+      show();
+    });
+    if (r === 0) pickColor(input, rgbHex(...cur), range);
+  }
+
+  // every colour box opens the colour menu instead of the system picker
+  document.addEventListener('click', (e) => {
+    const inp = e.target.closest && e.target.closest('input[type="color"]');
+    if (!inp || inp.dataset.native || inp.disabled) return;
+    e.preventDefault();
+    if ($('#color-menu')) { closeColorMenu(); return; }
+    colorMenu(inp);
+  }, true);
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#color-menu')) { e.stopPropagation(); closeColorMenu(); } }, true);
+
+  // --- Format übertragen ---
+  let painter = null;
+  function readTextFormat() {
+    const s = getSelection();
+    let n = s.rangeCount ? s.anchorNode : null;
+    const o = state.selected && findObj(state.selected);
+    if (!n || !objEl(o && o.id) || !objEl(o.id).contains(n)) n = o && objEl(o.id) ? ($('.content span', objEl(o.id)) || $('.content p', objEl(o.id)) || $('.content', objEl(o.id))) : null;
+    if (!n) return null;
+    if (n.nodeType === 3) n = n.parentElement;
+    const cs = getComputedStyle(n);
+    return {
+      family: cs.fontFamily.split(',')[0].replace(/["']/g, '').trim(), size: Math.round(parseFloat(cs.fontSize) / PX * 2) / 2,
+      bold: +cs.fontWeight >= 600, italic: cs.fontStyle === 'italic', underline: /underline/.test(cs.textDecorationLine), color: cs.color,
+      spacing: cs.letterSpacing !== 'normal' ? parseFloat(cs.letterSpacing) / PX : 0,
+    };
+  }
+  function cssHex(c) {
+    const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(c || '');
+    return m ? rgbHex(+m[1], +m[2], +m[3]) : c;
+  }
+  function applyTextFormat(f) {
+    withText(() => {
+      document.execCommand('fontName', false, f.family);
+      for (const [k, cmd] of [['bold', 'bold'], ['italic', 'italic'], ['underline', 'underline']]) if (document.queryCommandState(cmd) !== f[k]) document.execCommand(cmd);
+      document.execCommand('foreColor', false, cssHex(f.color));
+    });
+    setFontSize(f.size);
+  }
+  const OBJ_FMT_KEYS = ['fill', 'fillFx', 'stroke', 'strokeWidth', 'dash', 'lv', 'shadow', 'opacity', 'borderArt', 'pad'];
+  function formatPainter() {
+    hideContextMenu();
+    const o = state.selected && findObj(state.selected);
+    if (!o) { status('Bitte zuerst ein Objekt oder Text markieren, dessen Format übertragen werden soll.'); return; }
+    if (state.editing === o.id) {
+      painter = { kind: 'text', f: readTextFormat() };
+    } else {
+      painter = { kind: 'obj', type: o.type, f: Object.fromEntries(OBJ_FMT_KEYS.filter((k) => o[k] !== undefined).map((k) => [k, JSON.parse(JSON.stringify(o[k]))])), text: o.type === 'text' ? readTextFormat() : null };
+    }
+    document.body.classList.add('painter');
+    $$('[data-cmd="format-painter"]').forEach((b) => b.classList.add('on'));
+    status(painter.kind === 'text' ? 'Format übertragen: Text markieren, der das Format bekommen soll (Esc bricht ab).' : 'Format übertragen: auf das Objekt klicken, das das Format bekommen soll (Esc bricht ab).');
+  }
+  function stopPainter() {
+    painter = null;
+    document.body.classList.remove('painter');
+    $$('[data-cmd="format-painter"]').forEach((b) => b.classList.remove('on'));
+  }
+  $('#canvas-wrap').addEventListener('mouseup', () => {
+    if (!painter) return;
+    const p = painter;
+    setTimeout(() => {
+      if (painter !== p) return;
+      if (p.kind === 'text') {
+        const s = getSelection();
+        if (!state.editing || !s.rangeCount || s.isCollapsed) return; // wait for a selection
+        if (p.f) applyTextFormat(p.f);
+        stopPainter();
+        status('Format übertragen.');
+        return;
+      }
+      const t = state.selected && findObj(state.selected);
+      if (!t) return;
+      checkpoint();
+      for (const x of selObjs()) {
+        for (const k of OBJ_FMT_KEYS) { if (k in p.f) x[k] = JSON.parse(JSON.stringify(p.f[k])); else if (x.type === p.type) delete x[k]; }
+        if (x.type === 'image') delete x.fill;
+      }
+      renderCanvas(); renderThumbs();
+      if (p.text && t.type === 'text') { select(t.id); applyTextFormat(p.text); }
+      stopPainter();
+      status('Format übertragen.');
+    }, 30);
+  });
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && painter) { stopPainter(); status('Format übertragen abgebrochen.'); } }, true);
+
+  // --- Formatierung löschen, Groß-/Kleinschreibung ---
+  function clearFormat() {
+    if (!withText(() => { document.execCommand('removeFormat'); document.execCommand('unlink'); })) status('Bitte zuerst Text oder ein Textfeld markieren.');
+    else status('Zeichenformatierung entfernt.');
+  }
+  // Text nodes inside the current selection, split at its ends.
+  function selectedTextNodes(root) {
+    const s = getSelection();
+    if (!s.rangeCount) return [];
+    const r = s.getRangeAt(0);
+    const out = [];
+    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n; (n = tw.nextNode());) {
+      if (!r.intersectsNode(n) || (n.parentElement && n.parentElement.closest('.field'))) continue;
+      let a = n === r.startContainer ? r.startOffset : 0, b = n === r.endContainer ? r.endOffset : n.data.length;
+      if (b > a) out.push([n, a, b]);
+    }
+    return out;
+  }
+  const CASES = [
+    ['sentence', 'Satzanfang groß'],
+    ['lower', 'kleinbuchstaben'],
+    ['upper', 'GROSSBUCHSTABEN'],
+    ['title', 'Ersten Buchstaben Im Wort Groß'],
+    ['toggle', 'uMSCHALTEN'],
+  ];
+  function changeCase(kind) {
+    const ok = withText((c) => {
+      const parts = selectedTextNodes(c);
+      const text = parts.map(([n, a, b]) => n.data.slice(a, b)).join('');
+      const one = (ch, up) => { const t = up ? ch.toUpperCase() : ch.toLowerCase(); return t.length === 1 ? t : ch; };
+      let out = '';
+      let start = true, wordStart = true;
+      for (const ch of text) {
+        const letter = /\p{L}/u.test(ch);
+        if (kind === 'lower') out += one(ch, false);
+        else if (kind === 'upper') out += one(ch, true);
+        else if (kind === 'toggle') out += one(ch, ch === ch.toLowerCase());
+        else if (kind === 'title') out += letter ? one(ch, wordStart) : ch;
+        else out += letter ? one(ch, start) : ch;
+        if (letter) { start = false; wordStart = false; }
+        if (/[.!?]/.test(ch)) start = true;
+        if (/[\s\-–/]/.test(ch)) wordStart = true;
+      }
+      let i = 0;
+      for (const [n, a, b] of parts) { n.data = n.data.slice(0, a) + out.slice(i, i + b - a) + n.data.slice(b); i += b - a; }
+    });
+    if (!ok) status('Bitte zuerst Text oder ein Textfeld markieren.');
+  }
+  function caseMenu(btn) {
+    const r = (btn || $('[data-cmd="case-menu"]')).getBoundingClientRect();
+    showContextMenu(r.left, r.bottom + 1, CASES.map(([k, n]) => ({ label: n, run: () => changeCase(k) })));
+  }
+
+  // --- Markieren ---
+  function selectWhere(pred, what) {
+    if (state.editing) finishEditing();
+    const ids = curPage().objects.filter((o) => !o.hidden && !o.locked && pred(o)).map((o) => o.id);
+    setSelection(ids);
+    status(ids.length ? `${ids.length} ${what} markiert.` : `Keine ${what} auf dieser Seite.`);
+  }
+  function selectMenu(btn) {
+    const r = (btn || $('[data-cmd="select-menu"]')).getBoundingClientRect();
+    showContextMenu(r.left, r.bottom + 1, [
+      { label: 'Alle Objekte markieren', key: 'Strg+A', run: () => selectWhere(() => true, 'Objekte') },
+      { label: 'Alle Textfelder markieren', run: () => selectWhere((o) => o.type === 'text' && !o.wordart, 'Textfelder') },
+      { label: 'Alle Bilder markieren', run: () => selectWhere((o) => o.type === 'image', 'Bilder') },
+      { label: 'Alle Formen markieren', run: () => selectWhere((o) => ['shape', 'rect', 'ellipse', 'line'].includes(o.type), 'Formen') },
+      { label: 'Alle Tabellen markieren', run: () => selectWhere((o) => o.type === 'table', 'Tabellen') },
+      { label: 'Alle WordArt markieren', run: () => selectWhere((o) => !!o.wordart, 'WordArt-Objekte') },
+      '-',
+      { label: 'Auswahlbereich …', key: 'Alt+F10', run: () => commands['ob-pane']() },
+    ]);
+  }
+
+  // --- Rechtschreibung (F7) ---
+  const WORD_RE = /[\p{L}][\p{L}'’-]*[\p{L}]|[\p{L}]/gu;
+  async function spellDialog() {
+    if (state.editing) finishEditing();
+    if (!api || !api.spellCheckWords) { status('Die Rechtschreibprüfung gibt es nur im installierten Programm.'); return; }
+    const ignore = new Set(), changeAll = new Map();
+    let changed = 0, found = 0, cancelled = false;
+    const pages = state.doc.pages;
+    let snapDone = false;
+    for (let pi = 0; pi < pages.length && !cancelled; pi++) {
+      for (const o of pages[pi].objects) {
+        if (cancelled) break;
+        if (o.type !== 'text' || !o.html || o.wordart) continue;
+        const div = document.createElement('div');
+        div.innerHTML = o.html;
+        const nodes = [];
+        const tw = document.createTreeWalker(div, NodeFilter.SHOW_TEXT);
+        for (let n; (n = tw.nextNode());) if (!(n.parentElement && n.parentElement.closest('.field'))) nodes.push(n);
+        const words = [...new Set(nodes.flatMap((n) => (n.data.replace(/­/g, '').match(WORD_RE) || [])))].filter((w) => w.length > 1 && !/\d/.test(w));
+        if (!words.length) continue;
+        const bad = new Set(await api.spellCheckWords(words));
+        if (!bad.size) continue;
+        let touched = false;
+        for (const n of nodes) {
+          if (cancelled) break;
+          let txt = n.data, out = '', last = 0;
+          for (const mt of txt.matchAll(WORD_RE)) {
+            const w = mt[0];
+            out += txt.slice(last, mt.index);
+            last = mt.index + w.length;
+            if (!bad.has(w) || ignore.has(w)) { out += w; continue; }
+            if (changeAll.has(w)) { out += changeAll.get(w); touched = true; changed++; continue; }
+            found++;
+            if (state.page !== pi) gotoPage(pi);
+            select(o.id);
+            const sugg = (await api.spellSuggest(w)) || [];
+            const ctx = escHtml(txt.slice(Math.max(0, mt.index - 40), mt.index)) + `<b class="sp-bad">${escHtml(w)}</b>` + escHtml(txt.slice(last, last + 40));
+            let val = sugg[0] || w;
+            const r = await dialog('Rechtschreibung: Deutsch', `<div class="hint">Nicht im Wörterbuch:</div><div class="sp-ctx">…${ctx}…</div>
+              <label>Ändern in <input id="sp-to" type="text" value="${escHtml(val)}"></label>
+              <label>Vorschläge <select id="sp-sugg" size="5" style="width:100%">${sugg.map((s) => `<option>${escHtml(s)}</option>`).join('') || '<option disabled>(keine Vorschläge)</option>'}</select></label>`,
+            ['Ändern', 'Alle ändern', 'Ignorieren', 'Alle ignorieren', 'Hinzufügen', 'Abbrechen'], (b) => {
+              const sel = $('#sp-sugg', b);
+              sel.addEventListener('change', () => { $('#sp-to', b).value = sel.value; });
+              sel.addEventListener('dblclick', () => { $('#sp-to', b).value = sel.value; $('#dialog .buttons button').click(); });
+            });
+            val = ($('#sp-to') && $('#sp-to').value) || val;
+            if (r === 0 || r === 1) {
+              if (!snapDone) { checkpoint(); snapDone = true; }
+              out += val; touched = true; changed++;
+              if (r === 1) changeAll.set(w, val);
+            } else {
+              out += w;
+              if (r === 3) ignore.add(w);
+              if (r === 4) { ignore.add(w); if (api.spellAdd) api.spellAdd(w); }
+              if (r === 5) { cancelled = true; out += txt.slice(last); last = txt.length; break; }
+            }
+          }
+          out += txt.slice(last);
+          if (out !== txt) n.data = out;
+        }
+        if (touched) { o.html = div.innerHTML; renderCanvas(); renderThumbs(); }
+      }
+    }
+    if (!cancelled) await dialog('Rechtschreibung', `<p>Die Rechtschreibprüfung ist abgeschlossen.</p><p class="hint">${found ? `${found} unbekannte Wörter, ${changed} geändert.` : 'Keine Fehler gefunden.'}</p>`, ['OK']);
+  }
+
+  // --- Textrichtung, Spalten ---
+  function textObjs() { return selObjs().filter((o) => o.type === 'text' && !o.wordart); }
+  function toggleTextDir() {
+    const objs = textObjs();
+    if (!objs.length) { status('Bitte zuerst ein Textfeld markieren.'); return; }
+    if (state.editing) finishEditing();
+    checkpoint();
+    const on = !objs[0].vertical;
+    for (const o of objs) { if (on) o.vertical = true; else delete o.vertical; }
+    renderCanvas(); renderThumbs();
+    status(on ? 'Text läuft jetzt von oben nach unten.' : 'Text läuft wieder waagerecht.');
+  }
+  function setTextCols(n, gap) {
+    const objs = textObjs();
+    if (!objs.length) { status('Bitte zuerst ein Textfeld markieren.'); return; }
+    if (state.editing) finishEditing();
+    checkpoint();
+    for (const o of objs) {
+      if (n > 1) { o.cols = n; o.colGap = gap !== undefined ? gap : (o.colGap || 0.5 * PT_CM); } else { delete o.cols; delete o.colGap; }
+    }
+    renderCanvas(); renderThumbs();
+  }
+  async function textColsDialog() {
+    const o = textObjs()[0];
+    if (!o) { status('Bitte zuerst ein Textfeld markieren.'); return; }
+    const r = await dialog('Spalten', `<label>Anzahl <input id="tc-n" type="number" min="1" max="10" value="${o.cols || 1}"></label>
+      <label>Abstand (cm) <input id="tc-gap" type="number" min="0" step="0.05" value="${(((o.colGap ?? 0.5 * PT_CM)) / PT_CM).toFixed(2)}"></label>`, ['OK', 'Abbrechen']);
+    if (r !== 0) return;
+    setTextCols(Math.max(1, Math.min(10, Math.round(+$('#tc-n').value || 1))), Math.max(0, +$('#tc-gap').value || 0) * PT_CM);
+  }
+  function textColsMenu(btn) {
+    const r = (btn || $('[data-cmd="text-cols"]')).getBoundingClientRect();
+    showContextMenu(r.left, r.bottom + 1, [
+      ...[1, 2, 3].map((n) => ({ label: n === 1 ? 'Eine Spalte' : `${n} Spalten`, run: () => setTextCols(n) })),
+      '-',
+      { label: 'Weitere Spalten …', run: textColsDialog },
+    ]);
+  }
+
+  // --- Bild: einpassen, ausfüllen, Zuschnitt löschen, Beschriftung, komprimieren ---
+  function imgObj() {
+    const o = selObjs().find((x) => x.type === 'image');
+    if (!o) status('Bitte zuerst ein Bild markieren.');
+    return o;
+  }
+  function imgNatural(o) {
+    const img = objEl(o.id) && $('img', objEl(o.id));
+    if (img && img.naturalWidth) return { w: img.naturalWidth, h: img.naturalHeight };
+    return null;
+  }
+  function imgFrame(mode) {
+    const o = imgObj();
+    if (!o) return;
+    const n = imgNatural(o);
+    if (!n) { status('Das Bild ist noch nicht geladen.'); return; }
+    checkpoint();
+    const a = n.w / n.h, A = o.w / o.h;
+    if (mode === 'reset') {
+      delete o.crop;
+      o.h = o.w / a;
+    } else if (mode === 'fit') {
+      // whole picture visible, empty bands at the sides (negative crop)
+      if (a > A) { const fh = A / a; o.crop = { l: 0, r: 0, t: -(1 / fh - 1) / 2, b: -(1 / fh - 1) / 2 }; } else { const fw = a / A; o.crop = { t: 0, b: 0, l: -(1 / fw - 1) / 2, r: -(1 / fw - 1) / 2 }; }
+    } else {
+      // frame filled, the rest cut away
+      if (a > A) { const fw = A / a; o.crop = { t: 0, b: 0, l: (1 - fw) / 2, r: (1 - fw) / 2 }; } else { const fh = a / A; o.crop = { l: 0, r: 0, t: (1 - fh) / 2, b: (1 - fh) / 2 }; }
+    }
+    renderCanvas(); renderThumbs();
+  }
+  function imgCaption() {
+    const o = imgObj();
+    if (!o) return;
+    checkpoint();
+    const t = { id: freshId(), type: 'text', x: o.x, y: o.y + o.h + 3, w: o.w, h: 22, pad: [2, 3.6, 2, 3.6], html: '<p style="text-align:center"><span style="font-size:10pt;font-style:italic">Beschriftung</span></p>' };
+    const objs = curPage().objects;
+    objs.splice(objs.indexOf(o) + 1, 0, t);
+    const g = o.group || newGroupId();
+    o.group = g; t.group = g;
+    renderCanvas(); renderThumbs();
+    select(t.id);
+    startEditing(t);
+    const c = $('.content', objEl(t.id));
+    if (c) { const r = document.createRange(); r.selectNodeContents(c); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+    status('Beschriftung eingefügt und mit dem Bild gruppiert – einfach lostippen.');
+  }
+  async function imgCompress() {
+    const all = state.doc.pages.flatMap((p) => p.objects).concat((state.doc.master || { objects: [] }).objects).filter((o) => o.type === 'image');
+    if (!all.length) { status('Das Dokument enthält keine Bilder.'); return; }
+    const r = await dialog('Bilder komprimieren', `<p>Große Bilder werden auf die angegebene Auflösung verkleinert und als JPEG gespeichert (Bilder mit Transparenz bleiben PNG). Das macht die Datei kleiner.</p>
+      <label>Zielauflösung <select id="ic-dpi"><option value="300">300 dpi – Druckerei</option><option value="220" selected>220 dpi – Drucken</option><option value="150">150 dpi – Bildschirm</option><option value="96">96 dpi – E-Mail</option></select></label>
+      <label><input id="ic-sel" type="checkbox" style="width:auto"${selObjs().some((o) => o.type === 'image') ? ' checked' : ''}> Nur markierte Bilder</label>`, ['Komprimieren', 'Abbrechen']);
+    if (r !== 0) return;
+    const dpi = +$('#ic-dpi').value;
+    const list = $('#ic-sel').checked ? selObjs().filter((o) => o.type === 'image') : all;
+    let before = 0, after = 0, n = 0;
+    const done = new Map();
+    let cp = false;
+    for (const o of list) {
+      const src = o.asset ? assetData(o.asset) : o.src;
+      if (!src || !/^data:image\/(png|jpe?g|webp|gif|bmp)/i.test(src)) continue;
+      const img = new Image();
+      img.src = src;
+      try { await img.decode(); } catch (_) { continue; }
+      const crop = o.crop || { l: 0, r: 0, t: 0, b: 0 };
+      const showW = o.w / Math.max(0.05, 1 - Math.max(0, crop.l) - Math.max(0, crop.r)), showH = o.h / Math.max(0.05, 1 - Math.max(0, crop.t) - Math.max(0, crop.b));
+      const k = Math.min(1, (showW / 72 * dpi) / img.naturalWidth, (showH / 72 * dpi) / img.naturalHeight);
+      const key = (o.asset || src.slice(0, 200)) + '|' + Math.round(k * 1000);
+      if (done.has(key)) { if (!cp) { checkpoint(); cp = true; } Object.assign(o, done.get(key)); continue; }
+      const oldSize = Math.round((src.length - src.indexOf(',') - 1) * 0.75);
+      const W = Math.max(1, Math.round(img.naturalWidth * k)), H = Math.max(1, Math.round(img.naturalHeight * k));
+      const cv = document.createElement('canvas');
+      cv.width = W; cv.height = H;
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(img, 0, 0, W, H);
+      let alpha = false;
+      try { const d = ctx.getImageData(0, 0, W, H).data; for (let i = 3; i < d.length; i += 4 * 7) if (d[i] < 250) { alpha = true; break; } } catch (_) { alpha = true; }
+      const url = alpha ? cv.toDataURL('image/png') : cv.toDataURL('image/jpeg', 0.86);
+      const newSize = Math.round((url.length - url.indexOf(',') - 1) * 0.75);
+      if (!oldSize || newSize >= oldSize * 0.95) continue;
+      if (!cp) { checkpoint(); cp = true; }
+      const upd = { asset: storeAsset(url) };
+      delete o.src;
+      Object.assign(o, upd);
+      done.set(key, upd);
+      before += oldSize; after += newSize; n++;
+    }
+    if (cp) { renderCanvas(); renderThumbs(); }
+    status(n ? `${n} Bilder komprimiert: ${(before / 1048576).toFixed(1)} MB → ${(after / 1048576).toFixed(1)} MB.` : 'Die Bilder sind bereits klein genug.');
+  }
+
+  // --- Formenarten ---
+  function shapeStyles() {
+    const cs = state.doc && state.doc.scheme && Array.isArray(state.doc.scheme.c) ? state.doc.scheme.c : DEFAULT_SCHEME;
+    const out = [];
+    for (const c of [cs[0], cs[1], cs[2], '#ed7d31', '#70ad47', '#7f7f7f']) {
+      out.push({ n: 'Kontur', fill: '#ffffff', stroke: c, strokeWidth: 1.5 });
+      out.push({ n: 'Fläche', fill: c, stroke: tint(c, -0.3), strokeWidth: 1 });
+      out.push({ n: 'Hell', fill: tint(c, 0.75), stroke: c, strokeWidth: 1 });
+      out.push({ n: 'Verlauf', fill: tint(c, 0.4), fillFx: { type: 'linear', color2: tint(c, -0.25), angle: 90 }, stroke: 'none', strokeWidth: 0 });
+      out.push({ n: 'Schatten', fill: c, stroke: 'none', strokeWidth: 0, shadow: { x: 3, y: 3, blur: 4, color: '#000000', opacity: 0.4 } });
+    }
+    return out;
+  }
+  function shapeStyleMenu(btn) {
+    const objs = selObjs().filter((o) => o.type !== 'image' && o.type !== 'table');
+    if (!objs.length) { status('Bitte zuerst eine Form oder ein Textfeld markieren.'); return; }
+    closeColorMenu();
+    const m = el('div', 'color-menu ss-menu', document.body);
+    m.id = 'color-menu';
+    el('div', 'cm-h', m).textContent = 'Formenarten';
+    const grid = el('div', 'ss-grid', m);
+    for (const st of shapeStyles()) {
+      const b = el('button', 'ss-sw', grid);
+      b.title = st.n;
+      b.style.background = st.fillFx ? `linear-gradient(${st.fill}, ${st.fillFx.color2})` : st.fill;
+      b.style.border = st.stroke !== 'none' ? `${Math.max(1, st.strokeWidth)}px solid ${st.stroke}` : '1px solid transparent';
+      if (st.shadow) b.style.boxShadow = '2px 2px 3px rgba(0,0,0,.45)';
+      b.addEventListener('mousedown', (e) => e.preventDefault());
+      b.addEventListener('click', () => {
+        closeColorMenu();
+        checkpoint();
+        for (const o of selObjs().filter((x) => x.type !== 'image' && x.type !== 'table')) {
+          o.fill = st.fill; o.stroke = st.stroke; o.strokeWidth = st.strokeWidth;
+          if (st.fillFx) o.fillFx = { ...st.fillFx }; else delete o.fillFx;
+          if (st.shadow) o.shadow = { ...st.shadow }; else delete o.shadow;
+          delete o.dash; delete o.lv;
+        }
+        renderCanvas(); renderThumbs();
+      });
+    }
+    const r = (btn || $('[data-cmd="shape-styles"]')).getBoundingClientRect();
+    m.style.left = Math.max(2, Math.min(r.left, innerWidth - m.offsetWidth - 4)) + 'px';
+    m.style.top = r.bottom + 2 + 'px';
+    setTimeout(() => document.addEventListener('mousedown', function off(e) {
+      if (e.target.closest('#color-menu')) return;
+      closeColorMenu(); document.removeEventListener('mousedown', off, true);
+    }, true));
+  }
+
+  // --- Größe im Menüband ---
+  function sizeSync() {
+    const objs = selObjs();
+    const o = objs.length === 1 ? objs[0] : (objs.length ? bboxOf(objs) : null);
+    for (const [id, k] of [['#size-h', 'h'], ['#size-w', 'w']]) {
+      const inp = $(id);
+      if (!inp || document.activeElement === inp) continue;
+      inp.disabled = !o;
+      inp.value = o ? (o[k] / PT_CM).toFixed(2).replace('.', ',') : '';
+    }
+  }
+  function sizeSet(k, txt) {
+    const v = parseFloat(String(txt).replace(',', '.')) * PT_CM;
+    const objs = selObjs();
+    if (!objs.length || !(v > 0.5)) { sizeSync(); return; }
+    checkpoint();
+    if (objs.length === 1) {
+      const o = objs[0];
+      if (o.type === 'table' && Array.isArray(k === 'w' ? o.cols : o.rows)) { const arr = k === 'w' ? o.cols : o.rows; const s = v / arr.reduce((a, b) => a + b, 0); for (let i = 0; i < arr.length; i++) arr[i] *= s; }
+      o[k] = v;
+    } else {
+      const b = bboxOf(objs), s = v / b[k];
+      for (const o of objs) { if (k === 'w') { o.x = b.x + (o.x - b.x) * s; o.w *= s; } else { o.y = b.y + (o.y - b.y) * s; o.h *= s; } }
+    }
+    renderCanvas(); renderThumbs();
+  }
+  for (const [id, k] of [['#size-h', 'h'], ['#size-w', 'w']]) {
+    const inp = $(id);
+    if (!inp) continue;
+    inp.addEventListener('change', () => sizeSet(k, inp.value));
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); const v = (parseFloat(inp.value.replace(',', '.')) || 0) + (e.key === 'ArrowUp' ? 0.1 : -0.1); inp.value = v.toFixed(2).replace('.', ','); sizeSet(k, inp.value); } });
+  }
+
+  // --- Ansicht: Felder, Seitennavigation, Grafik-Manager; Ausrichten an ---
+  const viewPref = (k, def) => { try { const v = localStorage.getItem('view-' + k); return v === null ? def : v === '1'; } catch (_) { return def; } };
+  const setViewPref = (k, on) => { try { localStorage.setItem('view-' + k, on ? '1' : '0'); } catch (_) { /* ignore */ } };
+  function applyViewPrefs() {
+    document.body.classList.toggle('hide-fields', !viewPref('fields', true));
+    const pane = $('#pages-pane');
+    if (pane) pane.hidden = !viewPref('pages', true);
+    $$('[data-cmd="view-fields"]').forEach((b) => b.classList.toggle('on', viewPref('fields', true)));
+    $$('[data-cmd="view-pages"]').forEach((b) => b.classList.toggle('on', viewPref('pages', true)));
+    $$('[data-cmd="snap-guides"]').forEach((b) => b.classList.toggle('on', viewPref('snap-guides', true)));
+    $$('[data-cmd="snap-objects"]').forEach((b) => b.classList.toggle('on', viewPref('snap-objects', true)));
+  }
+  const toggleView = (k, msgOn, msgOff) => () => { const on = !viewPref(k, true); setViewPref(k, on); applyViewPrefs(); status(on ? msgOn : msgOff); };
+  async function graphicsManager() {
+    const rows = [];
+    state.doc.pages.forEach((p, i) => p.objects.forEach((o) => { if (o.type === 'image') rows.push({ o, page: i }); }));
+    if (!rows.length) { await dialog('Grafik-Manager', '<p>Das Dokument enthält keine Bilder.</p>', ['OK']); return; }
+    const info = await Promise.all(rows.map(async ({ o }) => {
+      const src = o.asset ? assetData(o.asset) : o.src;
+      const img = new Image();
+      if (src) { img.src = src; try { await img.decode(); } catch (_) { /* ignore */ } }
+      const crop = o.crop || {};
+      const fw = Math.max(0.05, 1 - Math.max(0, crop.l || 0) - Math.max(0, crop.r || 0));
+      const dpi = img.naturalWidth ? Math.round(img.naturalWidth / ((o.w / fw) / 72)) : 0;
+      return { src, w: img.naturalWidth, h: img.naturalHeight, dpi };
+    }));
+    const body = `<div class="gm-list">${rows.map(({ o, page }, i) => `<div class="gm-row" data-i="${i}"><img src="${escHtml(imgUrl(o, null, 'thumb') || '')}" alt=""><div><b>${escHtml(o.name || 'Bild ' + (i + 1))}</b><br>Seite ${page + 1} · ${info[i].w} × ${info[i].h} Pixel · ${info[i].dpi} dpi${info[i].dpi && info[i].dpi < 150 ? ' <span class="gm-warn">niedrige Auflösung</span>' : ''}</div></div>`).join('')}</div>
+      <div class="hint">Klick auf ein Bild springt dorthin.</div>`;
+    let pick = -1;
+    await dialog('Grafik-Manager', body, ['Schließen'], (b) => {
+      $$('.gm-row', b).forEach((r) => r.addEventListener('click', () => { pick = +r.dataset.i; $('#dialog .buttons button').click(); }));
+    });
+    if (pick >= 0) { gotoPage(rows[pick].page); select(rows[pick].o.id); }
+  }
+
+  // --- Sendungen: Adressblock, Grußzeile, Empfängerliste ---
+  function mergeCols() {
+    const m = state.doc.merge;
+    return m && m.columns ? m.columns : [];
+  }
+  function findCol(...names) {
+    const cols = mergeCols();
+    for (const n of names) { const c = cols.find((x) => x.toLowerCase().replace(/[\s._-]/g, '') === n); if (c) return c; }
+    for (const n of names) { const c = cols.find((x) => x.toLowerCase().replace(/[\s._-]/g, '').includes(n)); if (c) return c; }
+    return null;
+  }
+  function fieldSpan(n) { return `<span class="field" contenteditable="false" data-field="${escHtml(n)}">«${escHtml(n)}»</span>`; }
+  function insertMergeHtml(html) {
+    const o = state.selected && findObj(state.selected);
+    if (!o || o.type !== 'text') { status('Bitte zuerst in ein Textfeld klicken.'); return false; }
+    if (state.editing !== o.id) {
+      startEditing(o);
+      const c = $('.content', objEl(o.id));
+      const r = document.createRange(); r.selectNodeContents(c); r.collapse(false);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    } else if (state.lastRange) {
+      const c = $('.content', objEl(o.id));
+      c.focus();
+      if (c.contains(state.lastRange.startContainer)) { const s = getSelection(); s.removeAllRanges(); s.addRange(state.lastRange); }
+    }
+    document.execCommand('insertHTML', false, html + '&#8203;');
+    fillFields(objEl(o.id), previewRecord());
+    return true;
+  }
+  async function addressBlock() {
+    if (!mergeCols().length) { status('Bitte zuerst eine Datenquelle oder Adressliste wählen (Sendungen › Datenquelle).'); return; }
+    const parts = {
+      anrede: findCol('anrede', 'titel'), firma: findCol('firma', 'unternehmen', 'company'), vor: findCol('vorname', 'firstname'), nach: findCol('nachname', 'familienname', 'lastname', 'name'),
+      str: findCol('straße', 'strasse', 'adresszeile1', 'adresse', 'anschrift', 'street'), plz: findCol('plz', 'postleitzahl', 'zip'), ort: findCol('ort', 'stadt', 'wohnort', 'city'), land: findCol('land', 'country'),
+    };
+    const opts = (cur) => `<option value="">–</option>` + mergeCols().map((c) => `<option${c === cur ? ' selected' : ''}>${escHtml(c)}</option>`).join('');
+    const L = [['anrede', 'Anrede'], ['firma', 'Firma'], ['vor', 'Vorname'], ['nach', 'Nachname'], ['str', 'Straße'], ['plz', 'PLZ'], ['ort', 'Ort'], ['land', 'Land']];
+    const r = await dialog('Adressblock einfügen', `<div class="hint">Die Felder sind der Datenquelle zugeordnet; leere Felder werden weggelassen.</div>
+      <div class="ab-grid">${L.map(([k, n]) => `<label>${n} <select id="ab-${k}">${opts(parts[k])}</select></label>`).join('')}</div>`, ['Einfügen', 'Abbrechen']);
+    if (r !== 0) return;
+    const v = Object.fromEntries(L.map(([k]) => [k, $('#ab-' + k).value]));
+    const line = (...ks) => ks.filter((k) => v[k]).map((k) => fieldSpan(v[k])).join(' ');
+    const lines = [line('anrede'), line('firma'), line('vor', 'nach'), line('str'), line('plz', 'ort'), line('land')].filter(Boolean);
+    if (!lines.length) return;
+    insertMergeHtml(lines.join('<br>'));
+  }
+  async function greetingLine() {
+    const cols = mergeCols();
+    const vor = findCol('vorname', 'firstname'), nach = findCol('nachname', 'familienname', 'lastname', 'name'), anr = findCol('anrede');
+    const r = await dialog('Grußzeile einfügen', `<label>Grußformel <select id="gl-hello"><option>Sehr geehrte(r)</option><option>Liebe(r)</option><option>Hallo</option><option>Guten Tag</option><option value="">(keine)</option></select></label>
+      <label>Name <select id="gl-name">${[[anr && nach ? `${anr}|${nach}` : '', 'Anrede Nachname'], [vor && nach ? `${vor}|${nach}` : '', 'Vorname Nachname'], [vor || '', 'Vorname'], [nach || '', 'Nachname']].filter(([k]) => k).map(([k, n]) => `<option value="${escHtml(k)}">${n}</option>`).join('')}${cols.map((c) => `<option value="${escHtml(c)}">Feld: ${escHtml(c)}</option>`).join('')}</select></label>
+      <label>Satzzeichen <select id="gl-punct"><option>,</option><option>!</option><option value="">(keins)</option></select></label>
+      <div class="hint">${cols.length ? '' : 'Noch keine Datenquelle gewählt: es wird das Feld «Vorname» eingesetzt.'}</div>`, ['Einfügen', 'Abbrechen']);
+    if (r !== 0) return;
+    const hello = $('#gl-hello').value, punct = $('#gl-punct').value;
+    const names = ($('#gl-name') && $('#gl-name').value ? $('#gl-name').value.split('|') : ['Vorname']);
+    insertMergeHtml(`${hello ? escHtml(hello) + ' ' : ''}${names.map(fieldSpan).join(' ')}${escHtml(punct)}`);
+  }
+  async function recipientsDialog() {
+    const m = state.doc.merge;
+    if (!m || !m.rows || !m.rows.length) { status('Bitte zuerst eine Datenquelle oder Adressliste wählen (Sendungen › Datenquelle).'); return; }
+    const ex = new Set(m.exclude || []);
+    const cols = m.columns.slice(0, 6);
+    const body = `<label>Suchen <input id="rc-find" type="text" placeholder="Name, Ort …"></label>
+      <div class="rc-wrap"><table class="rc-table"><thead><tr><th><input id="rc-all" type="checkbox" style="width:auto" checked title="Alle"></th>${cols.map((c) => `<th>${escHtml(c)}</th>`).join('')}</tr></thead>
+      <tbody>${m.rows.map((row, i) => `<tr data-i="${i}"><td><input type="checkbox" style="width:auto"${ex.has(i) ? '' : ' checked'}></td>${cols.map((c) => `<td>${escHtml(row[c] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      <div class="hint" id="rc-count"></div>`;
+    const r = await dialog('Empfängerliste bearbeiten', body, ['OK', 'Abbrechen'], (b) => {
+      const count = () => { const n = $$('tbody input', b).filter((x) => x.checked).length; $('#rc-count', b).textContent = `${n} von ${m.rows.length} Empfängern ausgewählt.`; };
+      $('#rc-all', b).addEventListener('change', (e) => { $$('tbody tr', b).forEach((tr) => { if (!tr.hidden) $('input', tr).checked = e.target.checked; }); count(); });
+      $('tbody', b).addEventListener('change', count);
+      $('#rc-find', b).addEventListener('input', (e) => { const q = e.target.value.trim().toLowerCase(); $$('tbody tr', b).forEach((tr) => { tr.hidden = q && !tr.textContent.toLowerCase().includes(q); }); });
+      count();
+    });
+    if (r !== 0) return;
+    const nex = $$('#dialog tbody tr').filter((tr) => !$('input', tr).checked).map((tr) => +tr.dataset.i);
+    checkpoint();
+    if (nex.length) m.exclude = nex; else delete m.exclude;
+    state.record = 0;
+    renderCanvas(); renderThumbs();
+    status(`${m.rows.length - nex.length} von ${m.rows.length} Empfängern werden verwendet.`);
+  }
+
+  function paritySync() {
+    sizeSync();
+    const t = textObjs()[0];
+    $$('[data-cmd="text-dir"]').forEach((b) => b.classList.toggle('on', !!(t && t.vertical)));
+  }
+
+  Object.assign(commands, {
+    'format-painter': formatPainter,
+    'clear-format': clearFormat,
+    'case-menu': () => caseMenu(window.event && window.event.target && window.event.target.closest && window.event.target.closest('button')),
+    'select-menu': () => selectMenu(window.event && window.event.target && window.event.target.closest && window.event.target.closest('button')),
+    'spell-dialog': spellDialog,
+    'text-dir': toggleTextDir,
+    'text-cols': () => textColsMenu(window.event && window.event.target && window.event.target.closest && window.event.target.closest('button')),
+    'img-fit': () => imgFrame('fit'),
+    'img-fill': () => imgFrame('fill'),
+    'img-crop-reset': () => imgFrame('reset'),
+    'img-caption': imgCaption,
+    'img-compress': imgCompress,
+    'shape-styles': () => shapeStyleMenu(window.event && window.event.target && window.event.target.closest && window.event.target.closest('button')),
+    'view-fields': toggleView('fields', 'Felder werden schattiert angezeigt.', 'Feldschattierung ausgeblendet.'),
+    'view-pages': toggleView('pages', 'Seitennavigation eingeblendet.', 'Seitennavigation ausgeblendet.'),
+    'graphics-manager': graphicsManager,
+    'snap-guides': toggleView('snap-guides', 'Objekte richten sich an Führungslinien und Seitenrändern aus.', 'Ausrichten an Führungslinien ausgeschaltet.'),
+    'snap-objects': toggleView('snap-objects', 'Objekte richten sich an anderen Objekten aus.', 'Ausrichten an Objekten ausgeschaltet.'),
+    'merge-addrblock': addressBlock,
+    'merge-greeting': greetingLine,
+    'merge-recipients': recipientsDialog,
+  });
+  SHORTCUTS.splice(SHORTCUTS.length - 1, 0, ['F7', 'Rechtschreibprüfung'], ['Strg+Umschalt+C / V', 'Format kopieren / übertragen']);
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'F7' && !e.shiftKey && !e.ctrlKey && !e.altKey && $('#dialog-backdrop').hidden) { e.preventDefault(); spellDialog(); return; }
+    if (e.ctrlKey && e.shiftKey && !e.altKey && (e.code === 'KeyC' || e.code === 'KeyV')) {
+      e.preventDefault();
+      if (e.code === 'KeyC') formatPainter();
+      else if (painter) {
+        const p = painter;
+        if (p.kind === 'text' || (p.text && !state.editing)) { applyTextFormat(p.f || p.text); stopPainter(); }
+        else $('#canvas-wrap').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      }
+    }
+  }, true);
+  applyViewPrefs();
+  // ---------- end Publisher parity ----------
 
   window.pubEditor = { checkpoint, assets: PA, state, commands, confirmUnsaved, startEditing: (id) => startEditing(findObj(id)), select, finishEditing, gotoPage, setZoom, newFromTemplate, preparePrint, extractAssets, autoSave, loadGoogleFonts, collectFonts, loadPrintFonts };
   init();

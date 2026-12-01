@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const { contextBridge, ipcRenderer, webUtils, webFrame } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   openFile: () => ipcRenderer.invoke('open-file'),
@@ -56,5 +56,9 @@ contextBridge.exposeInMainWorld('api', {
   clipWrite: (json, text) => ipcRenderer.invoke('clip-write', json, text),
   clipRead: () => ipcRenderer.invoke('clip-read'),
   spellSet: (lang) => ipcRenderer.invoke('spell-set', lang),
+  // 1.10: spelling dialog (F7) with the built-in spell checker
+  spellCheckWords: async (words) => { try { return words.filter((w) => webFrame.isWordMisspelled(w)); } catch (_) { return []; } },
+  spellSuggest: async (w) => { try { return webFrame.getWordSuggestions(w).slice(0, 8); } catch (_) { return []; } },
+  spellAdd: (w) => ipcRenderer.invoke('spell-add', w),
   thesaurusLoad: () => ipcRenderer.invoke('thesaurus-load'),
 });
