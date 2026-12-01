@@ -3614,9 +3614,36 @@
 
   // ---- (3) picture corrections: o.adjust = { bright: -100..100, contrast: -100..100, color: ''|'gray'|'bw'|'wash' } ----
 
+  // "Neu einfärben" (recolor): an SVG colour matrix in the page document that
+  // maps black to the colour and keeps white, like Publisher.
+  function recolorFilter(hex) {
+    const m = /^#([0-9a-f]{6})$/i.exec(hex || '');
+    if (!m) return '';
+    const id = 'rc-' + m[1].toLowerCase();
+    if (!document.getElementById(id)) {
+      let svg = document.getElementById('recolor-defs');
+      if (!svg) {
+        svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.id = 'recolor-defs';
+        svg.setAttribute('width', '0'); svg.setAttribute('height', '0');
+        svg.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden';
+        document.body.appendChild(svg);
+      }
+      const c = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16) / 255);
+      const row = (v) => `${((1 - v) * 0.2126).toFixed(4)} ${((1 - v) * 0.7152).toFixed(4)} ${((1 - v) * 0.0722).toFixed(4)} 0 ${v.toFixed(4)}`;
+      const f = document.createElementNS('http://www.w3.org/2000/svg', 'filter');
+      f.id = id;
+      f.setAttribute('color-interpolation-filters', 'sRGB');
+      f.innerHTML = `<feColorMatrix type="matrix" values="${row(c[0])} ${row(c[1])} ${row(c[2])} 0 0 0 1 0"/>`;
+      svg.appendChild(f);
+    }
+    return `url(#${id})`;
+  }
+
   function imageFilter(a) {
     if (!a) return '';
     const f = [];
+    if (a.recolor) f.push(recolorFilter(a.recolor));
     if (a.bright) f.push(`brightness(${(1 + a.bright / 100).toFixed(2)})`);
     if (a.contrast) f.push(`contrast(${(1 + a.contrast / 100).toFixed(2)})`);
     if (a.color === 'gray') f.push('grayscale(1)');
@@ -3629,8 +3656,9 @@
 
   function setAdjust(objs, a) {
     const n = { bright: Math.max(-100, Math.min(100, Math.round(a.bright || 0))), contrast: Math.max(-100, Math.min(100, Math.round(a.contrast || 0))), color: a.color || '' };
+    if (/^#[0-9a-f]{6}$/i.test(a.recolor || '')) n.recolor = a.recolor;
     for (const o of objs) {
-      if (!n.bright && !n.contrast && !n.color) delete o.adjust; else o.adjust = { ...n };
+      if (!n.bright && !n.contrast && !n.color && !n.recolor) delete o.adjust; else o.adjust = { ...n };
     }
   }
 
@@ -3650,9 +3678,10 @@
     const a = { bright: 0, contrast: 0, color: '', ...(imgs[0].adjust || {}) };
     const slider = (id, label, val) => `<label>${label} <span class="adj"><input id="${id}" type="range" min="-100" max="100" step="5" value="${val}"><output id="${id}-v">${val}</output></span></label>`;
     const body = `<div class="fmt ia-dlg">${slider('ia-b', 'Helligkeit', a.bright)}${slider('ia-c', 'Kontrast', a.contrast)}
-      <div class="fmt-row"><label>Farbe <select id="ia-color"><option value="">Originalfarben</option><option value="gray">Graustufen</option><option value="bw">Schwarzweiß</option><option value="wash">Ausgewaschen</option></select></label></div></div>
+      <div class="fmt-row"><label>Farbe <select id="ia-color"><option value="">Originalfarben</option><option value="gray">Graustufen</option><option value="bw">Schwarzweiß</option><option value="wash">Ausgewaschen</option></select></label></div>
+      <div class="fmt-row"><label>Neu einfärben <input id="ia-rc-on" type="checkbox" style="width:auto"${a.recolor ? ' checked' : ''}> <input id="ia-rc" type="color" value="${a.recolor || '#4f81bd'}" style="width:48px"></label></div></div>
       <div class="hint">Das Original bleibt erhalten; „Zurücksetzen“ stellt es wieder her.</div>`;
-    const read = () => ({ bright: +$('#ia-b').value, contrast: +$('#ia-c').value, color: $('#ia-color').value });
+    const read = () => ({ bright: +$('#ia-b').value, contrast: +$('#ia-c').value, color: $('#ia-color').value, recolor: $('#ia-rc-on').checked ? $('#ia-rc').value : '' });
     const preview = (v) => { for (const o of imgs) { const img = objEl(o.id) && $('img', objEl(o.id)); if (img) img.style.filter = imageFilter(v); } };
     const r = await dialog('Grafik-Korrekturen', body, ['OK', 'Zurücksetzen', 'Abbrechen'], (b) => {
       $('#ia-color', b).value = a.color || '';
@@ -3661,7 +3690,7 @@
       box.addEventListener('change', () => preview(read()));
     });
     if (r === 2) { renderCanvas(); return; }
-    const v = r === 1 ? { bright: 0, contrast: 0, color: '' } : read();
+    const v = r === 1 ? { bright: 0, contrast: 0, color: '', recolor: '' } : read();
     checkpoint();
     setAdjust(imgs, v);
     renderCanvas(); renderThumbs();

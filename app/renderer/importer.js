@@ -348,6 +348,14 @@
     return `<span class="field" contenteditable="false" data-field="#Datum"${fa}>${esc(v)}</span>`;
   }
 
+  // Publisher "Bild neu einfärben": black becomes the colour, white stays.
+  function recolorOf(style) {
+    if (style['draw:color-mode'] !== 'greyscale') return {};
+    const ch = (k) => Math.round(Math.max(0, Math.min(1, (parseFloat(style['draw:' + k]) || 0) / 100)) * 255);
+    const hex = '#' + ['red', 'green', 'blue'].map((k) => ch(k).toString(16).padStart(2, '0')).join('');
+    return { adjust: { bright: 0, contrast: 0, color: '', recolor: hex } };
+  }
+
   // Picture crop from Publisher (fractions of the picture per side) as o.crop.
   function cropOf(style) {
     const f = (k) => Math.max(0, Math.min(0.95, parseFloat(style['pub:crop-' + k]) || 0));
@@ -496,6 +504,7 @@
                 : { src: (() => { const u = `data:${style['librevenge:mime-type'] || 'image/png'};base64,${fi}`; return metafileToSvg(u) || u; })() }),
               rot: ((360 - rot) % 360),
               ...cropOf(style),
+              ...recolorOf(style),
               ...effectsOf(style, false),
             });
             break;
