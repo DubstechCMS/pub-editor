@@ -64,6 +64,8 @@ struct ShapeInfo
   boost::optional<Arrow> m_endArrow;
   boost::optional<VerticalAlign> m_verticalAlign;
   boost::optional<ColorReference> m_pictureRecolor;
+  // picture crop (Escher cropFromTop/Bottom/Left/Right, 16.16 fraction of the picture)
+  int m_pictureCrop[4] = { 0, 0, 0, 0 };
   boost::optional<Shadow> m_shadow;
   boost::optional<int> m_innerRotation;
   std::vector<libmspub::Vertex> m_clipPath;

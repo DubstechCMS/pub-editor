@@ -2529,16 +2529,24 @@
     const m = document.createElement('span');
     m.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
     last.parentNode.insertBefore(m, last.nextSibling);
-    const y = m.getBoundingClientRect().bottom;
+    let y = m.getBoundingClientRect().bottom;
     m.remove();
-    return (y - box.top) / (box.width / c.offsetWidth);
+    const scale = box.width / c.offsetWidth;
+    // Publisher puts the extra line spacing above the text (see clipOverflow).
+    const r = document.createRange();
+    r.setStart(last, Math.max(0, last.data.length - 1)); r.setEnd(last, last.data.length);
+    const h = (r.getClientRects()[0] || {}).height || 0;
+    const lh = parseFloat(getComputedStyle(last.parentElement).lineHeight) || 0;
+    if (h) y += Math.max(0, (lh * scale - h) / 2);
+    return (y - box.top) / scale;
   }
 
-  // Publisher does not show text whose baseline is below the text area. Clip
-  // the content from the first paragraph whose first line does not fit (a
-  // paragraph that starts inside stays whole: with a substitute font its
-  // lines may break differently). lim: px from the content top, null = show
-  // all. While a frame is edited all text shows (styles.css).
+  // Publisher does not show a line whose baseline is below the text area
+  // (compared with Publisher 2016: the extra line spacing goes above the
+  // text, so the baseline sits one descent above the bottom of the line
+  // box). Clip the content from the first line that does not fit; the lines
+  // before it stay. lim: px from the content top, null = show all. While a
+  // frame is edited all text shows (styles.css).
   function clipOverflow(d, c, lim) {
     c.style.clipPath = '';
     if (lim === null || d.style.transform) return;
@@ -2548,18 +2556,28 @@
     let cut = 0, hidden = false;
     const r = document.createRange();
     for (const p of $$('p', c)) {
-      const rects = [];
+      const lh = parseFloat(getComputedStyle(p).lineHeight) || 0;
+      const lines = []; // [top, bottom, baseline] in px from the content top
       const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
       let n;
       while ((n = w.nextNode())) {
         if (!n.data.trim()) continue;
         r.selectNodeContents(n);
-        for (const b of r.getClientRects()) if (b.height) rects.push(b);
+        for (const b of r.getClientRects()) {
+          if (!b.height) continue;
+          const top = (b.top - box.top) / scale, bottom = (b.bottom - box.top) / scale, h = b.height / scale;
+          const base = bottom + Math.max(0, (lh - h) / 2) - h * 0.22;
+          const line = lines.find((x) => Math.abs(x[0] - top) < h / 2 || (top < x[1] && bottom > x[0]));
+          if (line) { line[1] = Math.max(line[1], bottom); line[2] = Math.max(line[2], base); } else lines.push([top, bottom, base]);
+        }
       }
-      if (!rects.length) continue;
-      const first = rects[0];
-      if (hidden || (first.bottom - first.height * 0.22 - box.top) / scale > lim) { hidden = true; continue; }
-      for (const b of rects) cut = Math.max(cut, (b.bottom - box.top) / scale);
+      for (const [, bottom, base] of lines) {
+        // the box's first line always shows: with a substitute font (e.g. a
+        // script font) it may be taller than the original
+        if (hidden || (base > lim && cut > 0)) { hidden = true; break; }
+        cut = Math.max(cut, bottom);
+      }
+      if (hidden) break;
     }
     const y = cut.toFixed(1) + 'px', far = '10000px';
     if (hidden) c.style.clipPath = `polygon(-${far} -${far}, ${far} -${far}, ${far} ${y}, -${far} ${y})`;

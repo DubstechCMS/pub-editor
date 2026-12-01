@@ -2050,6 +2050,14 @@ void MSPUBParser::parseEscherShape(librevenge::RVNGInputStream *input, const Esc
             {
               m_collector->setShapePictureBrightness(*shapeSeqNum, (int)(*ptr_pictureBrightness));
             }
+            {
+              const unsigned *ct = getIfExists_const(foptValues.m_scalarValues, (unsigned short)0x0100);
+              const unsigned *cb = getIfExists_const(foptValues.m_scalarValues, (unsigned short)0x0101);
+              const unsigned *cl = getIfExists_const(foptValues.m_scalarValues, (unsigned short)0x0102);
+              const unsigned *cr = getIfExists_const(foptValues.m_scalarValues, (unsigned short)0x0103);
+              if (ct || cb || cl || cr)
+                m_collector->setShapePictureCrop(*shapeSeqNum, ct ? int(*ct) : 0, cb ? int(*cb) : 0, cl ? int(*cl) : 0, cr ? int(*cr) : 0);
+            }
             unsigned *ptr_pictureContrast = getIfExists(foptValues.m_scalarValues, FIELDID_PICTURE_CONTRAST);
             if (ptr_pictureContrast)
             {

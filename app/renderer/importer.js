@@ -348,6 +348,13 @@
     return `<span class="field" contenteditable="false" data-field="#Datum"${fa}>${esc(v)}</span>`;
   }
 
+  // Picture crop from Publisher (fractions of the picture per side) as o.crop.
+  function cropOf(style) {
+    const f = (k) => Math.max(0, Math.min(0.95, parseFloat(style['pub:crop-' + k]) || 0));
+    const c = { l: f('left'), t: f('top'), r: f('right'), b: f('bottom') };
+    return c.l || c.t || c.r || c.b ? { crop: c } : {};
+  }
+
   function fieldHtml(p) {
     const t = p['librevenge:field-type'];
     if (t === 'text:date') return dateFieldHtml(p);
@@ -488,6 +495,7 @@
               ...(fi.startsWith('asset:') ? { asset: fi.slice(6) }
                 : { src: (() => { const u = `data:${style['librevenge:mime-type'] || 'image/png'};base64,${fi}`; return metafileToSvg(u) || u; })() }),
               rot: ((360 - rot) % 360),
+              ...cropOf(style),
               ...effectsOf(style, false),
             });
             break;
