@@ -2,6 +2,17 @@
 
 Alle Versionen von Publitor mit den wichtigsten Neuerungen. Die Installer gibt es unter [Releases](https://github.com/DubstechCMS/pub-editor/releases); installierte Programme aktualisieren sich ab Version 0.7 selbst.
 
+## 1.9.1 – 01.12.2026
+
+Fehlerbehebungen nach einem Vergleich mit Microsoft Publisher an echten Vorlagen:
+
+- **WMF/EMF-Grafiken** aus `.pub`-Dateien werden angezeigt (vorher leer, z. B. Urkunde Tanzführerschein, Weihnachts-Bingo).
+- **Gedrehte Bilder** stehen richtig herum (z. B. Eintrittskarten XMAS 2024, Faltkarte).
+- **Bild-Zuschnitt** und **Neu einfärben** aus Publisher werden übernommen; *Neu einfärben* gibt es jetzt auch unter *Grafik-Korrekturen*.
+- **Datumsfelder** aus Publisher bleiben Felder und aktualisieren sich; im Dialog *Datum und Uhrzeit* lässt sich „Automatisch aktualisieren“ wählen.
+- **Silbentrennung** in importierten Textfeldern wie in Publisher an; mindestens drei Buchstaben kommen in die nächste Zeile.
+- Tabstopps jenseits des rechten Rands werden ignoriert (Fußzeilen brechen nicht mehr um); übergelaufener Text wird zeilenweise ausgeblendet.
+
 ## 1.8.0 – 30.11.2026
 
 - **Mehrere Fenster:** Jedes Dokument öffnet in einem eigenen Fenster (Neu, Öffnen, Vorlage, zuletzt verwendet, Datei auf das Fenster ziehen). *Ansicht › Fenster wechseln*, *Neues Fenster*, <kbd>Strg</kbd>+<kbd>F6</kbd>. Objekte samt Bildern lassen sich zwischen Fenstern kopieren; Speichern-Abfrage und Wiederherstellung gelten je Fenster.

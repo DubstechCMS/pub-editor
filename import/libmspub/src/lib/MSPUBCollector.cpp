@@ -140,6 +140,15 @@ static void insertSpanText(librevenge::RVNGDrawingInterface *iface, const Charac
     iface->insertField(field);
     return;
   }
+  if (iface && (style.fieldType & 0xff) == TEXT_FIELD_DATE)
+  {
+    librevenge::RVNGPropertyList field;
+    field.insert("librevenge:field-type", "text:date");
+    field.insert("librevenge:field-format", int(style.fieldType >> 8));
+    field.insert("librevenge:field-value", text);
+    iface->insertField(field);
+    return;
+  }
   separateSpacesAndInsertText(iface, text);
 }
 
@@ -475,6 +484,15 @@ void MSPUBCollector::setShapePictureBrightness(unsigned seqNum,
 void MSPUBCollector::setShapeLineStyle(unsigned seqNum, unsigned lineStyle)
 {
   m_shapeInfosBySeqNum[seqNum].m_lineStyle = lineStyle;
+}
+
+void MSPUBCollector::setShapePictureCrop(unsigned seqNum, int top, int bottom, int left, int right)
+{
+  ShapeInfo &info = m_shapeInfosBySeqNum[seqNum];
+  info.m_pictureCrop[0] = top;
+  info.m_pictureCrop[1] = bottom;
+  info.m_pictureCrop[2] = left;
+  info.m_pictureCrop[3] = right;
 }
 
 void MSPUBCollector::setShapePictureContrast(unsigned seqNum,
@@ -975,6 +993,15 @@ std::function<void(void)> MSPUBCollector::paintShape(const ShapeInfo &info, cons
     }
     if (bool(info.m_pictureBrightness))
       graphicsProps.insert("draw:luminance", static_cast<double>(info.m_pictureBrightness.get() + 32768.0) / 65536.0, librevenge::RVNG_PERCENT);
+    const bool cropped = info.m_pictureCrop[0] || info.m_pictureCrop[1] || info.m_pictureCrop[2] || info.m_pictureCrop[3];
+    if (cropped)
+    {
+      // fractions of the picture cut away at each side (negative = padding)
+      graphicsProps.insert("pub:crop-top", info.m_pictureCrop[0] / 65536.0);
+      graphicsProps.insert("pub:crop-bottom", info.m_pictureCrop[1] / 65536.0);
+      graphicsProps.insert("pub:crop-left", info.m_pictureCrop[2] / 65536.0);
+      graphicsProps.insert("pub:crop-right", info.m_pictureCrop[3] / 65536.0);
+    }
     bool shadowPropsInserted = false;
     if (bool(info.m_shadow))
     {
@@ -1010,6 +1037,13 @@ std::function<void(void)> MSPUBCollector::paintShape(const ShapeInfo &info, cons
     }
     if (bool(info.m_pictureBrightness))
       graphicsProps.remove("draw:luminance");
+    if (cropped)
+    {
+      graphicsProps.remove("pub:crop-top");
+      graphicsProps.remove("pub:crop-bottom");
+      graphicsProps.remove("pub:crop-left");
+      graphicsProps.remove("pub:crop-right");
+    }
     if (shadowPropsInserted)
     {
       graphicsProps.remove("draw:shadow");

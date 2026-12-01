@@ -89,9 +89,33 @@
   // Bring a document's pictures into the shared table (content ids; inline
   // pictures of older files moved there) and register them for display.
   function extractAssets(doc, fromMain) {
+    const fresh = convertMetafiles(doc);
     PA.normalizeDoc(doc);
-    for (const [id, data] of Object.entries(doc.assets)) { PA.register(id, data); if (fromMain) assetsSent.add(id); }
+    for (const [id, data] of Object.entries(doc.assets)) { PA.register(id, data); if (fromMain && !fresh.has(data)) assetsSent.add(id); }
     return doc;
+  }
+
+  // WMF/EMF clip art (older Publisher files) becomes SVG, which the browser
+  // can show and print; also for .pbe files saved before 1.9.1. The objects
+  // get the SVG inline and normalizeDoc() stores it under its own id.
+  function convertMetafiles(doc) {
+    const fresh = new Set();
+    const conv = PubImporter.metafileToSvg;
+    const assets = doc && doc.assets;
+    if (!conv || !assets) return fresh;
+    const repl = {};
+    for (const [k, v] of Object.entries(assets)) {
+      const svg = typeof v === 'string' && conv(v);
+      if (svg) { repl[k] = svg; fresh.add(svg); }
+    }
+    if (!Object.keys(repl).length) return fresh;
+    const pages = (doc.pages || []).concat(doc.masters || [], doc.master ? [doc.master] : []);
+    for (const p of pages) {
+      for (const o of p.objects || []) if (o.asset && repl[o.asset]) { o.src = repl[o.asset]; delete o.asset; }
+      if (p.bg && p.bg.asset && repl[p.bg.asset]) { p.bg.src = repl[p.bg.asset]; delete p.bg.asset; }
+    }
+    for (const k of Object.keys(repl)) delete assets[k];
+    return fresh;
   }
 
   // Store a picture (data URL) in the current document, returns its id.
@@ -435,9 +459,12 @@
       const tabs = $$('.tab', p);
       if (!tabs.length) continue;
       p.style.position = 'relative';
-      const stops = parseTabStops(p);
       const cs = getComputedStyle(p);
       const indent = parseFloat(cs.marginLeft) || 0;
+      const right = indent + p.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+      // Publisher ignores tab stops beyond the text box's right edge and uses
+      // the default stops instead (e.g. a footer style copied into a narrower box).
+      const stops = parseTabStops(p).filter((s) => s.pos <= right + 0.5);
       // A hanging indent acts as an extra left stop (bullets, numbering).
       if ((parseFloat(cs.textIndent) || 0) < 0 && !stops.some((s) => Math.abs(s.pos - indent) < 1)) {
         stops.push({ pos: indent, align: 'l', leader: '' });
@@ -462,7 +489,6 @@
         }
         // A stop past the right edge ends the tab at the edge, so the tab
         // does not drag the word before it onto the next line.
-        const right = indent + p.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
         if (pos + width > right) width = right - pos;
         t.style.width = Math.max(width, 1) + 'px';
         if (stop.leader) t.setAttribute('data-leader', stop.leader);
@@ -513,7 +539,7 @@
     for (const f of $$('.field', root)) {
       const name = f.dataset.field;
       if (name.startsWith('@')) { fillCompanyField(f, name); continue; }
-      if (name.startsWith('#')) { if (!record) f.textContent = pgFieldPlaceholder(name); continue; }
+      if (name.startsWith('#')) { if (!record) f.textContent = pgFieldPlaceholder(name, f); continue; }
       f.textContent = record ? (record[name] ?? '') : `«${name}»`;
     }
   }
@@ -1739,7 +1765,7 @@
       <p style="display:flex;gap:14px;align-items:center"><img src="icon.png" width="56" height="56" alt=""><span><b>Publitor</b>${v ? ' · Version ' + v : ''}<br>Kostenloses Layoutprogramm (DTP), öffnet und bearbeitet .pub-Dateien.</span></p>
       <p>Von DubstechCMS. Quellcode und Updates: <code>github.com/DubstechCMS/pub-editor</code></p>
       <p>Lizenz: PolyForm Shield 1.0.0. Kostenlos nutzen und weitergeben erlaubt, Verkauf als konkurrierendes Produkt nicht.</p>
-      <p class="hint">Das Öffnen von .pub-Dateien nutzt libmspub (MPL 2.0) und librevenge. Mitgelieferte Schriften: Google Fonts (OFL, Apache, UFL). Synonyme: OpenThesaurus (LGPL). Silbentrennung: hyph-utf8 (MIT). Einzelheiten in der Hilfe (F1).</p>
+      <p class="hint">Das Öffnen von .pub-Dateien nutzt libmspub (MPL 2.0) und librevenge. Mitgelieferte Schriften: Google Fonts (OFL, Apache, UFL). Synonyme: OpenThesaurus (LGPL). Silbentrennung: hyph-utf8 (MIT). WMF/EMF: rtf.js (MIT). Einzelheiten in der Hilfe (F1).</p>
       <p class="hint">Kein Microsoft-Code. „Publisher“ ist eine Marke von Microsoft; dieses Programm steht in keiner Verbindung dazu.</p>`, ['OK']);
   }
 
@@ -2229,7 +2255,7 @@
     if (missing.length) status('Diese Felder fehlen in der Datenquelle: ' + missing.join(', '));
   }
 
-  function insertField(name) {
+  function insertField(name, fmt) {
     const o = state.selected && findObj(state.selected);
     if (!o || o.type !== 'text') { status('Bitte zuerst in ein Textfeld klicken.'); return; }
     if (state.editing === o.id) {
@@ -2244,7 +2270,8 @@
       const r = document.createRange(); r.selectNodeContents(c); r.collapse(false);
       const s = getSelection(); s.removeAllRanges(); s.addRange(r);
     }
-    document.execCommand('insertHTML', false, `<span class="field" contenteditable="false" data-field="${escHtml(name)}">«${escHtml(name)}»</span>&#8203;`);
+    const fa = fmt ? ` data-fmt="${+fmt}"` : '';
+    document.execCommand('insertHTML', false, `<span class="field" contenteditable="false" data-field="${escHtml(name)}"${fa}>«${escHtml(name)}»</span>&#8203;`);
     fillFields(objEl(o.id), previewRecord());
   }
 
@@ -2502,16 +2529,24 @@
     const m = document.createElement('span');
     m.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
     last.parentNode.insertBefore(m, last.nextSibling);
-    const y = m.getBoundingClientRect().bottom;
+    let y = m.getBoundingClientRect().bottom;
     m.remove();
-    return (y - box.top) / (box.width / c.offsetWidth);
+    const scale = box.width / c.offsetWidth;
+    // Publisher puts the extra line spacing above the text (see clipOverflow).
+    const r = document.createRange();
+    r.setStart(last, Math.max(0, last.data.length - 1)); r.setEnd(last, last.data.length);
+    const h = (r.getClientRects()[0] || {}).height || 0;
+    const lh = parseFloat(getComputedStyle(last.parentElement).lineHeight) || 0;
+    if (h) y += Math.max(0, (lh * scale - h) / 2);
+    return (y - box.top) / scale;
   }
 
-  // Publisher does not show text whose baseline is below the text area. Clip
-  // the content from the first paragraph whose first line does not fit (a
-  // paragraph that starts inside stays whole: with a substitute font its
-  // lines may break differently). lim: px from the content top, null = show
-  // all. While a frame is edited all text shows (styles.css).
+  // Publisher does not show a line whose baseline is below the text area
+  // (compared with Publisher 2016: the extra line spacing goes above the
+  // text, so the baseline sits one descent above the bottom of the line
+  // box). Clip the content from the first line that does not fit; the lines
+  // before it stay. lim: px from the content top, null = show all. While a
+  // frame is edited all text shows (styles.css).
   function clipOverflow(d, c, lim) {
     c.style.clipPath = '';
     if (lim === null || d.style.transform) return;
@@ -2521,18 +2556,28 @@
     let cut = 0, hidden = false;
     const r = document.createRange();
     for (const p of $$('p', c)) {
-      const rects = [];
+      const lh = parseFloat(getComputedStyle(p).lineHeight) || 0;
+      const lines = []; // [top, bottom, baseline] in px from the content top
       const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
       let n;
       while ((n = w.nextNode())) {
         if (!n.data.trim()) continue;
         r.selectNodeContents(n);
-        for (const b of r.getClientRects()) if (b.height) rects.push(b);
+        for (const b of r.getClientRects()) {
+          if (!b.height) continue;
+          const top = (b.top - box.top) / scale, bottom = (b.bottom - box.top) / scale, h = b.height / scale;
+          const base = bottom + Math.max(0, (lh - h) / 2) - h * 0.22;
+          const line = lines.find((x) => Math.abs(x[0] - top) < h / 2 || (top < x[1] && bottom > x[0]));
+          if (line) { line[1] = Math.max(line[1], bottom); line[2] = Math.max(line[2], base); } else lines.push([top, bottom, base]);
+        }
       }
-      if (!rects.length) continue;
-      const first = rects[0];
-      if (hidden || (first.bottom - first.height * 0.22 - box.top) / scale > lim) { hidden = true; continue; }
-      for (const b of rects) cut = Math.max(cut, (b.bottom - box.top) / scale);
+      for (const [, bottom, base] of lines) {
+        // the box's first line always shows: with a substitute font (e.g. a
+        // script font) it may be taller than the original
+        if (hidden || (base > lim && cut > 0)) { hidden = true; break; }
+        cut = Math.max(cut, bottom);
+      }
+      if (hidden) break;
     }
     const y = cut.toFixed(1) + 'px', far = '10000px';
     if (hidden) c.style.clipPath = `polygon(-${far} -${far}, ${far} -${far}, ${far} ${y}, -${far} ${y})`;
@@ -2795,10 +2840,13 @@
     const list = dateFormats(new Date());
     const r = await dialog('Datum und Uhrzeit', `
       <label>Format <select id="dt-format" size="8" style="height:auto">${list.map((t, i) => `<option value="${i}"${i ? '' : ' selected'}>${escHtml(t)}</option>`).join('')}</select></label>
-      <div class="hint">Fügt das heutige Datum als normalen Text ein.</div>`, ['Einfügen', 'Abbrechen']);
+      <label>Automatisch aktualisieren <input id="dt-auto" type="checkbox" style="width:auto"></label>
+      <div class="hint">Mit Häkchen zeigt das Feld beim Öffnen und Drucken immer das aktuelle Datum (wie in Publisher), sonst wird das heutige Datum als normaler Text eingefügt.</div>`, ['Einfügen', 'Abbrechen']);
     if (r !== 0) return;
     state.lastRange = saved;
-    insertTextAtCaret(list[+$('#dt-format').value || 0]);
+    const i = +$('#dt-format').value || 0;
+    if ($('#dt-auto').checked) insertField('#Datum', i);
+    else insertTextAtCaret(list[i]);
   }
 
   // ---- arrange ----
@@ -3566,9 +3614,36 @@
 
   // ---- (3) picture corrections: o.adjust = { bright: -100..100, contrast: -100..100, color: ''|'gray'|'bw'|'wash' } ----
 
+  // "Neu einfärben" (recolor): an SVG colour matrix in the page document that
+  // maps black to the colour and keeps white, like Publisher.
+  function recolorFilter(hex) {
+    const m = /^#([0-9a-f]{6})$/i.exec(hex || '');
+    if (!m) return '';
+    const id = 'rc-' + m[1].toLowerCase();
+    if (!document.getElementById(id)) {
+      let svg = document.getElementById('recolor-defs');
+      if (!svg) {
+        svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.id = 'recolor-defs';
+        svg.setAttribute('width', '0'); svg.setAttribute('height', '0');
+        svg.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden';
+        document.body.appendChild(svg);
+      }
+      const c = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16) / 255);
+      const row = (v) => `${((1 - v) * 0.2126).toFixed(4)} ${((1 - v) * 0.7152).toFixed(4)} ${((1 - v) * 0.0722).toFixed(4)} 0 ${v.toFixed(4)}`;
+      const f = document.createElementNS('http://www.w3.org/2000/svg', 'filter');
+      f.id = id;
+      f.setAttribute('color-interpolation-filters', 'sRGB');
+      f.innerHTML = `<feColorMatrix type="matrix" values="${row(c[0])} ${row(c[1])} ${row(c[2])} 0 0 0 1 0"/>`;
+      svg.appendChild(f);
+    }
+    return `url(#${id})`;
+  }
+
   function imageFilter(a) {
     if (!a) return '';
     const f = [];
+    if (a.recolor) f.push(recolorFilter(a.recolor));
     if (a.bright) f.push(`brightness(${(1 + a.bright / 100).toFixed(2)})`);
     if (a.contrast) f.push(`contrast(${(1 + a.contrast / 100).toFixed(2)})`);
     if (a.color === 'gray') f.push('grayscale(1)');
@@ -3581,8 +3656,9 @@
 
   function setAdjust(objs, a) {
     const n = { bright: Math.max(-100, Math.min(100, Math.round(a.bright || 0))), contrast: Math.max(-100, Math.min(100, Math.round(a.contrast || 0))), color: a.color || '' };
+    if (/^#[0-9a-f]{6}$/i.test(a.recolor || '')) n.recolor = a.recolor;
     for (const o of objs) {
-      if (!n.bright && !n.contrast && !n.color) delete o.adjust; else o.adjust = { ...n };
+      if (!n.bright && !n.contrast && !n.color && !n.recolor) delete o.adjust; else o.adjust = { ...n };
     }
   }
 
@@ -3602,9 +3678,10 @@
     const a = { bright: 0, contrast: 0, color: '', ...(imgs[0].adjust || {}) };
     const slider = (id, label, val) => `<label>${label} <span class="adj"><input id="${id}" type="range" min="-100" max="100" step="5" value="${val}"><output id="${id}-v">${val}</output></span></label>`;
     const body = `<div class="fmt ia-dlg">${slider('ia-b', 'Helligkeit', a.bright)}${slider('ia-c', 'Kontrast', a.contrast)}
-      <div class="fmt-row"><label>Farbe <select id="ia-color"><option value="">Originalfarben</option><option value="gray">Graustufen</option><option value="bw">Schwarzweiß</option><option value="wash">Ausgewaschen</option></select></label></div></div>
+      <div class="fmt-row"><label>Farbe <select id="ia-color"><option value="">Originalfarben</option><option value="gray">Graustufen</option><option value="bw">Schwarzweiß</option><option value="wash">Ausgewaschen</option></select></label></div>
+      <div class="fmt-row"><label>Neu einfärben <input id="ia-rc-on" type="checkbox" style="width:auto"${a.recolor ? ' checked' : ''}> <input id="ia-rc" type="color" value="${a.recolor || '#4f81bd'}" style="width:48px"></label></div></div>
       <div class="hint">Das Original bleibt erhalten; „Zurücksetzen“ stellt es wieder her.</div>`;
-    const read = () => ({ bright: +$('#ia-b').value, contrast: +$('#ia-c').value, color: $('#ia-color').value });
+    const read = () => ({ bright: +$('#ia-b').value, contrast: +$('#ia-c').value, color: $('#ia-color').value, recolor: $('#ia-rc-on').checked ? $('#ia-rc').value : '' });
     const preview = (v) => { for (const o of imgs) { const img = objEl(o.id) && $('img', objEl(o.id)); if (img) img.style.filter = imageFilter(v); } };
     const r = await dialog('Grafik-Korrekturen', body, ['OK', 'Zurücksetzen', 'Abbrechen'], (b) => {
       $('#ia-color', b).value = a.color || '';
@@ -3613,7 +3690,7 @@
       box.addEventListener('change', () => preview(read()));
     });
     if (r === 2) { renderCanvas(); return; }
-    const v = r === 1 ? { bright: 0, contrast: 0, color: '' } : read();
+    const v = r === 1 ? { bright: 0, contrast: 0, color: '', recolor: '' } : read();
     checkpoint();
     setAdjust(imgs, v);
     renderCanvas(); renderThumbs();
@@ -6046,7 +6123,8 @@
         }
       }
       res = [];
-      for (let p = 2; p <= lw.length - 2; p++) if (pts[p + 1] % 2) res.push(p);
+      // at least 3 letters stay on the next line, as Publisher does (wiede-rum, not wieder-um)
+      for (let p = 2; p <= lw.length - 3; p++) if (pts[p + 1] % 2) res.push(p);
       if (hyWords.size > 20000) hyWords.clear();
       hyWords.set(lw, res);
     }
@@ -10082,9 +10160,15 @@
   function pgToday() { return new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }); }
   function pgFileName() { return String(state.name || '').replace(/\.pbe$/i, ''); }
 
-  function pgFieldPlaceholder(name) {
+  // A date field may carry data-fmt: index into dateFormats() (Datum und Uhrzeit dialog).
+  function pgDate(f) {
+    const i = f && f.dataset && f.dataset.fmt ? +f.dataset.fmt : 0;
+    return (i && dateFormats(new Date())[i]) || pgToday();
+  }
+
+  function pgFieldPlaceholder(name, f) {
     if (name === '#Seite') return '#';
-    if (name === '#Datum') return pgToday();
+    if (name === '#Datum') return pgDate(f);
     if (name === '#Dateiname') return pgFileName();
     return '##';
   }
@@ -10101,7 +10185,7 @@
       if (o) o.style.visibility = 'hidden';
     }
     for (const f of $$('.field[data-field="#Seiten"]', root)) f.textContent = String(total);
-    for (const f of $$('.field[data-field="#Datum"]', root)) f.textContent = pgToday();
+    for (const f of $$('.field[data-field="#Datum"]', root)) f.textContent = pgDate(f);
     for (const f of $$('.field[data-field="#Dateiname"]', root)) f.textContent = pgFileName();
     return true;
   }

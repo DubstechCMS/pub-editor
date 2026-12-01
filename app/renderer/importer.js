@@ -329,8 +329,43 @@
     return css.join(';');
   }
 
+  // Publisher date fields update themselves; the file keeps the text of the
+  // last save. Known layouts become a live #Datum field (data-fmt = index in
+  // the Datum-und-Uhrzeit list), anything else stays as the stored text.
+  function dateFieldHtml(p) {
+    const v = String(p['librevenge:field-value'] || '').trim();
+    const fmts = [
+      [/^\d{2}\.\d{2}\.\d{4}$/, 0],
+      [/^\d{1,2}\. [^\d\s,]+ \d{4}$/, 1],
+      [/^[^\d\s,]+, \d{1,2}\. [^\d\s,]+ \d{4}$/, 2],
+      [/^\d{2}\.\d{2}\.\d{2}$/, 3],
+      [/^\d{4}-\d{2}-\d{2}$/, 4],
+      [/^[^\d\s,]+ \d{4}$/, 5],
+    ];
+    const hit = fmts.find(([re]) => re.test(v));
+    if (!hit) return esc(p['librevenge:field-value'] || '');
+    const fa = hit[1] ? ` data-fmt="${hit[1]}"` : '';
+    return `<span class="field" contenteditable="false" data-field="#Datum"${fa}>${esc(v)}</span>`;
+  }
+
+  // Publisher "Bild neu einfärben": black becomes the colour, white stays.
+  function recolorOf(style) {
+    if (style['draw:color-mode'] !== 'greyscale') return {};
+    const ch = (k) => Math.round(Math.max(0, Math.min(1, (parseFloat(style['draw:' + k]) || 0) / 100)) * 255);
+    const hex = '#' + ['red', 'green', 'blue'].map((k) => ch(k).toString(16).padStart(2, '0')).join('');
+    return { adjust: { bright: 0, contrast: 0, color: '', recolor: hex } };
+  }
+
+  // Picture crop from Publisher (fractions of the picture per side) as o.crop.
+  function cropOf(style) {
+    const f = (k) => Math.max(0, Math.min(0.95, parseFloat(style['pub:crop-' + k]) || 0));
+    const c = { l: f('left'), t: f('top'), r: f('right'), b: f('bottom') };
+    return c.l || c.t || c.r || c.b ? { crop: c } : {};
+  }
+
   function fieldHtml(p) {
     const t = p['librevenge:field-type'];
+    if (t === 'text:date') return dateFieldHtml(p);
     const f = t === 'text:page-count' ? '#Seiten' : '#Seite';
     return `<span class="field" contenteditable="false" data-field="${f}">${f === '#Seite' ? '#' : '##'}</span>`;
   }
@@ -349,6 +384,47 @@
 
   // assets: pictures already taken out of the events (main process); events
   // straight from pub2json are normalized here (see assets.js).
+  // Windows metafiles (WMF/EMF clip art, common in older Publisher files)
+  // cannot be shown by the browser: draw them as SVG with WMFJS/EMFJS
+  // (rtf.js, MIT). Returns a data: URL, or null when that is not possible.
+  function metafileToSvg(src) {
+    const m = /^data:image\/(x-)?(wmf|emf);base64,(.*)$/i.exec(src || '');
+    if (!m || typeof document === 'undefined') return null;
+    try {
+      const bin = atob(m[3]);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const dv = new DataView(bytes.buffer);
+      let svg;
+      if (m[2].toLowerCase() === 'wmf') {
+        if (!global.WMFJS) return null;
+        let w = 1000, h = 1000, inch = 1440;
+        if (dv.getUint32(0, true) === 0x9AC6CDD7) { // placeable header: bounding box and units per inch
+          w = Math.abs(dv.getInt16(10, true) - dv.getInt16(6, true)) || w;
+          h = Math.abs(dv.getInt16(12, true) - dv.getInt16(8, true)) || h;
+          inch = dv.getUint16(14, true) || inch;
+        }
+        const pw = Math.max(1, Math.round(w / inch * 96)), ph = Math.max(1, Math.round(h / inch * 96));
+        svg = new global.WMFJS.Renderer(bytes.buffer).render({ width: pw + 'px', height: ph + 'px', xExt: w, yExt: h, mapMode: 8 });
+      } else {
+        if (!global.EMFJS) return null;
+        // EMF header: bounds (device units) at 8..24
+        const w = Math.abs(dv.getInt32(16, true) - dv.getInt32(8, true)) + 1 || 100;
+        const h = Math.abs(dv.getInt32(20, true) - dv.getInt32(12, true)) + 1 || 100;
+        svg = new global.EMFJS.Renderer(bytes.buffer).render({ width: w + 'px', height: h + 'px', wExt: w, hExt: h, xExt: w, yExt: h, mapMode: 8 });
+      }
+      if (!svg) return null;
+      const W = parseFloat(svg.getAttribute('width')) || 100, H = parseFloat(svg.getAttribute('height')) || 100;
+      if (!svg.getAttribute('viewBox')) svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+      svg.setAttribute('preserveAspectRatio', 'none');
+      svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      const xml = new XMLSerializer().serializeToString(svg);
+      return 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(xml)));
+    } catch (_) {
+      return null;
+    }
+  }
+
   function convert(events, name, assets) {
     let pics = Object.assign({}, assets || {});
     if (global.PubAssets) {
@@ -425,8 +501,10 @@
             push({
               id: id(), type: 'image', x: r.bbox.x, y: r.bbox.y, w: r.bbox.w, h: r.bbox.h,
               ...(fi.startsWith('asset:') ? { asset: fi.slice(6) }
-                : { src: `data:${style['librevenge:mime-type'] || 'image/png'};base64,${fi}` }),
-              rot: ((360 - rot) % 360),
+                : { src: (() => { const u = `data:${style['librevenge:mime-type'] || 'image/png'};base64,${fi}`; return metafileToSvg(u) || u; })() }),
+              rot: ((rot % 360) + 360) % 360,
+              ...cropOf(style),
+              ...recolorOf(style),
               ...effectsOf(style, false),
             });
             break;
@@ -472,6 +550,9 @@
             valign: p['draw:textarea-vertical-align'] || 'top',
             rot: parseFloat(p['librevenge:rotate'] || '0') || 0,
             html: '',
+            // Publisher hyphenates text boxes automatically unless switched off
+            // (the switch is not read from the file yet), e.g. "Zah-lungseingang".
+            hyphen: true,
           };
           if (p['fo:background-color']) text.fill = p['fo:background-color'];
           if (parseInt(p['fo:column-count'], 10) > 1) {
@@ -653,7 +734,14 @@
           if (para) para.body += '<br>';
           break;
         case 'field':
-          if (para) para.body += fieldHtml(p);
+          if (para) {
+            para.body += fieldHtml(p);
+            if (para.cur) {
+              para.maxSize = Math.max(para.maxSize || 0, para.cur);
+              para.minSize = Math.min(para.minSize || Infinity, para.cur);
+              para.maxLine = Math.max(para.maxLine || 0, para.cur * (para.curLine || 1.22));
+            }
+          }
           break;
         default:
           break;
@@ -689,5 +777,5 @@
     return doc;
   }
 
-  global.PubImporter = { convert, len };
+  global.PubImporter = { convert, len, metafileToSvg };
 })(typeof window !== 'undefined' ? window : globalThis);
