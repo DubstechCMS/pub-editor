@@ -115,6 +115,8 @@ Publitor steht unter der **PolyForm Shield License 1.0.0** (siehe [`LICENSE`](LI
 
 Ausnahme: Der Ordner `import/libmspub/` steht weiterhin unter der Mozilla Public License 2.0 (siehe `import/libmspub/COPYING.MPL`). Electron und weitere Bibliotheken behalten ihre eigenen Lizenzen.
 
+Die WMF/EMF-Umwandlung in `app/renderer/vendor/` stammt aus rtf.js 3.0.9 (WMFJS und EMFJS, © Thomas Bluemel, MIT-Lizenz, siehe `app/renderer/vendor/rtf.js-LICENSE.txt`).
+
 Die Synonymdaten in `app/renderer/thesaurus/openthesaurus.txt` stammen unverändert aus OpenThesaurus (© Daniel Naber, https://www.openthesaurus.de) und stehen unter der GNU Lesser General Public License 2.1 oder später (siehe `app/renderer/thesaurus/COPYING.LGPL-2.1.txt`). Die Datei wird nur zur Laufzeit gelesen und kann durch eine neuere Fassung im selben Format ersetzt werden.
 
 Weitere mitgelieferte Teile:
