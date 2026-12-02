@@ -2,6 +2,20 @@
 
 Alle Versionen von Publitor mit den wichtigsten Neuerungen. Die Installer gibt es unter [Releases](https://github.com/DubstechCMS/pub-editor/releases); installierte Programme aktualisieren sich ab Version 0.7 selbst.
 
+## 1.11.0 – 02.12.2026
+
+Nachtschicht mit Publisher daneben: Vorlagen live verglichen, letzte Funktionen aus dem Menüband nachgebaut.
+
+- **Zeilenabstand wie in Publisher für alle gängigen Schriften:** Die Zeilenhöhe von 20 Schriften wurde in Publisher selbst nachgemessen. Texte in **Arial, Impact, Times New Roman, Arial Black, Georgia, Verdana** u. a. standen bisher bis zu 12 % zu weit auseinander (z. B. *Katalog und Bestellformular*: Bildunterschriften rutschten unter die Bilder, „3,00 € Aufpreis“ fehlte am Seitenende).
+- Zeilen in einer anderen Schrift als Calibri werden nicht mehr zusätzlich höher (die Grundlinien von Absatz- und Textschrift lagen verschieden).
+- Ältere Dateien mit Zeilenabstand ohne Einheit (z. B. *Stationen Regelerklärungen*) stehen jetzt wie in Publisher einzeilig, der Text läuft nicht mehr aus dem Kasten.
+- WordArt-Verläufe mit aufgehellter Zweitfarbe sind grau statt rosa (*Stationen Regelerklärungen*, *Urkunden*).
+- **Silbentrennung** trennt Wortteile mit Bindestrich nicht noch einmal („Gerichts-vollzieher“ statt „Gerichts-vollzie-her“, *Ratenzahlung Vereinbarung*).
+- **Punkte bearbeiten** (*Format › Effekte*): Eckpunkte jeder Form ziehen, mit Doppelklick auf die Kontur einfügen, mit Entf löschen, Kurven begradigen.
+- **Verknüpfte Textfelder: Weiter / Zurück** springen zum nächsten bzw. vorherigen Feld der Kette, auch auf andere Seiten.
+- **Typografie ▾**: Ligaturen, bedingte Ligaturen, Schwungschrift, Versal-/Mediävalziffern, Tabellenziffern und Stil-Sets wie in Publisher.
+- Menüband *Start* passt wieder ganz in ein 1280 px breites Fenster.
+
 ## 1.10.0 – 01.12.2026
 
 Publisher-Menüband Registerkarte für Registerkarte mit Publitor verglichen; was fehlte, ist jetzt da:

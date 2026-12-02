@@ -2466,7 +2466,7 @@ void MSPUBCollector::addWordArtProps(const WordArtStyle &st, librevenge::RVNGPro
   props.insert("pub:wordart", shape ? shape : "plain-text");
   props.insert("pub:wordart-fill", getColorString(ColorReference(st.fillColor).getFinalColor(m_paletteColors)));
   if (bool(st.fillBackColor))
-    props.insert("pub:wordart-fill2", getColorString(ColorReference(st.fillBackColor.get()).getFinalColor(m_paletteColors)));
+    props.insert("pub:wordart-fill2", getColorString(ColorReference(st.fillColor, st.fillBackColor.get()).getFinalColor(m_paletteColors)));
   if (bool(st.lineColor))
   {
     props.insert("pub:wordart-stroke", getColorString(ColorReference(st.lineColor.get()).getFinalColor(m_paletteColors)));
