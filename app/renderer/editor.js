@@ -6151,7 +6151,8 @@
       if (n.parentElement && n.parentElement.closest('.field, .tab, .list-marker, .dropcap')) continue;
       if (!on && !n.data.includes(SHY)) continue;
       const plain = n.data.replace(SHY_RE, '');
-      const next = on ? plain.replace(/[A-Za-zÄÖÜäöüßéèàáâçôûî]{5,}/g, hyphenWord) : plain;
+      // parts of a word with a hard hyphen are not split again (Gerichts-vollzieher), as in Publisher
+      const next = on ? plain.replace(/(?<![-\u2010\u2011A-Za-zÄÖÜäöüßéèàáâçôûî])[A-Za-zÄÖÜäöüßéèàáâçôûî]{5,}(?![-\u2010\u2011A-Za-zÄÖÜäöüßéèàáâçôûî])/g, hyphenWord) : plain;
       if (next !== n.data) n.data = next;
     }
     const d = c.closest('.obj');
@@ -12768,8 +12769,375 @@
     status(`${m.rows.length - nex.length} von ${m.rows.length} Empfängern werden verwendet.`);
   }
 
+  // --- Verknüpfte Textfelder: Weiter / Zurück (Publisher: Textfeld > Verknüpfen) ---
+  function flowStep(dir) {
+    const o = selectedText();
+    if (!o) { status('Bitte ein verknüpftes Textfeld auswählen.'); return; }
+    const chain = flowChain(o);
+    const t = chain[chain.indexOf(o) + dir];
+    if (chain.length < 2 || !t) { status(chain.length < 2 ? 'Dieses Textfeld ist nicht verknüpft.' : dir > 0 ? 'Das ist das letzte Feld der Verknüpfung.' : 'Das ist das erste Feld der Verknüpfung.'); return; }
+    const pi = state.doc.pages.indexOf(pageOfObj(t));
+    if (pi >= 0 && (pi !== state.page || state.editMaster)) { state.editMaster = false; gotoPage(pi); renderThumbs(); }
+    setSelection([t.id]);
+    status(`Textfeld ${chain.indexOf(t) + 1} von ${chain.length} der Verknüpfung.`);
+  }
+
+  // --- Typografie: Ligaturen, Stil-Sets, Ziffern, Schwungschrift (OpenType) ---
+  // Stored as font-feature-settings / font-variant-ligatures on the spans, so
+  // they are kept, printed and saved like any other character format.
+  function featMap(v) {
+    const m = new Map();
+    for (const part of String(v || '').split(',')) {
+      const x = part.trim().match(/^["']([a-z0-9]{4})["']\s*(\d+|on|off)?$/i);
+      if (x) m.set(x[1], x[2] === undefined || x[2] === 'on' ? 1 : x[2] === 'off' ? 0 : +x[2]);
+    }
+    return m;
+  }
+  function featCss(m) {
+    return [...m].map(([k, v]) => `"${k}" ${v}`).join(', ');
+  }
+  function curFeatures() {
+    const o = selectedText();
+    if (!o) return { m: new Map(), lig: '' };
+    let node = null;
+    if (state.editing) { const s = getSelection(); node = s.rangeCount ? s.getRangeAt(0).startContainer : null; }
+    if (!node) { const c = $('.content', objEl(o.id)); const w = c && document.createTreeWalker(c, NodeFilter.SHOW_TEXT); node = w && w.nextNode(); }
+    const e = node && (node.nodeType === 1 ? node : node.parentElement);
+    if (!e) return { m: new Map(), lig: '' };
+    const cs = getComputedStyle(e);
+    return { m: featMap(cs.fontFeatureSettings === 'normal' ? '' : cs.fontFeatureSettings), lig: cs.fontVariantLigatures };
+  }
+  function applyTypo(fn, msg) {
+    const o = selectedText();
+    if (!o) { status('Bitte ein Textfeld auswählen.'); return; }
+    restoreEditRange();
+    withText((c) => {
+      const s = getSelection();
+      if (!s.rangeCount) return;
+      const touched = styleTextRange(c, s.getRangeAt(0), (e) => {
+        const m = featMap(e.style.fontFeatureSettings);
+        fn(e, m);
+        e.style.fontFeatureSettings = m.size ? featCss(m) : '';
+      });
+      if (state.editing && touched.length) {
+        const r = document.createRange();
+        r.setStartBefore(touched[0]); r.setEndAfter(touched[touched.length - 1]);
+        s.removeAllRanges(); s.addRange(r);
+      }
+    });
+    status(msg);
+  }
+  const TYPO_NUMS = [['', 'Standard'], ['lnum', 'Versalziffern'], ['onum', 'Mediävalziffern']];
+  const TYPO_SPACE = [['', 'Standard'], ['pnum', 'Proportional'], ['tnum', 'Tabellenziffern (gleich breit)']];
+  function typoMenu(btn) {
+    const r = (btn || $('[data-cmd="typo-menu"]')).getBoundingClientRect();
+    const { m, lig } = curFeatures();
+    const ligOn = !/none|no-common/.test(lig || '');
+    const ss = [...m].filter(([k, v]) => /^ss\d\d$/.test(k) && v).map(([k]) => k)[0] || '';
+    const items = [
+      { label: 'Ligaturen', key: ligOn ? '✓' : '', run: () => applyTypo((e) => { e.style.fontVariantLigatures = ligOn ? 'no-common-ligatures' : 'common-ligatures'; }, ligOn ? 'Ligaturen ausgeschaltet.' : 'Ligaturen eingeschaltet.') },
+      { label: 'Bedingte Ligaturen', key: m.get('dlig') ? '✓' : '', run: () => applyTypo((e, f) => { if (f.get('dlig')) f.delete('dlig'); else f.set('dlig', 1); }, 'Bedingte Ligaturen umgeschaltet.') },
+      { label: 'Schwungschrift', key: m.get('swsh') ? '✓' : '', run: () => applyTypo((e, f) => { if (f.get('swsh')) f.delete('swsh'); else f.set('swsh', 1); }, 'Schwungschrift umgeschaltet.') },
+      '-',
+      ...TYPO_NUMS.map(([k, n]) => ({ label: 'Ziffern: ' + n, key: (k ? m.get(k) : !m.get('lnum') && !m.get('onum')) ? '✓' : '', run: () => applyTypo((e, f) => { f.delete('lnum'); f.delete('onum'); if (k) f.set(k, 1); }, 'Zahlenformat: ' + n + '.') })),
+      ...TYPO_SPACE.map(([k, n]) => ({ label: 'Ziffernabstand: ' + n, key: (k ? m.get(k) : !m.get('pnum') && !m.get('tnum')) ? '✓' : '', run: () => applyTypo((e, f) => { f.delete('pnum'); f.delete('tnum'); if (k) f.set(k, 1); }, 'Ziffernabstand: ' + n + '.') })),
+      '-',
+      { label: 'Stil-Set: Standard', key: ss ? '' : '✓', run: () => applyTypo((e, f) => { for (const k of [...f.keys()]) if (/^ss\d\d$/.test(k)) f.delete(k); }, 'Stil-Set zurückgesetzt.') },
+      ...[1, 2, 3, 4, 5, 6].map((i) => { const k = 'ss0' + i; return { label: 'Stil-Set ' + i, key: ss === k ? '✓' : '', run: () => applyTypo((e, f) => { for (const x of [...f.keys()]) if (/^ss\d\d$/.test(x)) f.delete(x); f.set(k, 1); }, `Stil-Set ${i} (nur bei Schriften, die es enthalten).`) }; }),
+    ];
+    showContextMenu(r.left, r.bottom + 1, items);
+  }
+
+  // --- Punkte bearbeiten (Formformat > Form bearbeiten) ---
+  // The shape's path becomes absolute M/L/C/Q/Z segments (arcs as curves);
+  // its corner points get handles that can be dragged, added (double-click
+  // on the outline) and deleted (Entf or right-click). The object's box and
+  // view box follow the new outline when a drag ends.
+  function ptParse(d) {
+    const toks = String(d || '').match(/[A-Za-z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g) || [];
+    const segs = [];
+    let i = 0, cmd = '', cx = 0, cy = 0, sx = 0, sy = 0, lc = null, lq = null;
+    const num = () => parseFloat(toks[i++]);
+    while (i < toks.length) {
+      if (/^[A-Za-z]$/.test(toks[i])) cmd = toks[i++];
+      else if (!cmd) { i++; continue; }
+      const rel = cmd === cmd.toLowerCase() && cmd !== 'z' ? 1 : 0, C = cmd.toUpperCase();
+      const ox = rel ? cx : 0, oy = rel ? cy : 0;
+      if (C === 'Z') { segs.push({ c: 'Z', p: [] }); cx = sx; cy = sy; lc = lq = null; cmd = ''; continue; }
+      if (i >= toks.length || /^[A-Za-z]$/.test(toks[i])) { cmd = ''; continue; }
+      if (C === 'M') { cx = num() + ox; cy = num() + oy; sx = cx; sy = cy; segs.push({ c: 'M', p: [[cx, cy]] }); cmd = rel ? 'l' : 'L'; lc = lq = null; }
+      else if (C === 'L') { cx = num() + ox; cy = num() + oy; segs.push({ c: 'L', p: [[cx, cy]] }); lc = lq = null; }
+      else if (C === 'H') { cx = num() + ox; segs.push({ c: 'L', p: [[cx, cy]] }); lc = lq = null; }
+      else if (C === 'V') { cy = num() + oy; segs.push({ c: 'L', p: [[cx, cy]] }); lc = lq = null; }
+      else if (C === 'C' || C === 'S') {
+        const c1 = C === 'C' ? [num() + ox, num() + oy] : lc ? [2 * cx - lc[0], 2 * cy - lc[1]] : [cx, cy];
+        const c2 = [num() + ox, num() + oy];
+        cx = num() + ox; cy = num() + oy;
+        segs.push({ c: 'C', p: [c1, c2, [cx, cy]] }); lc = c2; lq = null;
+      } else if (C === 'Q' || C === 'T') {
+        const q = C === 'Q' ? [num() + ox, num() + oy] : lq ? [2 * cx - lq[0], 2 * cy - lq[1]] : [cx, cy];
+        cx = num() + ox; cy = num() + oy;
+        segs.push({ c: 'Q', p: [q, [cx, cy]] }); lq = q; lc = null;
+      } else if (C === 'A') {
+        const rx = num(), ry = num(), phi = num(), fa = num(), fs = num();
+        const x = num() + ox, y = num() + oy;
+        for (const c of ptArc(cx, cy, rx, ry, phi, fa, fs, x, y)) segs.push({ c: 'C', p: c });
+        cx = x; cy = y; lc = lq = null;
+      } else { i++; }
+    }
+    return segs;
+  }
+  // SVG arc to cubic curves (SVG 1.1 F.6.5 / F.6.6).
+  function ptArc(x1, y1, rx, ry, phi, fa, fs, x2, y2) {
+    if (!rx || !ry) return [[[x1, y1], [x2, y2], [x2, y2]]];
+    rx = Math.abs(rx); ry = Math.abs(ry);
+    const f = phi * Math.PI / 180, cf = Math.cos(f), sf = Math.sin(f);
+    const dx = (x1 - x2) / 2, dy = (y1 - y2) / 2;
+    const x1p = cf * dx + sf * dy, y1p = -sf * dx + cf * dy;
+    const lam = x1p * x1p / (rx * rx) + y1p * y1p / (ry * ry);
+    if (lam > 1) { rx *= Math.sqrt(lam); ry *= Math.sqrt(lam); }
+    const num = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p;
+    const den = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
+    let co = Math.sqrt(Math.max(0, num / den));
+    if (fa === fs) co = -co;
+    const cxp = co * rx * y1p / ry, cyp = -co * ry * x1p / rx;
+    const ccx = cf * cxp - sf * cyp + (x1 + x2) / 2, ccy = sf * cxp + cf * cyp + (y1 + y2) / 2;
+    const ang = (ux, uy, vx, vy) => { const a = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy); return a; };
+    const t1 = ang(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry);
+    let dt = ang((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry);
+    if (!fs && dt > 0) dt -= 2 * Math.PI; else if (fs && dt < 0) dt += 2 * Math.PI;
+    const n = Math.max(1, Math.ceil(Math.abs(dt) / (Math.PI / 2)));
+    const step = dt / n, k = 4 / 3 * Math.tan(step / 4);
+    const pt = (t) => [ccx + rx * Math.cos(t) * cf - ry * Math.sin(t) * sf, ccy + rx * Math.cos(t) * sf + ry * Math.sin(t) * cf];
+    const dv = (t) => [-rx * Math.sin(t) * cf - ry * Math.cos(t) * sf, -rx * Math.sin(t) * sf + ry * Math.cos(t) * cf];
+    const out = [];
+    for (let j = 0; j < n; j++) {
+      const a = t1 + j * step, b = a + step, pa = pt(a), pb = pt(b), da = dv(a), db = dv(b);
+      out.push([[pa[0] + k * da[0], pa[1] + k * da[1]], [pb[0] - k * db[0], pb[1] - k * db[1]], j === n - 1 ? [x2, y2] : pb]);
+    }
+    return out;
+  }
+  const ptF = (v) => +(+v).toFixed(3);
+  function ptSerialize(segs) {
+    return segs.map((g) => g.c + (g.p.length ? g.p.map((q) => ptF(q[0]) + ',' + ptF(q[1])).join(' ') : '')).join(' ');
+  }
+  // Anchor list: [segment index] for every segment that ends in a point.
+  function ptAnchors(segs) {
+    const out = [];
+    segs.forEach((g, i) => {
+      if (g.c === 'Z' || !g.p.length) return;
+      // the closing point of a closed subpath equals its start: skip it
+      const nx = segs[i + 1];
+      const start = (() => { for (let j = i; j >= 0; j--) if (segs[j].c === 'M') return segs[j].p[0]; return null; })();
+      const end = g.p[g.p.length - 1];
+      if (g.c !== 'M' && nx && nx.c === 'Z' && start && Math.abs(start[0] - end[0]) < 1e-6 && Math.abs(start[1] - end[1]) < 1e-6) return;
+      out.push(i);
+    });
+    return out;
+  }
+  function ptLocalToPage(o, x, y) {
+    const sx = o.w / (o.vw || 1), sy = o.h / (o.vh || 1);
+    let px = x * sx - o.w / 2, py = y * sy - o.h / 2;
+    const a = objAngle(o) * Math.PI / 180;
+    if (a) { const c = Math.cos(a), s2 = Math.sin(a); [px, py] = [px * c - py * s2, px * s2 + py * c]; }
+    return [o.x + o.w / 2 + px, o.y + o.h / 2 + py];
+  }
+  function ptPageToLocal(o, X, Y) {
+    let px = X - o.x - o.w / 2, py = Y - o.y - o.h / 2;
+    const a = -objAngle(o) * Math.PI / 180;
+    if (a) { const c = Math.cos(a), s2 = Math.sin(a); [px, py] = [px * c - py * s2, px * s2 + py * c]; }
+    return [(px + o.w / 2) * (o.vw || 1) / o.w, (py + o.h / 2) * (o.vh || 1) / o.h];
+  }
+  function ptObj() { const o = state.ptEdit && findObj(state.ptEdit.id); return o && o.type === 'shape' ? o : null; }
+  function ptStart() {
+    const sel = selObjs();
+    const o = sel.length === 1 ? sel[0] : null;
+    if (!o || o.type !== 'shape') { status('Punkte bearbeiten geht bei einer markierten Form oder Linie.'); return; }
+    if (state.ptEdit && state.ptEdit.id === o.id) { ptEnd(); return; }
+    if (state.editing) finishEditing();
+    const segs = ptParse(o.d);
+    if (!segs.length) { status('Diese Form hat keine bearbeitbaren Punkte.'); return; }
+    state.ptEdit = { id: o.id, segs, active: -1 };
+    document.body.classList.add('pt-editing');
+    ptDraw();
+    status('Punkte bearbeiten: Punkte ziehen, Doppelklick auf die Kontur fügt einen Punkt ein, Entf löscht den markierten Punkt. Esc oder Eingabe beendet.');
+  }
+  function ptEnd() {
+    if (!state.ptEdit) return;
+    state.ptEdit = null;
+    document.body.classList.remove('pt-editing');
+    const ov = $('#pt-edit'); if (ov) ov.remove();
+    $$('[data-cmd="edit-points"]').forEach((b) => b.classList.remove('on'));
+    status('Punkte bearbeiten beendet.');
+  }
+  function ptCommit(o, segs, fitBox) {
+    o.d = ptSerialize(segs);
+    if (fitBox) {
+      // box and view box follow the new outline
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const g of segs) for (const q of g.p) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
+      if (isFinite(x0) && (x1 - x0 > 1e-6 || y1 - y0 > 1e-6)) {
+        const sx = o.w / (o.vw || 1), sy = o.h / (o.vh || 1);
+        const W = Math.max((x1 - x0) * sx, 0.5), H = Math.max((y1 - y0) * sy, 0.5);
+        const [cX, cY] = ptLocalToPage(o, (x0 + x1) / 2, (y0 + y1) / 2);
+        for (const g of segs) for (const q of g.p) { q[0] -= x0; q[1] -= y0; }
+        o.vw = ptF(Math.max(x1 - x0, 0.5 / sx)); o.vh = ptF(Math.max(y1 - y0, 0.5 / sy));
+        o.w = W; o.h = H; o.x = cX - W / 2; o.y = cY - H / 2;
+        o.d = ptSerialize(segs);
+      }
+    }
+    if (o.shape) delete o.shape; // now a freeform
+  }
+  function ptDraw() {
+    const o = ptObj();
+    if (!o || state.selected !== o.id || state.extra.length) { if (state.ptEdit) ptEnd(); return; }
+    if (!state.ptEdit.dragging) state.ptEdit.segs = ptParse(o.d);
+    const page = $('#current-page');
+    if (!page || !objEl(o.id)) return;
+    $$('[data-cmd="edit-points"]').forEach((b) => b.classList.add('on'));
+    let ov = $('#pt-edit');
+    if (!ov || ov.parentElement !== page) { if (ov) ov.remove(); ov = el('div', null, page); ov.id = 'pt-edit'; }
+    ov.innerHTML = '';
+    const z = state.zoom * PX;
+    const { segs, active } = state.ptEdit;
+    const svg = document.createElementNS(SVGNS, 'svg');
+    svg.setAttribute('class', 'pt-outline');
+    // outline in page pixels
+    const dd = segs.map((g) => g.c + g.p.map((q) => { const [X, Y] = ptLocalToPage(o, q[0], q[1]); return (X * z).toFixed(1) + ',' + (Y * z).toFixed(1); }).join(' ')).join(' ');
+    const path = document.createElementNS(SVGNS, 'path');
+    path.setAttribute('d', dd);
+    svg.appendChild(path);
+    const hit = path.cloneNode(); hit.setAttribute('class', 'pt-hit'); svg.appendChild(hit);
+    hit.addEventListener('dblclick', (e) => { e.stopPropagation(); e.preventDefault(); ptInsert(e); });
+    hit.addEventListener('mousedown', (e) => { e.stopPropagation(); });
+    ov.appendChild(svg);
+    for (const i of ptAnchors(segs)) {
+      const q = segs[i].p[segs[i].p.length - 1];
+      const [X, Y] = ptLocalToPage(o, q[0], q[1]);
+      const h = el('div', 'pt-h' + (i === active ? ' on' : ''), ov);
+      h.dataset.i = i;
+      h.style.left = X * z + 'px'; h.style.top = Y * z + 'px';
+      h.title = 'Punkt ziehen; Entf löscht ihn';
+      h.addEventListener('mousedown', (e) => ptDrag(e, i));
+      h.addEventListener('contextmenu', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        state.ptEdit.active = i; ptDraw();
+        showContextMenu(e.clientX, e.clientY, [
+          { label: 'Punkt löschen', key: 'Entf', run: () => ptDelete(i) },
+          { label: 'Segment begradigen', disabled: !/[CQ]/.test(segs[i].c), run: () => ptStraighten(i) },
+          '-',
+          { label: 'Punkte bearbeiten beenden', key: 'Esc', run: ptEnd },
+        ]);
+      });
+    }
+  }
+  function ptDrag(e, i) {
+    if (e.button !== 0) return;
+    e.stopPropagation(); e.preventDefault();
+    const o = ptObj(); if (!o) return;
+    checkpoint();
+    const st = state.ptEdit;
+    st.active = i;
+    const segs = st.segs, g = segs[i], end = g.p[g.p.length - 1];
+    const ox = end[0], oy = end[1];
+    // control points next to the anchor move with it
+    const ctrls = [];
+    if (g.c === 'C') ctrls.push(g.p[1]); else if (g.c === 'Q') ctrls.push(g.p[0]);
+    let ni = i + 1; if (segs[ni] && segs[ni].c === 'Z') { for (let j = i; j >= 0; j--) if (segs[j].c === 'M') { ni = j + 1; break; } }
+    if (g.c === 'M') { for (let j = segs.length - 1; j > i; j--) { if (segs[j].c === 'Z') { const pz = segs[j - 1]; if (pz && pz.c !== 'M') { const pe = pz.p[pz.p.length - 1]; if (Math.abs(pe[0] - ox) < 1e-6 && Math.abs(pe[1] - oy) < 1e-6) ctrls.push(pe, ...(pz.c === 'C' ? [pz.p[1]] : pz.c === 'Q' ? [pz.p[0]] : [])); } break; } } }
+    const nx = segs[ni];
+    if (nx && nx.c === 'C' && ni !== i) ctrls.push(nx.p[0]); else if (nx && nx.c === 'Q' && ni !== i && !ctrls.includes(nx.p[0])) ctrls.push(nx.p[0]);
+    const base = ctrls.map((q) => [q[0], q[1]]);
+    st.dragging = true;
+    const move = (ev) => {
+      const pt = toPagePt(ev);
+      const [lx, ly] = ptPageToLocal(o, pt.x, pt.y);
+      const dx = lx - ox, dy = ly - oy;
+      end[0] = lx; end[1] = ly;
+      ctrls.forEach((q, k) => { q[0] = base[k][0] + dx; q[1] = base[k][1] + dy; });
+      ptCommit(o, segs, false);
+      const p = objEl(o.id) && objEl(o.id).querySelector('path'); if (p) p.setAttribute('d', o.d);
+      ptDraw();
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+      st.dragging = false;
+      ptCommit(o, segs, true);
+      renderCanvas(); renderThumbs();
+    };
+    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+    ptDraw();
+  }
+  function ptDelete(i) {
+    const o = ptObj(); if (!o) return;
+    const segs = state.ptEdit.segs;
+    if (ptAnchors(segs).length <= 2) { status('Eine Form braucht mindestens zwei Punkte.'); return; }
+    checkpoint();
+    if (segs[i].c === 'M') {
+      // the next point starts the subpath
+      const n = segs[i + 1];
+      if (!n || n.c === 'Z' || n.c === 'M') return;
+      segs.splice(i, 2, { c: 'M', p: [n.p[n.p.length - 1]] });
+    } else segs.splice(i, 1);
+    state.ptEdit.active = -1;
+    ptCommit(o, segs, true);
+    renderCanvas(); renderThumbs();
+  }
+  function ptStraighten(i) {
+    const o = ptObj(); if (!o) return;
+    const segs = state.ptEdit.segs;
+    checkpoint();
+    segs[i] = { c: 'L', p: [segs[i].p[segs[i].p.length - 1]] };
+    ptCommit(o, segs, true);
+    renderCanvas(); renderThumbs();
+  }
+  function ptInsert(e) {
+    const o = ptObj(); if (!o) return;
+    const segs = state.ptEdit.segs;
+    const pt = toPagePt(e);
+    const [lx, ly] = ptPageToLocal(o, pt.x, pt.y);
+    const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    let best = null, cur = null, start = null;
+    segs.forEach((g, i) => {
+      if (g.c === 'M') { cur = start = g.p[0]; return; }
+      const P = g.c === 'Z' ? [cur, start] : [cur, ...g.p];
+      for (let k = 1; k < 40; k++) {
+        const t = k / 40;
+        let q = P;
+        while (q.length > 1) q = q.slice(1).map((b, j) => lerp(q[j], b, t));
+        const dd = Math.hypot(q[0][0] - lx, q[0][1] - ly);
+        if (!best || dd < best.d) best = { d: dd, i, t, P };
+      }
+      cur = g.c === 'Z' ? start : g.p[g.p.length - 1];
+    });
+    if (!best) return;
+    checkpoint();
+    const { i, t, P } = best, g = segs[i];
+    if (g.c === 'Z' || g.c === 'L') {
+      const m = lerp(P[0], P[1], t);
+      segs.splice(i, 0, { c: 'L', p: [m] });
+    } else {
+      // de Casteljau split
+      const left = [P[0]], right = [P[P.length - 1]];
+      let q = P;
+      while (q.length > 1) { q = q.slice(1).map((b, j) => lerp(q[j], b, t)); left.push(q[0]); right.unshift(q[q.length - 1]); }
+      segs.splice(i, 1, { c: g.c, p: left.slice(1) }, { c: g.c, p: right.slice(1) });
+    }
+    state.ptEdit.active = i;
+    ptCommit(o, segs, true);
+    renderCanvas(); renderThumbs();
+    status('Punkt eingefügt.');
+  }
+  document.addEventListener('keydown', (e) => {
+    if (!state.ptEdit || state.editing) return;
+    if (e.target && e.target.closest && e.target.closest('input, select, textarea, [contenteditable="true"], #dialog')) return;
+    if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); ptEnd(); }
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && state.ptEdit.active >= 0) { e.preventDefault(); e.stopPropagation(); ptDelete(state.ptEdit.active); }
+  }, true);
+
   function paritySync() {
     sizeSync();
+    if (state.ptEdit) ptDraw();
     const t = textObjs()[0];
     $$('[data-cmd="text-dir"]').forEach((b) => b.classList.toggle('on', !!(t && t.vertical)));
   }
@@ -12796,6 +13164,10 @@
     'merge-addrblock': addressBlock,
     'merge-greeting': greetingLine,
     'merge-recipients': recipientsDialog,
+    'edit-points': ptStart,
+    'flow-next': () => flowStep(1),
+    'flow-prev': () => flowStep(-1),
+    'typo-menu': () => typoMenu(window.event && window.event.target && window.event.target.closest && window.event.target.closest('button')),
   });
   SHORTCUTS.splice(SHORTCUTS.length - 1, 0, ['F7', 'Rechtschreibprüfung'], ['Strg+Umschalt+C / V', 'Format kopieren / übertragen']);
   window.addEventListener('keydown', (e) => {

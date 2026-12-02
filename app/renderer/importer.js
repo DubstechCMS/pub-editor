@@ -40,15 +40,19 @@
   // Publisher: the baseline-to-baseline distance for N sp is
   // N x (the font's own single line height) x font size, where the single
   // line height is the font's ascent + descent + line gap (Calibri: 1.2207
-  // em, Impact: 1.2197 em). Fixed point values are exact.
-  // Single line heights in em (OS/2 winAscent + winDescent + external leading).
+  // em). Fixed point values are exact.
+  // Single line heights in em, measured in Publisher 2021 (7 lines at 60 pt,
+  // relative to Calibri). They follow the OS/2 typo metrics (ascender -
+  // descender + line gap), not the win metrics: Arial 1.089, not 1.15.
   const FONT_LINE = {
-    'calibri': 1.2207, 'calibri light': 1.2207, 'carlito': 1.2207, 'cambria': 1.1724,
-    'arial': 1.1499, 'liberation sans': 1.1499, 'helvetica': 1.1499, 'arial narrow': 1.1499,
-    'arial black': 1.4102, 'times new roman': 1.1499, 'liberation serif': 1.1499,
-    'courier new': 1.1328, 'impact': 1.2197, 'verdana': 1.2153, 'tahoma': 1.2075,
-    'georgia': 1.1362, 'trebuchet ms': 1.1611, 'comic sans ms': 1.3936, 'segoe ui': 1.3301,
-    'century gothic': 1.2275, 'garamond': 1.1201, 'book antiqua': 1.1704, 'franklin gothic medium': 1.1338,
+    'calibri': 1.2207, 'calibri light': 1.2207, 'carlito': 1.2207, 'cambria': 1.1731,
+    'arial': 1.0894, 'liberation sans': 1.0894, 'helvetica': 1.0894, 'arial narrow': 1.0894,
+    'arial black': 1.0717, 'times new roman': 1.0614, 'liberation serif': 1.0614,
+    'courier new': 1.1338, 'impact': 1.0717, 'verdana': 1.0717, 'tahoma': 1.0024,
+    'georgia': 1.0717, 'trebuchet ms': 0.9455, 'comic sans ms': 1.0769, 'segoe ui': 1.0717,
+    'century gothic': 1.2269, 'garamond': 1.1266, 'book antiqua': 1.1704, 'franklin gothic medium': 1.1338,
+    'agency fb': 1.1845, 'constantia': 1.2207, 'berlin sans fb': 1.1007, 'berlin sans fb demi': 1.1297,
+    'bradley hand itc': 1.2476,
   };
   function fontLine(name) {
     return FONT_LINE[String(name || '').replace(/'/g, '').trim().toLowerCase()] || 1.22;
@@ -677,6 +681,12 @@
             const maxLine = para.maxLine || (para.curLine && para.cur ? para.curLine * para.cur : 0);
             let pst = paraStyle(para.p, maxLine, fsz) + (minSz ? `;font-size:${minSz.toFixed(1)}pt` : '');
             if (!(text.paras && text.paras.length)) pst += firstLineShift(para.p, maxLine);
+            // The paragraph's own font is the strut of every line in CSS. When
+            // it differs from the text's font, the two baselines do not line
+            // up and each line grows (Impact in Calibri: 1.8 pt per 12-pt
+            // line), so a paragraph in one font gets that font.
+            const fam = para.fams && para.fams.size === 1 ? [...para.fams][0] : '';
+            if (fam) pst += `;font-family:${fam}`;
             // A line break at the end of a paragraph makes an empty last line
             // in Publisher; in HTML a trailing <br> makes none, so add one.
             let body = para.body;
@@ -703,6 +713,7 @@
             para.spanEnd = para.body.length;
             para.cur = st.size;
             para.curLine = fontLine(p['style:font-name'] || 'calibri');
+            para.curFam = (st.css.match(/font-family:([^;]+)/) || [])[1] || '';
           }
           break;
         case 'closeSpan':
@@ -721,6 +732,7 @@
             para.body += esc(para.sym ? SYM.convert(para.sym, ev.t || '').text : ev.t || '').replace(/«([^«»<>]{1,60})»/g,
               (_m, f) => `<span class="field" contenteditable="false" data-field="${f.replace(/"/g, '&quot;')}">«${f}»</span>`);
             if (para.cur && ev.t) {
+              (para.fams || (para.fams = new Set())).add(para.curFam || '');
               para.maxSize = Math.max(para.maxSize || 0, para.cur);
               para.minSize = Math.min(para.minSize || Infinity, para.cur);
               para.maxLine = Math.max(para.maxLine || 0, para.cur * (para.curLine || 1.22));

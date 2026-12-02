@@ -1484,6 +1484,13 @@ ParagraphStyle MSPUBParser::getParagraphStyle(librevenge::RVNGInputStream *input
         ret.m_lineSpacing = LineSpacingInfo(LINE_SPACING_SP,
                                             static_cast<double>(info.data - 2) / EMUS_IN_INCH * 72 / 96);
       }
+      else
+      {
+        // Publitor: neither flag set (older files, e.g. 140208 = "1,38pt" in
+        // the dialog). Publisher 2021 lays these out at single spacing, so do
+        // the same instead of falling back to the 1.19 default.
+        ret.m_lineSpacing = LineSpacingInfo(LINE_SPACING_SP, 1.0);
+      }
       break;
     case PARAGRAPH_SPACE_BEFORE:
       ret.m_spaceBeforeEmu = info.data;

@@ -299,6 +299,7 @@ body.hide-guides .page .grid-line { display: none; }
 #ribbon .split > button.arrow { padding: 2px 3px; border-top-left-radius: 0; border-bottom-left-radius: 0; font-size: 10px; }
 #ribbon .split:hover > button { border-color: #a9c1dc; }
 @media (max-width: 1600px) { #ribbon .cl { display: none; } #ribbon .group { padding: 0 4px; } #ribbon .panel[data-panel="format"] select { max-width: 150px; } }
+@media (max-width: 1340px) { #ribbon #font-family { max-width: 128px; } #ribbon #tf-style { max-width: 132px; } }
 /* ---------- groups and tables ---------- */
 #selection.multi.group { border-style: solid; }
 #selection.multi.group .h, #selection.multi.group .rot { display: block; }
@@ -628,3 +629,12 @@ body.hide-fields .obj .content .field { background: none !important; }
 .rc-table th, .rc-table td { border-bottom: 1px solid #eee; padding: 2px 6px; text-align: left; white-space: nowrap; }
 .rc-table th { position: sticky; top: 0; background: #f3f3f3; }
 .muted.small { font-size: 11px; }
+/* 1.11: Punkte bearbeiten */
+#pt-edit { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 60; }
+#pt-edit .pt-outline { position: absolute; left: 0; top: 0; overflow: visible; width: 1px; height: 1px; pointer-events: none; }
+#pt-edit .pt-outline path { fill: none; stroke: #c0504d; stroke-width: 1; stroke-dasharray: 4 3; }
+#pt-edit .pt-outline path.pt-hit { stroke: transparent; stroke-width: 9; stroke-dasharray: none; pointer-events: stroke; cursor: copy; }
+#pt-edit .pt-h { position: absolute; width: 8px; height: 8px; margin: -5px 0 0 -5px; background: #fff; border: 1px solid #c0504d; cursor: move; }
+#pt-edit .pt-h.on { background: #c0504d; }
+body.pt-editing #selection .h, body.pt-editing #selection .rot { display: none; }
+@media print { #pt-edit { display: none; } }
